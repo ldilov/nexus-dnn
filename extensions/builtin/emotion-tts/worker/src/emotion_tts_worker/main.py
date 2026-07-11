@@ -16,6 +16,7 @@ import threading
 from typing import Any, Awaitable, Callable
 
 from . import __version__
+from .page_cache import default_cache_paths, drop_page_cache
 from .rpc import ErrorCodes, Methods, error_response, ok_response
 from .telemetry import WorkerLogger
 
@@ -226,11 +227,16 @@ class Worker:
             return {"status": "ok", "version": __version__}
 
         async def shutdown(_: Any) -> dict[str, Any]:
+            evicted = await asyncio.to_thread(drop_page_cache, default_cache_paths())
+            self.logger.info("page_cache.dropped", **evicted)
             self._shutdown.set()
             return {"status": "shutting_down"}
 
         async def release_memory(_: Any) -> dict[str, int]:
-            return base_release_memory()
+            stats = base_release_memory()
+            evicted = await asyncio.to_thread(drop_page_cache, default_cache_paths())
+            self.logger.info("page_cache.dropped", **evicted)
+            return {**stats, "page_cache_files": evicted["files"], "page_cache_bytes": evicted["bytes"]}
 
         self._handlers[Methods.HANDSHAKE] = handshake
         self._handlers[Methods.HEALTH] = health

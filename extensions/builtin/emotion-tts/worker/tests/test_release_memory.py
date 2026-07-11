@@ -34,11 +34,19 @@ async def test_release_memory_intrinsic_no_model_frees_nothing() -> None:
     out = worker.outbound[-1]
     assert "error" not in out
     result = out["result"]
-    assert set(result) == {"vram_used_mb", "vram_total_mb", "freed_mb"}
+    assert set(result) == {
+        "vram_used_mb",
+        "vram_total_mb",
+        "freed_mb",
+        "page_cache_files",
+        "page_cache_bytes",
+    }
     assert all(isinstance(v, int) for v in result.values())
     assert result["vram_used_mb"] >= 0
     assert result["vram_total_mb"] >= 0
     assert result["freed_mb"] == 0
+    assert result["page_cache_files"] >= 0
+    assert result["page_cache_bytes"] >= 0
 
 
 @pytest.mark.asyncio
