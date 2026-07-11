@@ -40,6 +40,49 @@ DEFAULT_GENERATION = {
 }
 
 
+def _nvcc_supports_kernel_arch() -> bool:
+    """True when the local nvcc still accepts `compute_70`.
+
+    BigVGAN's JIT hardcodes `-gencode arch=compute_70,code=sm_70` (plus
+    compute_80/sm_80). CUDA 13 dropped compute_70, so on such toolkits the
+    build always dies with `nvcc fatal: Unsupported gpu architecture
+    'compute_70'` — seen per worker boot on the GB10 Spark. Probe the
+    supported-arch list instead of attempting the doomed compile.
+    """
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            ["nvcc", "--list-gpu-arch"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "compute_70" in out.stdout
+
+
+def _gpu_matches_kernel_arch() -> bool:
+    """True when the active GPU can RUN the kernel's hardcoded targets.
+
+    The gencode flags emit SASS for sm_70 and sm_80 only (no PTX), which is
+    forward-compatible only within compute-capability majors 7 and 8. On any
+    other major (e.g. GB10 sm_121) the binary would be unloadable even if the
+    compile succeeded, so attempting the build is pure waste.
+    """
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return False
+        major, _minor = torch.cuda.get_device_capability()
+    except Exception:
+        return False
+    return major in (7, 8)
+
+
 def _resolve_use_cuda_kernel(requested: bool | None) -> bool:
     """Decide whether to attempt BigVGAN's custom CUDA kernel JIT build.
 
@@ -52,6 +95,9 @@ def _resolve_use_cuda_kernel(requested: bool | None) -> bool:
         Toolkit installed.
       * A working host C++ compiler (MSVC `cl.exe` on Windows, `g++` on
         Linux) at a version torch's build helper accepts.
+      * An nvcc that still accepts the kernel's hardcoded `compute_70`
+        gencode (dropped in CUDA 13) and a GPU of compute-capability major
+        7/8 that can actually run the emitted sm_70/sm_80 SASS.
 
     When ANY of those is missing, BigVGAN's load() raises and is caught
     one frame up, which prints the familiar two-liner:
@@ -66,11 +112,10 @@ def _resolve_use_cuda_kernel(requested: bool | None) -> bool:
       * `requested=True/False` → respect the explicit setting (user opt-in
         or opt-out via the `optimizations.use_cuda_kernel` field).
       * `requested=None` (default) → auto-detect: require the FULL build
-        toolchain, not just `nvcc`. We need `nvcc` on PATH and — on Windows
-        — MSVC `cl.exe` reachable too. nvcc alone greenlights a doomed JIT
-        build that spams the wire with ninja `[1/N]` progress and falls
-        back to torch anyway. We never return None back to IndexTTS2 —
-        leaving the attempt to its own auto-detect re-introduces the noise.
+        toolchain (`nvcc`, `cl` on Windows) AND arch compatibility via
+        `_nvcc_supports_kernel_arch` / `_gpu_matches_kernel_arch`. We never
+        return None back to IndexTTS2 — leaving the attempt to its own
+        auto-detect re-introduces the noise.
     """
     import os
     import shutil
@@ -81,7 +126,9 @@ def _resolve_use_cuda_kernel(requested: bool | None) -> bool:
         return False
     if os.name == "nt" and shutil.which("cl") is None:
         return False
-    return True
+    if not _nvcc_supports_kernel_arch():
+        return False
+    return _gpu_matches_kernel_arch()
 
 
 @dataclass
