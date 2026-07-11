@@ -250,9 +250,10 @@ class IndexTtsAdapter:
                   f"use_accel={self._settings.use_accel}, "
                   f"use_torch_compile={self._settings.use_torch_compile}")
             if self._settings.use_cuda_kernel is None and not resolved_use_cuda_kernel:
-                _ckpt("BigVGAN custom CUDA kernel SKIPPED — nvcc not on PATH "
-                      "(install CUDA Toolkit to enable the faster vocoder path; "
-                      "synthesis still works on torch fallback).")
+                _ckpt("BigVGAN custom CUDA kernel SKIPPED — build toolchain "
+                      "incomplete or arch-incompatible (kernel targets "
+                      "sm_70/sm_80 only; CUDA 13 dropped compute_70). "
+                      "Synthesis still works on torch fallback.")
             _ckpt("calling IndexTTS2(...) — heavy work begins here")
             self._model = IndexTTS2(
                 cfg_path=cfg_path,
