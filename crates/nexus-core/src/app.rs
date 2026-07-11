@@ -368,6 +368,11 @@ impl NexusApp {
                 >
             });
 
+        // Shared into both the builtin bridge (so extension workers publish into
+        // it) and the AppState below — the host-wide GC fans over its handles.
+        let lease_manager =
+            std::sync::Arc::new(nexus_backend_runtimes::generic::leases::LeaseManager::new());
+
         let extension_router_registry =
             nexus_builtins::build_registry(nexus_builtins::BuiltinContext {
                 pool: pool_for_extensions,
@@ -382,6 +387,7 @@ impl NexusApp {
                 backend_event_bus: backend_event_bus.clone(),
                 install_map: install_map.clone(),
                 download_orchestrator: download_orchestrator.clone(),
+                lease_manager: lease_manager.clone(),
             });
 
         let python_env_override =
@@ -460,9 +466,7 @@ impl NexusApp {
                 let (tx, _) = tokio::sync::broadcast::channel(nexus_api::PIPELINE_EVENT_CAPACITY);
                 std::sync::Arc::new(tx)
             },
-            lease_manager: std::sync::Arc::new(
-                nexus_backend_runtimes::generic::leases::LeaseManager::new(),
-            ),
+            lease_manager,
             // Spec 035 — generic extension dependency installer wiring. Real
             // probe adapters delegate to host_runtime_installs (runtime) and
             dep_handler_registry: Some(nexus_api::dep_bootstrap::default_dep_handler_registry()),

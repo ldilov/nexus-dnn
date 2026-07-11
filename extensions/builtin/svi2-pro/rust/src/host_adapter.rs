@@ -11,6 +11,7 @@ use crate::domain::{Result as ExtResult, Svi2Error};
 use crate::host_contract::{
     BackendRuntimeLease as ExtLease, LeaseError as ExtLeaseError, LeaseState as ExtLeaseState,
     ModelArtifactLocator, NotificationEnvelope, NotificationStream, SharedLease,
+    WorkerLeaseRegistry,
 };
 
 use nexus_backend_runtimes::generic::enums::LeaseState as HostLeaseState;
@@ -31,6 +32,7 @@ pub struct Svi2LeaseFactory {
     profile: String,
     models_dir: Option<PathBuf>,
     model_locator: Option<Arc<dyn ModelArtifactLocator>>,
+    worker_lease_registry: Option<Arc<dyn WorkerLeaseRegistry>>,
 }
 
 /// Model-store families the worker's `_ARTIFACT_FILENAMES` layout draws
@@ -61,12 +63,22 @@ impl Svi2LeaseFactory {
             profile: profile.into(),
             models_dir,
             model_locator: None,
+            worker_lease_registry: None,
         }
     }
 
     #[must_use]
     pub fn with_model_locator(mut self, locator: Option<Arc<dyn ModelArtifactLocator>>) -> Self {
         self.model_locator = locator;
+        self
+    }
+
+    #[must_use]
+    pub fn with_worker_lease_registry(
+        mut self,
+        registry: Option<Arc<dyn WorkerLeaseRegistry>>,
+    ) -> Self {
+        self.worker_lease_registry = registry;
         self
     }
 
@@ -190,7 +202,16 @@ impl ExtLeaseFactory for Svi2LeaseFactory {
             }
         }
 
-        Ok(Arc::new(Svi2LeaseAdapter::new(inner)) as SharedLease)
+        // Publish the live worker into the host lease registry so the host-wide
+        // VRAM GC can reach it; the adapter deregisters on release.
+        if let Some(registry) = &self.worker_lease_registry {
+            registry.register(inner.clone()).await;
+        }
+
+        Ok(Arc::new(Svi2LeaseAdapter::new(
+            inner,
+            self.worker_lease_registry.clone(),
+        )) as SharedLease)
     }
 }
 
@@ -216,11 +237,21 @@ fn format_lease_error(e: &HostLeaseError) -> String {
 
 struct Svi2LeaseAdapter {
     inner: Arc<StdioLease>,
+    lease_id: HostLeaseId,
+    worker_lease_registry: Option<Arc<dyn WorkerLeaseRegistry>>,
 }
 
 impl Svi2LeaseAdapter {
-    fn new(inner: Arc<StdioLease>) -> Self {
-        Self { inner }
+    fn new(
+        inner: Arc<StdioLease>,
+        worker_lease_registry: Option<Arc<dyn WorkerLeaseRegistry>>,
+    ) -> Self {
+        let lease_id = inner.id();
+        Self {
+            inner,
+            lease_id,
+            worker_lease_registry,
+        }
     }
 }
 
@@ -271,6 +302,11 @@ impl ExtLease for Svi2LeaseAdapter {
     }
 
     async fn release(&self) -> Result<(), ExtLeaseError> {
+        // Drop from the host GC registry BEFORE releasing so the fan-out never
+        // races onto a worker mid-teardown. deregister does not release.
+        if let Some(registry) = &self.worker_lease_registry {
+            registry.deregister(self.lease_id).await;
+        }
         self.inner.release().await.map_err(map_error_host_to_ext)
     }
 }

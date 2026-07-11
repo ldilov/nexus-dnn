@@ -10,7 +10,7 @@ use crate::backend_client::{LeaseFactory, LeaseProvider};
 use crate::dispatcher::RenderChannels;
 use crate::domain::Result as DomainResult;
 use crate::host_adapter::Svi2LeaseFactory;
-use crate::host_contract::{ModelArtifactLocator, SharedLease};
+use crate::host_contract::{ModelArtifactLocator, SharedLease, WorkerLeaseRegistry};
 use crate::router::{self, AppState};
 use crate::storage::Store;
 use crate::{EXTENSION_VERSION, MIGRATIONS};
@@ -30,6 +30,9 @@ pub struct Svi2ProviderResources {
     /// Host orchestration bus. When present, renders publish per-node status
     /// (spec 057) so the deployment's Workflow Graph tab animates.
     pub event_bus: Option<Arc<dyn nexus_events::bus::EventBus>>,
+    /// Host lease registry. When present, each spawned worker is published so
+    /// the host-wide VRAM GC can reach it; absent in standalone builds.
+    pub worker_lease_registry: Option<Arc<dyn WorkerLeaseRegistry>>,
 }
 
 impl Svi2ProviderResources {
@@ -43,12 +46,19 @@ impl Svi2ProviderResources {
             profile: None,
             model_locator: None,
             event_bus: None,
+            worker_lease_registry: None,
         }
     }
 
     #[must_use]
     pub fn with_event_bus(mut self, event_bus: Arc<dyn nexus_events::bus::EventBus>) -> Self {
         self.event_bus = Some(event_bus);
+        self
+    }
+
+    #[must_use]
+    pub fn with_worker_lease_registry(mut self, registry: Arc<dyn WorkerLeaseRegistry>) -> Self {
+        self.worker_lease_registry = Some(registry);
         self
     }
 
@@ -113,7 +123,8 @@ impl Svi2RouterProvider {
                         profile,
                         self.resources.models_dir.clone(),
                     )
-                    .with_model_locator(self.resources.model_locator.clone()),
+                    .with_model_locator(self.resources.model_locator.clone())
+                    .with_worker_lease_registry(self.resources.worker_lease_registry.clone()),
                 )
             }
             _ => Arc::new(StubLeaseFactory),

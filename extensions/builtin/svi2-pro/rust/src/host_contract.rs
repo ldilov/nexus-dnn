@@ -6,9 +6,26 @@ use futures::stream::BoxStream;
 use serde_json::Value as JsonValue;
 use thiserror::Error;
 
+use nexus_backend_runtimes::generic::ids::RuntimeLeaseId;
+use nexus_backend_runtimes::generic::leases::stdio_lease::StdioLease;
+
 #[async_trait]
 pub trait ModelArtifactLocator: Send + Sync {
     async fn locate_family(&self, family_id: &str) -> Option<PathBuf>;
+}
+
+/// Host-provided hook that lets svi2 publish its self-spawned worker lease into
+/// the host's lease registry so the host-wide VRAM GC (`runtime.release_memory`
+/// fan-out) can reach it. svi2 owns the worker lifecycle; the host only holds the
+/// handle for GC, so `deregister` MUST NOT release the worker. Implemented by the
+/// builtin composition bridge over the host `LeaseManager`; absent (`None`) in
+/// standalone/offline builds, in which case svi2 simply skips registration.
+#[async_trait]
+pub trait WorkerLeaseRegistry: Send + Sync {
+    /// Publish a live worker lease so the GC fan-out includes it.
+    async fn register(&self, lease: Arc<StdioLease>);
+    /// Remove a lease by id when svi2 tears its worker down (no release).
+    async fn deregister(&self, lease_id: RuntimeLeaseId);
 }
 
 #[async_trait]

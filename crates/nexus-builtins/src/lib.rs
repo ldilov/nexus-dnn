@@ -37,6 +37,9 @@ pub struct BuiltinContext {
     pub backend_event_bus: Arc<nexus_backend_runtimes::events::BackendEventBus>,
     pub install_map: nexus_models_store::downloads::InstallMap,
     pub download_orchestrator: Arc<nexus_models_store::downloads::DownloadOrchestrator>,
+    /// Host lease registry — shared with the host `AppState` so extension
+    /// workers published here are visible to the host-wide VRAM GC fan-out.
+    pub lease_manager: Arc<nexus_backend_runtimes::generic::leases::LeaseManager>,
 }
 
 /// Builds, registers, and seals the router registry for every first-party
@@ -105,6 +108,9 @@ pub fn build_registry(ctx: BuiltinContext) -> SharedRegistry {
                 inner: ctx.model_store_client.clone(),
             }));
             res = res.with_event_bus(ctx.event_bus.clone());
+            res = res.with_worker_lease_registry(Arc::new(LeaseManagerWorkerRegistry {
+                manager: ctx.lease_manager.clone(),
+            }));
             res
         })),
         Arc::new(trellis2_extension::Trellis2RouterProvider::new({
@@ -183,6 +189,48 @@ pub fn build_registry(ctx: BuiltinContext) -> SharedRegistry {
 
     registry.seal();
     registry as SharedRegistry
+}
+
+/// Bridges the host `LeaseManager` onto svi2's `WorkerLeaseRegistry` contract so
+/// svi2's self-spawned worker is visible to the host-wide VRAM GC. svi2 owns the
+/// worker lifecycle, so registration is `idle_reapable = false` (the host idle
+/// reaper must not fight svi2's own release-when-idle) and `deregister` drops the
+/// handle WITHOUT releasing. The synthetic per-lease `install_id` is inert — the
+/// GC fan-out reads every live handle regardless of install.
+struct LeaseManagerWorkerRegistry {
+    manager: Arc<nexus_backend_runtimes::generic::leases::LeaseManager>,
+}
+
+/// Registration metadata for an svi2-owned worker lease. `idle_reapable = false`
+/// is load-bearing: svi2 runs its own release-when-idle, so the host idle reaper
+/// MUST NOT also reap these or the two would fight. The `install_id` is synthetic
+/// (GC reads every live handle regardless of install).
+fn svi2_worker_register_meta() -> nexus_backend_runtimes::generic::leases::manager::RegisterMeta {
+    use nexus_backend_runtimes::generic::enums::OwnerKind;
+    use nexus_backend_runtimes::generic::ids::RuntimeInstallId;
+    use nexus_backend_runtimes::generic::leases::manager::RegisterMeta;
+    RegisterMeta::new(
+        RuntimeInstallId::new(),
+        OwnerKind::Run,
+        svi2_pro_extension::EXTENSION_ID.to_string(),
+    )
+    .with_idle_reapable(false)
+}
+
+#[async_trait::async_trait]
+impl svi2_pro_extension::host_contract::WorkerLeaseRegistry for LeaseManagerWorkerRegistry {
+    async fn register(
+        &self,
+        lease: Arc<nexus_backend_runtimes::generic::leases::stdio_lease::StdioLease>,
+    ) {
+        self.manager
+            .register_with_meta(lease, svi2_worker_register_meta())
+            .await;
+    }
+
+    async fn deregister(&self, lease_id: nexus_backend_runtimes::generic::ids::RuntimeLeaseId) {
+        self.manager.deregister(&lease_id).await;
+    }
 }
 
 /// Bridges the generic spec-035 `ModelStoreClient` onto extension-defined
@@ -300,5 +348,24 @@ impl faceavatar_extension::host_contract::ModelArtifactLocator for ModelStoreLoc
         } else {
             Some(raw)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The svi2 worker registration MUST opt out of the host idle reaper — svi2
+    /// runs its own release-when-idle, so a reaping host would double-manage the
+    /// worker. This guards that invariant against accidental flips.
+    #[test]
+    fn svi2_worker_registration_opts_out_of_idle_reaper() {
+        let meta = svi2_worker_register_meta();
+        assert!(
+            !meta.idle_reapable,
+            "svi2 owns its worker lifecycle; the host reaper must not touch it"
+        );
+        assert_eq!(meta.owner_kind.as_str(), "run");
+        assert_eq!(meta.owner_ref, svi2_pro_extension::EXTENSION_ID);
     }
 }

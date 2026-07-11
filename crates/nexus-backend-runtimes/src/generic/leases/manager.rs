@@ -146,6 +146,16 @@ impl LeaseManager {
         Ok(())
     }
 
+    /// Drop a lease from the registry WITHOUT releasing it. For owners that
+    /// manage their own worker lifecycle (e.g. an extension that spawned and
+    /// tears down its own worker) and register only so the host-wide GC / reaper
+    /// can see the handle — deregistering must not double-release the worker the
+    /// owner is already releasing. Returns the handle if it was present;
+    /// idempotent (a missing id returns `None`).
+    pub async fn deregister(&self, lease_id: &RuntimeLeaseId) -> Option<Arc<StdioLease>> {
+        self.entries.lock().await.remove(lease_id).map(|e| e.lease)
+    }
+
     /// Bump in-flight count and refresh `last_activity_at`. Called at
     /// the entry of any lease use (broker `complete()`, draft-suggestions
     /// adapter). Pairs 1:1 with [`activity_end`]. No-op if the lease is
