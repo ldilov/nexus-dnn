@@ -23,4 +23,4 @@ expected_artifacts:
 default_generation:
   temperature: 0.8
   top_p: 0.8
-  max_text_tokens_per_segment: 400
+  max_text_tokens_per_segment: 600

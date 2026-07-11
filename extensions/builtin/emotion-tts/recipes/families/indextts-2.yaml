@@ -38,4 +38,4 @@ default_generation:
   top_p: 0.8
   # Canonical name — mirrors AdapterSettings.max_text_tokens_per_segment
   # and domain/cache_key::model_family (spec 034 I5 resolution).
-  max_text_tokens_per_segment: 400
+  max_text_tokens_per_segment: 600

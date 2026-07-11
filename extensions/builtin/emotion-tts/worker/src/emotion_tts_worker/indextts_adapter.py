@@ -148,7 +148,7 @@ class AdapterSettings:
     oas_layer_range: tuple[int, int] = (10, 14)
     oas_literature_threshold: float = 0.45
     oas_max_png_per_run: int = 50
-    max_text_tokens_per_segment: int = 400
+    max_text_tokens_per_segment: int = 600
 
 
 @dataclass

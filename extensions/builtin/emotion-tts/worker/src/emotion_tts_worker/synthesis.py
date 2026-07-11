@@ -68,7 +68,7 @@ def build_settings(params: dict[str, Any], model_dir_abs: str) -> AdapterSetting
         oas_layer_range=oas_layer_range,
         oas_literature_threshold=float(opts.get("oas_literature_threshold", 0.45)),
         oas_max_png_per_run=int(opts.get("oas_max_png_per_run", 50)),
-        max_text_tokens_per_segment=int(opts.get("max_text_tokens_per_segment", 400)),
+        max_text_tokens_per_segment=int(opts.get("max_text_tokens_per_segment", 600)),
     )
 
 

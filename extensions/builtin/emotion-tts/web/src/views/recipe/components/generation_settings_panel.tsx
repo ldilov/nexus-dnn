@@ -41,6 +41,14 @@ const TEMPERATURE_DEFAULT = 0.8;
 const TOP_P_DEFAULT = 0.8;
 const SEED_DEFAULT = 42;
 
+const CHUNK_TOKENS_DEFAULT = 600;
+const CHUNK_TOKENS_MIN = 100;
+const CHUNK_TOKENS_MAX = 800;
+const CHUNK_TOKENS_STEP = 25;
+const CHUNK_TOKENS_HELP =
+  "Max text tokens synthesized per chunk. Larger chunks mean fewer splits and " +
+  "smoother prosody, but very long chunks can hit the per-chunk audio cap.";
+
 function readNumber(generation: Record<string, unknown>, key: string, fallback: number): number {
   const raw = generation[key];
   if (typeof raw === "number" && Number.isFinite(raw)) return raw;
@@ -66,6 +74,7 @@ export function GenerationSettingsPanel({
   const tempId = useId();
   const topPId = useId();
   const seedId = useId();
+  const chunkId = useId();
 
   const update = (key: string, value: number): void => {
     onGenerationChange({ ...generation, [key]: value });
@@ -92,6 +101,11 @@ export function GenerationSettingsPanel({
   const temperature = readNumber(generation, "temperature", TEMPERATURE_DEFAULT);
   const topP = readNumber(generation, "top_p", TOP_P_DEFAULT);
   const seed = readNumber(generation, "seed", SEED_DEFAULT);
+  const chunkTokens = readNumber(
+    generation,
+    "max_text_tokens_per_segment",
+    CHUNK_TOKENS_DEFAULT,
+  );
 
   return (
     <div className={css.root}>
@@ -194,6 +208,32 @@ export function GenerationSettingsPanel({
             step={0.05}
             value={topP}
             onChange={(e) => update("top_p", Number(e.currentTarget.value))}
+          />
+        </div>
+      </div>
+
+      <div className={css.row}>
+        <label htmlFor={chunkId} className={css.label} title={CHUNK_TOKENS_HELP}>
+          Chunk size
+        </label>
+        <div className={css.control}>
+          <input
+            id={chunkId}
+            type="number"
+            className={css.numberInput}
+            min={CHUNK_TOKENS_MIN}
+            max={CHUNK_TOKENS_MAX}
+            step={CHUNK_TOKENS_STEP}
+            value={chunkTokens}
+            title={CHUNK_TOKENS_HELP}
+            onChange={(e) => {
+              const raw = Number(e.currentTarget.value);
+              if (!Number.isFinite(raw)) return;
+              update(
+                "max_text_tokens_per_segment",
+                Math.min(CHUNK_TOKENS_MAX, Math.max(CHUNK_TOKENS_MIN, Math.trunc(raw))),
+              );
+            }}
           />
         </div>
       </div>

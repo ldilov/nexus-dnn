@@ -31,7 +31,7 @@ ProgressEmitter = Callable[[str, dict[str, Any]], None]
 class CompileSettings:
     enabled: bool = False
     pad_to_multiple_of: int = 64
-    max_text_tokens_per_segment: int = 400
+    max_text_tokens_per_segment: int = 600
     mode: str = "reduce-overhead"
 
 
