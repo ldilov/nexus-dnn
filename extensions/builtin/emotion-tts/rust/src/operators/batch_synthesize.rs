@@ -16,6 +16,18 @@ pub const OP_ID: OperatorId = OperatorId {
     version: "1.0.0",
 };
 
+/// Floor for the `synthesize.batch` RPC timeout plus headroom added per
+/// segment. Synthesis legitimately runs minutes of GPU work per segment, so
+/// the transport's 30s default would fail every long run mid-inference (the
+/// 2026-07-11 "timeout waiting for send_rpc" bug); this is a hang-safety net,
+/// not a latency bound — worker crashes are detected separately and instantly.
+const SYNTH_TIMEOUT_BASE: std::time::Duration = std::time::Duration::from_secs(900);
+const SYNTH_TIMEOUT_PER_SEGMENT: std::time::Duration = std::time::Duration::from_secs(900);
+
+fn batch_timeout(segment_count: usize) -> std::time::Duration {
+    SYNTH_TIMEOUT_BASE + SYNTH_TIMEOUT_PER_SEGMENT * segment_count.max(1) as u32
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SynthesisSegment {
     pub segment_id: String,
@@ -159,7 +171,13 @@ impl Operator for BatchSynthesizeOperator {
             },
         });
 
-        self.client.call(methods::SYNTHESIZE_BATCH, &params).await
+        self.client
+            .call_with_timeout(
+                methods::SYNTHESIZE_BATCH,
+                &params,
+                batch_timeout(input.segments.len()),
+            )
+            .await
     }
 }
 
@@ -223,5 +241,92 @@ mod tests {
         assert!(!o.use_torch_compile);
         assert_eq!(o.gpt_batch_size, 2);
         assert!(!o.low_vram);
+    }
+
+    #[test]
+    fn batch_timeout_scales_with_segments_and_dwarfs_transport_default() {
+        let transport_default = std::time::Duration::from_secs(30);
+        assert!(
+            batch_timeout(0) > transport_default * 10,
+            "even an empty batch must far exceed the 30s transport default"
+        );
+        assert!(batch_timeout(4) > batch_timeout(1));
+        assert_eq!(
+            batch_timeout(2),
+            std::time::Duration::from_secs(900 + 2 * 900)
+        );
+    }
+
+    /// The operator must issue `synthesize.batch` through the long-timeout
+    /// path — a default-timeout `send_rpc` reintroduces the 30s mid-inference
+    /// kill (2026-07-11 regression).
+    #[tokio::test]
+    async fn execute_uses_long_timeout_rpc_path() {
+        use std::sync::Mutex;
+
+        use crate::backend_client::BackendClient;
+        use crate::domain::RuntimeLeaseId;
+        use crate::host_contract::{
+            BackendRuntimeLease, LeaseError, LeaseState, NotificationEnvelope, NotificationStream,
+        };
+
+        struct TimeoutCapturingLease {
+            id: RuntimeLeaseId,
+            captured: Mutex<Option<std::time::Duration>>,
+        }
+
+        #[async_trait]
+        impl BackendRuntimeLease for TimeoutCapturingLease {
+            fn id(&self) -> RuntimeLeaseId {
+                self.id.clone()
+            }
+            fn state(&self) -> LeaseState {
+                LeaseState::Ready
+            }
+            async fn send_rpc(
+                &self,
+                _method: &str,
+                _params: serde_json::Value,
+            ) -> std::result::Result<serde_json::Value, LeaseError> {
+                panic!("synthesize.batch must NOT ride the default-timeout send_rpc");
+            }
+            async fn send_rpc_with_timeout(
+                &self,
+                _method: &str,
+                _params: serde_json::Value,
+                timeout: std::time::Duration,
+            ) -> std::result::Result<serde_json::Value, LeaseError> {
+                *self.captured.lock().unwrap() = Some(timeout);
+                Ok(json!({ "request_id": "r1", "status": "completed", "segments": [] }))
+            }
+            async fn subscribe_notifications(&self) -> NotificationStream {
+                use futures::stream::StreamExt;
+                futures::stream::iter(Vec::<NotificationEnvelope>::new()).boxed()
+            }
+            async fn release(&self) -> std::result::Result<(), LeaseError> {
+                Ok(())
+            }
+        }
+
+        let lease = Arc::new(TimeoutCapturingLease {
+            id: RuntimeLeaseId::new(),
+            captured: Mutex::new(None),
+        });
+        let op = BatchSynthesizeOperator::new(Arc::new(BackendClient::new(lease.clone())));
+
+        let out = op
+            .execute(Input {
+                request_id: "r1".into(),
+                run_id: "run1".into(),
+                deployment_id: "dep1".into(),
+                segments: vec![],
+                optimisations: BatchOptimisations::default(),
+            })
+            .await
+            .expect("execute");
+        assert_eq!(out.status, "completed");
+
+        let captured = lease.captured.lock().unwrap().expect("timeout captured");
+        assert_eq!(captured, batch_timeout(0));
     }
 }

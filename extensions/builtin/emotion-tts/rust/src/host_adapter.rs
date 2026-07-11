@@ -281,6 +281,18 @@ impl ExtLease for EmotionTtsLeaseAdapter {
             .map_err(map_error_host_to_ext)
     }
 
+    async fn send_rpc_with_timeout(
+        &self,
+        method: &str,
+        params: JsonValue,
+        timeout: std::time::Duration,
+    ) -> Result<JsonValue, ExtLeaseError> {
+        self.inner
+            .send_rpc_with_timeout(method, params, timeout)
+            .await
+            .map_err(map_error_host_to_ext)
+    }
+
     async fn subscribe_notifications(&self) -> NotificationStream {
         let rx = self.inner.subscribe_notifications();
         // BroadcastStream surfaces lagged-receiver errors; log + skip per FR-046.
@@ -588,8 +600,9 @@ mod artifact_store_tests {
     #[tokio::test]
     async fn resolve_path_passes_absolute_worker_outputs_through() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let adapter =
-            HostArtifactStoreAdapter::new(Arc::new(FilesystemArtifactStore::new(dir.path().into())));
+        let adapter = HostArtifactStoreAdapter::new(Arc::new(FilesystemArtifactStore::new(
+            dir.path().into(),
+        )));
 
         let abs = std::env::temp_dir().join("002_2_Bella_001.mp3");
         let abs_str = abs.to_string_lossy().to_string();

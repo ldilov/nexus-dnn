@@ -122,6 +122,26 @@ impl BackendClient {
         })
     }
 
+    /// Like [`Self::call`] but with an explicit per-request timeout, for RPCs
+    /// whose legitimate runtime exceeds the transport's short default (e.g.
+    /// `synthesize.batch` runs minutes of GPU work per reply).
+    pub async fn call_with_timeout<P: serde::Serialize, R: serde::de::DeserializeOwned>(
+        &self,
+        method: &str,
+        params: &P,
+        timeout: std::time::Duration,
+    ) -> Result<R> {
+        let json_params = serde_json::to_value(params)?;
+        let response = self
+            .lease
+            .send_rpc_with_timeout(method, json_params, timeout)
+            .await
+            .map_err(rpc::lease_error_to_domain)?;
+        serde_json::from_value::<R>(response).map_err(|err| {
+            EmotionTtsError::internal(format!("decode response for {method}: {err}"))
+        })
+    }
+
     /// Spec 034 / US5 (T104) — typed wrapper for `family.list`.
     /// Dispatcher (T120 backlog) calls this once per reconciliation tick
     /// to find out which family the worker currently has loaded.
