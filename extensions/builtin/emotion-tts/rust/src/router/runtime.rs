@@ -148,9 +148,10 @@ fn normalize_handshake(raw: &Value) -> Value {
 /// Optional `POST /runtime/start` body. `numWorkers` selects how many TTS
 /// workers may run concurrently this session (each a full resident model,
 /// ~N× VRAM), clamped to `[1, EMOTIONTTS_MAX_WORKERS]`. Absent ⇒ 1.
-/// `warmup` (default `true`) preloads EVERY configured worker (the full
-/// `EMOTIONTTS_MAX_WORKERS` ceiling, ~ceiling× VRAM) in the background so all
-/// workers are resident; set `false` to keep them lazy.
+/// `warmup` (default `true`) preloads exactly `numWorkers` workers in the
+/// background so the selected concurrency is resident; set `false` to keep
+/// them lazy. Warming the full env ceiling regardless of `numWorkers` was the
+/// 2026-07-11 memory-blowout bug (4 models resident behind a 1-worker UI).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct StartRequest {
@@ -180,10 +181,9 @@ async fn start(State(state): State<RuntimeState>, body: Option<Json<StartRequest
     let active = state.queue.set_max_in_flight(requested);
 
     if req.warmup {
-        // Preload warms the FULL pool ceiling — every configured worker —
-        // independent of the concurrent-worker cap, so "preload all" holds.
+        // Preload exactly the requested concurrency — never the env ceiling.
         let pool = state.pool.clone();
-        let warm = pool.size();
+        let warm = requested.min(pool.size());
         // Capture the generation BEFORE spawning. A concurrent Stop/Restart (or
         // a newer Start) bumps it, and the warm loop bails before re-acquiring a
         let gen = pool.next_generation();

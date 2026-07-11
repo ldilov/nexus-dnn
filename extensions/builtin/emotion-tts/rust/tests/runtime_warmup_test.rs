@@ -1,8 +1,8 @@
-//! WS-I #3 — `POST /runtime/start` preloads the FULL pool ceiling (every
-//! configured worker, independent of the concurrent-worker cap) by default
-//! (opt-out via `{"warmup": false}`), and `/runtime/health` reports warm/
-//! warming counts. The start response stays non-blocking 202; warming runs in
-//! the background, so the test polls the pool until it settles.
+//! WS-I #3 (revised 2026-07-11) — `POST /runtime/start` preloads exactly the
+//! REQUESTED worker count (`numWorkers`, default 1), never the full env
+//! ceiling (opt-out via `{"warmup": false}`), and `/runtime/health` reports
+//! warm/warming counts. The start response stays non-blocking 202; warming
+//! runs in the background, so the test polls the pool until it settles.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -160,39 +160,67 @@ where
     }
 }
 
+/// numWorkers=3 caps concurrency AND bounds the preload to 3 of 4 configured
+/// workers. Warming the full env ceiling behind a smaller UI selection is the
+/// 2026-07-11 memory-blowout bug.
 #[tokio::test]
-async fn start_with_warmup_true_warms_full_ceiling() {
+async fn start_with_warmup_true_warms_only_requested_workers() {
     let h = harness(4).await;
 
-    // numWorkers=3 caps concurrency at 3, but preload warms the FULL ceiling
-    // (all 4 configured workers) — that's the "preload all workers" contract.
     let status = post_start(&h.router, json!({ "numWorkers": 3, "warmup": true })).await;
     assert_eq!(status, StatusCode::ACCEPTED, "start stays non-blocking 202");
 
     let acquired = h.acquired.clone();
     let warmed = poll_until(|| {
         let acquired = acquired.clone();
-        async move { acquired.load(Ordering::SeqCst) >= 4 }
+        async move { acquired.load(Ordering::SeqCst) >= 3 }
     })
     .await;
     assert!(
         warmed,
-        "warmup must acquire all 4 configured workers, saw {}",
+        "warmup must acquire the 3 requested workers, saw {}",
         h.acquired.load(Ordering::SeqCst)
     );
+
+    // Let any (incorrect) extra warms land before asserting the exact count.
+    tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(
         h.acquired.load(Ordering::SeqCst),
-        4,
-        "warmup preloads the full ceiling, not just the active worker count"
+        3,
+        "warmup preloads exactly numWorkers, never the full env ceiling"
     );
 
     let pool = h.pool.clone();
-    let all_warm = poll_until(|| {
+    let warm_ok = poll_until(|| {
         let pool = pool.clone();
-        async move { pool.warm_counts().await.1 == 4 }
+        async move { pool.warm_counts().await.1 == 3 }
     })
     .await;
-    assert!(all_warm, "all warmed workers should report Ready");
+    assert!(warm_ok, "exactly the requested workers should report Ready");
+}
+
+/// No body ⇒ numWorkers defaults to 1 ⇒ exactly one worker spawns.
+#[tokio::test]
+async fn start_default_body_warms_single_worker() {
+    let h = harness(4).await;
+
+    let status = post_start(&h.router, json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+
+    let acquired = h.acquired.clone();
+    let warmed = poll_until(|| {
+        let acquired = acquired.clone();
+        async move { acquired.load(Ordering::SeqCst) >= 1 }
+    })
+    .await;
+    assert!(warmed, "default start must warm the primary");
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        h.acquired.load(Ordering::SeqCst),
+        1,
+        "numWorkers=1 (default) must never spawn more than one worker"
+    );
 }
 
 #[tokio::test]
@@ -219,7 +247,7 @@ async fn health_reports_warm_and_warming_counts() {
     let pool = h.pool.clone();
     poll_until(|| {
         let pool = pool.clone();
-        async move { pool.warm_counts().await.1 == 4 }
+        async move { pool.warm_counts().await.1 == 3 }
     })
     .await;
 
@@ -249,8 +277,8 @@ async fn health_reports_warm_and_warming_counts() {
     );
     assert_eq!(
         body["workersWarm"].as_u64(),
-        Some(4),
-        "preload warms the full ceiling ⇒ workersWarm=4: {body}"
+        Some(3),
+        "preload warms exactly numWorkers ⇒ workersWarm=3: {body}"
     );
 }
 
@@ -497,12 +525,12 @@ async fn warmup_awaits_model_load_per_warmed_worker() {
     let model_loads = h.model_loads.clone();
     let loaded = poll_until(|| {
         let model_loads = model_loads.clone();
-        async move { model_loads.load(Ordering::SeqCst) >= 4 }
+        async move { model_loads.load(Ordering::SeqCst) >= 3 }
     })
     .await;
     assert!(
         loaded,
-        "warmup must await model.load for all 4 configured workers, saw {}",
+        "warmup must await model.load for the 3 requested workers, saw {}",
         h.model_loads.load(Ordering::SeqCst)
     );
 
@@ -510,16 +538,16 @@ async fn warmup_awaits_model_load_per_warmed_worker() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(
         h.model_loads.load(Ordering::SeqCst),
-        4,
-        "warmup issues one model.load per worker across the full ceiling"
+        3,
+        "warmup issues one model.load per requested worker, not the ceiling"
     );
 
     // And the pool reflects genuinely-warm workers once loads have settled.
     let pool = h.pool.clone();
-    let all_warm = poll_until(|| {
+    let warm_ok = poll_until(|| {
         let pool = pool.clone();
-        async move { pool.warm_counts().await.1 == 4 }
+        async move { pool.warm_counts().await.1 == 3 }
     })
     .await;
-    assert!(all_warm, "all warmed workers should report Ready");
+    assert!(warm_ok, "the requested workers should report Ready");
 }

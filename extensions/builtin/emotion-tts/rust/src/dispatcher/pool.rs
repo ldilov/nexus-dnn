@@ -59,9 +59,12 @@ impl LeaseProviderPool {
 
     fn from_providers(primary: Arc<LeaseProvider>, all: Vec<Arc<LeaseProvider>>) -> Self {
         let n = all.len().max(1);
+        // Reversed so `acquire`'s pop() hands out the primary first, then
+        // extras in warm order — never a cold extra while the primary idles.
+        let available: Vec<_> = all.iter().rev().cloned().collect();
         Self {
             primary,
-            available: Arc::new(StdMutex::new(all.clone())),
+            available: Arc::new(StdMutex::new(available)),
             sem: Arc::new(Semaphore::new(n)),
             all,
             start_generation: AtomicU64::new(0),
@@ -279,6 +282,36 @@ mod tests {
             released.load(Ordering::SeqCst),
             3,
             "stop_all must drain ALL providers, not just the primary"
+        );
+    }
+
+    /// First acquire must hand out the PRIMARY (the provider `/runtime/start`
+    /// warms), not the coldest extra — otherwise a run on a 1-worker setup
+    /// spawns a second worker while the warm primary sits idle (2026-07-11 bug).
+    #[tokio::test]
+    async fn acquire_hands_out_primary_first_then_extras_in_warm_order() {
+        let released = Arc::new(AtomicUsize::new(0));
+        let factory = Arc::new(CountingLeaseFactory { released });
+        let primary = Arc::new(LeaseProvider::new(factory.clone()));
+        let pool = LeaseProviderPool::with_ceiling(factory, primary.clone(), 3);
+
+        let first = pool.acquire().await;
+        assert!(
+            Arc::ptr_eq(&first.provider(), &primary),
+            "first acquire must return the primary provider"
+        );
+        let second = pool.acquire().await;
+        assert!(
+            Arc::ptr_eq(&second.provider(), &pool.providers()[1]),
+            "second concurrent acquire must return extra #1 (warm order)"
+        );
+        drop(second);
+        drop(first);
+
+        let again = pool.acquire().await;
+        assert!(
+            Arc::ptr_eq(&again.provider(), &primary),
+            "after runs finish, the next acquire must reuse the warm primary"
         );
     }
 
