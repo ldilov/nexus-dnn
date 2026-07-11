@@ -648,6 +648,10 @@ impl DownloadOrchestrator {
             )));
         }
 
+        // The host never re-reads the blob; evict its pages so multi-GB
+        // downloads don't pin unified memory the GPU allocator can't reclaim.
+        super::page_cache::evict_written_file(&file).await;
+
         Ok(computed_sha)
     }
 }

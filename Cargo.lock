@@ -3755,6 +3755,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "futures-util",
+ "libc",
  "nexus-huggingface",
  "nexus-model-metadata",
  "nexus-protocol",

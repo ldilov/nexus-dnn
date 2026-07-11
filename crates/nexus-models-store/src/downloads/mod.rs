@@ -6,6 +6,7 @@ pub mod auth;
 pub mod install_map;
 pub mod legibility;
 pub mod orchestrator;
+pub mod page_cache;
 pub mod store;
 
 pub use auth::{TokenEvent, TokenStore};
