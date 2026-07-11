@@ -15,7 +15,7 @@ use tokio::fs::File;
 ///
 /// Purely best-effort: every failure is logged at debug and swallowed —
 /// eviction is an optimization, never a correctness requirement. Sync-only
-/// on non-linux platforms (posix_fadvise is linux-scoped in libc).
+/// on non-linux platforms (fadvise semantics are linux-scoped here).
 pub async fn evict_written_file(file: &File) {
     if let Err(err) = file.sync_data().await {
         tracing::debug!(target: "model_store", error = %err, "page-cache evict: sync_data failed");
@@ -23,24 +23,24 @@ pub async fn evict_written_file(file: &File) {
     }
     #[cfg(target_os = "linux")]
     {
-        use std::os::fd::AsRawFd;
+        use std::os::fd::AsFd;
 
-        // Dup so the blocking task owns an fd independent of `file`'s lifetime.
-        let dup_fd = unsafe { libc::dup(file.as_raw_fd()) };
-        if dup_fd < 0 {
-            tracing::debug!(target: "model_store", "page-cache evict: dup failed");
-            return;
-        }
+        // Duplicate so the blocking task owns a fd independent of `file`.
+        let owned = match file.as_fd().try_clone_to_owned() {
+            Ok(fd) => fd,
+            Err(err) => {
+                tracing::debug!(target: "model_store", error = %err, "page-cache evict: fd clone failed");
+                return;
+            }
+        };
         let joined = tokio::task::spawn_blocking(move || {
-            let rc = unsafe { libc::posix_fadvise(dup_fd, 0, 0, libc::POSIX_FADV_DONTNEED) };
-            unsafe { libc::close(dup_fd) };
-            rc
+            rustix::fs::fadvise(&owned, 0, None, rustix::fs::Advice::DontNeed)
         })
         .await;
         match joined {
-            Ok(0) => {}
-            Ok(rc) => {
-                tracing::debug!(target: "model_store", rc, "page-cache evict: posix_fadvise failed");
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                tracing::debug!(target: "model_store", error = %err, "page-cache evict: fadvise failed");
             }
             Err(err) => {
                 tracing::debug!(target: "model_store", error = %err, "page-cache evict: join failed");
