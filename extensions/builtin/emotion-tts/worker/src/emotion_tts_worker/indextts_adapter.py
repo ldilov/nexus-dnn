@@ -83,6 +83,36 @@ def _gpu_matches_kernel_arch() -> bool:
     return major in (7, 8)
 
 
+def _resolve_output_channels(generation: dict[str, Any]) -> int:
+    """Channel count for the encoded output: 1 (mono) or 2 (dual-mono stereo).
+
+    IndexTTS-2 is mono; `output_channels=2` opts into an L=R stereo file for
+    tools that reject mono. Anything unparseable or <2 stays mono; >2 clamps
+    to 2 (dual-mono beyond stereo is meaningless for a single-voice source).
+    """
+    raw = generation.get("output_channels")
+    try:
+        n = int(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 1
+    return 2 if n >= 2 else 1
+
+
+def _apply_output_channels(wav: "Any", channels: int) -> "Any":
+    """Return `wav` unchanged for mono, or an (N, channels) dual-mono tile.
+
+    The mono path is byte-identical to pre-stereo behaviour; the stereo path
+    flattens any (1, N)/(N, 1) shape to 1-D before duplicating so each output
+    channel is an exact copy of the source.
+    """
+    import numpy as _np
+
+    if channels <= 1:
+        return wav
+    mono = _np.asarray(wav).reshape(-1)
+    return _np.column_stack([mono] * channels)
+
+
 def _resolve_use_cuda_kernel(requested: bool | None) -> bool:
     """Decide whether to attempt BigVGAN's custom CUDA kernel JIT build.
 
@@ -401,6 +431,7 @@ class IndexTtsAdapter:
             from .audio_edit.codecs import encode_output
 
             wav_f = _np.asarray(wav_data).astype(_np.float32) / 32768.0
+            wav_f = _apply_output_channels(wav_f, _resolve_output_channels(segment.generation))
             encode_output(wav_f, sr, Path(segment.output_target_abs))
             _ckpt(f"IndexTTS2.infer returned in {time.time() - started:.1f}s — "
                   f"output={segment.output_target_abs}")
@@ -447,6 +478,9 @@ class IndexTtsAdapter:
             kwargs["interval_silence"] = gen.pop("interval_silence")
         if "max_text_tokens_per_segment" in gen:
             kwargs["max_text_tokens_per_segment"] = gen.pop("max_text_tokens_per_segment")
+        # Encode-time concern (consumed in `synthesise`), never an infer kwarg —
+        # drop it so it can't reach `model.infer(**kwargs)`.
+        gen.pop("output_channels", None)
 
         kwargs["verbose"] = False
         kwargs["stream_return"] = False

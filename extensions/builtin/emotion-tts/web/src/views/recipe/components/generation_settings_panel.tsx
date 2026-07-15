@@ -49,6 +49,10 @@ const CHUNK_TOKENS_HELP =
   "Max text tokens synthesized per chunk. Larger chunks mean fewer splits and " +
   "smoother prosody, but very long chunks can hit the per-chunk audio cap.";
 
+const CHANNELS_HELP =
+  "The voice is mono. Stereo writes a dual-mono file (identical L/R) — twice " +
+  "the size, no extra audio — only for tools that reject mono input.";
+
 function readNumber(generation: Record<string, unknown>, key: string, fallback: number): number {
   const raw = generation[key];
   if (typeof raw === "number" && Number.isFinite(raw)) return raw;
@@ -75,6 +79,7 @@ export function GenerationSettingsPanel({
   const topPId = useId();
   const seedId = useId();
   const chunkId = useId();
+  const channelsId = useId();
 
   const update = (key: string, value: number): void => {
     onGenerationChange({ ...generation, [key]: value });
@@ -106,6 +111,18 @@ export function GenerationSettingsPanel({
     "max_text_tokens_per_segment",
     CHUNK_TOKENS_DEFAULT,
   );
+  const isStereo = readNumber(generation, "output_channels", 1) >= 2;
+
+  const setStereo = (stereo: boolean): void => {
+    if (stereo === isStereo) return;
+    if (stereo) {
+      onGenerationChange({ ...generation, output_channels: 2 });
+    } else {
+      const next = { ...generation };
+      delete next["output_channels"];
+      onGenerationChange(next);
+    }
+  };
 
   return (
     <div className={css.root}>
@@ -235,6 +252,37 @@ export function GenerationSettingsPanel({
               );
             }}
           />
+        </div>
+      </div>
+
+      <div className={css.row}>
+        <span className={css.label} id={`${channelsId}-label`} title={CHANNELS_HELP}>
+          Channels
+        </span>
+        <div
+          className={`${css.control} ${css.seedRow}`}
+          role="radiogroup"
+          aria-labelledby={`${channelsId}-label`}
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked={!isStereo}
+            className={`${css.seedModeBtn} ${!isStereo ? css.seedModeBtnActive : ""}`}
+            onClick={() => setStereo(false)}
+          >
+            Mono
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={isStereo}
+            className={`${css.seedModeBtn} ${isStereo ? css.seedModeBtnActive : ""}`}
+            onClick={() => setStereo(true)}
+            title={CHANNELS_HELP}
+          >
+            Stereo
+          </button>
         </div>
       </div>
 
