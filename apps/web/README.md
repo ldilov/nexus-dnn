@@ -138,8 +138,9 @@ The frontend ships three safety nets, all runnable from `apps/web/`:
   `tests/visual/baselines/`. Capture with
   `pnpm test:visual --update-snapshots`; diff threshold is 0.5 % per-viewport.
 
-Run all three at once via `pnpm scan:all && pnpm test:regression`. CI runs
-the same gates on every PR touching `apps/web/`.
+Run all three at once via `pnpm scan:all && pnpm test:regression`. These are
+local-only — the sole CI gate on `apps/web/` is `audit-redesign.yml` (see below);
+no workflow runs `scan:*`, `tsc`, vitest, or Playwright.
 
 ### Spec 037 — Spectral Graphite redesign harness
 

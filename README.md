@@ -459,10 +459,14 @@ graphify-out/              Generated codebase graph and reports
 ## 🔍 Verification Commands
 
 ```bash
-cargo test
-cargo clippy
+cargo test --workspace          # bare `cargo test` runs only the Tauri shim — see below
+cargo clippy --workspace --all-targets -- -D warnings
 cd apps/web && pnpm test
 ```
+
+`default-members = ["apps/web/src-tauri"]` in the root `Cargo.toml`, so cargo commands without
+`--workspace` or `-p <crate>` build exactly one crate of 34. Use `-p <crate>` while iterating:
+`--workspace` pulls in `nexus-core`, whose build script runs a full `apps/web` npm build.
 
 ## 📄 License
 

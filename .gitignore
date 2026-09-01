@@ -1,7 +1,7 @@
-AGENTS.md
 # Rust / Cargo
 debug/
 target/
+target-fresh/
 **/*.rs.bk
 *.pdb
 **/mutants.out*/
@@ -18,13 +18,17 @@ target/
 Thumbs.db
 desktop.ini
 
-# AI / Agent tooling
-.claude/
+# AI / Agent tooling. AGENTS.md is tracked — it is the agent guide, not tooling.
+**/.claude/
+# Root .claude/ is opened up just far enough to track the boundary rule AGENTS.md links to.
+!/.claude/
+/.claude/*
+!/.claude/rules/
 .claude-octopus/
 .codex/
 .octopus/
 .specify/
-AGENTS.md
+.agents/
 .cursorrules
 .cursor/
 .aider*
@@ -72,9 +76,15 @@ __pycache__/
 .venv/
 venv/
 *.egg-info/
+.pytest_cache/
+.ruff_cache/
 
 # Nexus runtime data
 .nexus/
+.nexus-data/
+
+# Windows path-expansion accident from a mis-quoted script
+%SystemDrive%/
 
 # Logs
 *.log
