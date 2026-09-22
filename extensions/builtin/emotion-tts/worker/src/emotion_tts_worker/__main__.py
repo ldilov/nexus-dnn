@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+
 def _isolate_stdout_fd() -> object:
     """Hard-isolate the JSON-RPC wire (OS fd 1) from non-frame output.
 
@@ -165,7 +166,10 @@ def main() -> int:
     synthesis: SynthesisService | None = None
 
     if model_dir and Path(model_dir).exists():
-        adapter = IndexTtsAdapter(AdapterSettings(model_dir_abs=model_dir))
+        adapter = IndexTtsAdapter(
+            AdapterSettings(model_dir_abs=model_dir, qwen_model_dir_abs=os.environ.get("EMOTIONTTS_QWEN_MODEL_DIR_ABS")),
+            model_family=os.environ.get("EMOTIONTTS_MODEL_FAMILY", "indextts-2"),
+        )
         synthesis = SynthesisService(adapter=adapter, emitter=worker._emit_sync)
         print(f"[main] adapter constructed, model_dir={model_dir}",
               file=sys.stderr, flush=True)

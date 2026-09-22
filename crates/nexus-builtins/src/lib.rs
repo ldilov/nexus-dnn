@@ -243,9 +243,16 @@ struct ModelStoreLocatorAdapter {
 
 #[async_trait::async_trait]
 impl emotion_tts_extension::host_contract::ModelArtifactLocator for ModelStoreLocatorAdapter {
-    /// Resolves a family to the directory holding its snapshot; a single
-    /// resolved file is normalized to its parent so multi-file snapshot
-    /// installs (config + weights + subdirs) resolve as a whole directory.
+    async fn start_download_family(&self, family_id: &str, files: &[String]) -> Result<String, String> {
+        let selection = nexus_extension_deps::FileSelection {
+            files: files.to_vec(),
+            ..Default::default()
+        };
+        self.inner.start_download(family_id, None, &selection).await.map_err(|err| err.to_string())
+    }
+
+    /// Resolve nested artifacts to the model-store snapshot root.
+    /// Unmanaged file paths fall back to their parent directory.
     async fn locate_family(&self, family_id: &str) -> Option<std::path::PathBuf> {
         let raw = self
             .inner
@@ -253,6 +260,13 @@ impl emotion_tts_extension::host_contract::ModelArtifactLocator for ModelStoreLo
             .await
             .ok()
             .flatten()?;
+        let mut cursor = raw.as_path();
+        while let Some(parent) = cursor.parent() {
+            if parent.file_name().is_some_and(|name| name == "model-store-downloads") {
+                return Some(cursor.to_path_buf());
+            }
+            cursor = parent;
+        }
         if raw.is_file() {
             raw.parent().map(std::path::Path::to_path_buf)
         } else {

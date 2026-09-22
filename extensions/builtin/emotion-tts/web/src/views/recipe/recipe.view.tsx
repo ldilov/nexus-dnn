@@ -7,7 +7,9 @@ import {
   type EditChain,
 } from "../../services/audio_edit_client";
 import type { Deployment } from "../../services/deployments_client";
+import type { ModelFamily } from "../../services/engine_settings_client";
 import { apiFetch } from "../../services/http";
+import { isValidTemperature } from "../../services/generation_validation";
 import {
   createMapping,
   deactivateMapping,
@@ -32,13 +34,14 @@ import { DeploymentHeader } from "./components/deployment_header";
 import { DirectModSliderStrip } from "./components/direct_mod_slider_strip";
 import { EmotionStudio } from "./components/emotion_studio";
 import { GenerationSettingsPanel } from "./components/generation_settings_panel";
+import { ModelFamilySettings } from "./components/model_family_settings";
 import { ParsedDialogue } from "./components/parsed_dialogue";
 import { PerformanceSliders, PERFORMANCE_DEFAULTS, type PerformanceSlidersValue } from "./components/performance_sliders";
 import { PreFlightBlock } from "./components/pre_flight_block";
 import { RecentRuns } from "./components/recent_runs";
 import { RecentGenerationsCard } from "./components/recent_generations_card";
 import { RunPanel } from "./components/run_panel";
-import type { StoryboardJob } from "./components/run_panel_items";
+import { withStoryboardIntensity, type StoryboardJob } from "./components/run_panel_items";
 import type { RunProgress } from "./components/storyboard/storyboard_data";
 import { ScriptSection } from "./components/script_section/script_section";
 import type { EditorMode } from "./components/editor_mode_toggle/editor_mode_toggle";
@@ -137,8 +140,13 @@ export function RecipeView(): JSX.Element {
     temperature: 0.8,
     top_p: 0.8,
     seed: 42,
+    num_beams: 10,
+    max_text_tokens_per_segment: 80,
+    lang: "EN",
     ...stripRecipeMeta(seededOverrides),
   }));
+  const [modelFamily, setModelFamily] = useState<ModelFamily | null>(null);
+  const [modelSettingsBusy, setModelSettingsBusy] = useState(true);
   const [cachePolicy, setCachePolicy] = useState<CachePolicy>(() => {
     const v = seededRecipeMeta["cachePolicy"];
     return v === "use_cache" || v === "force_regenerate" || v === "read_only_cache"
@@ -563,6 +571,10 @@ export function RecipeView(): JSX.Element {
     [deployment.deploymentId, mappings],
   );
 
+  const runnableStoryboardJobs = useMemo(
+    () => withStoryboardIntensity(storyboardJobs, performance.intensity),
+    [storyboardJobs, performance.intensity],
+  );
   const createPayload: CreateRunRequest = useMemo(
     () => ({
       script: effectiveScript,
@@ -575,19 +587,17 @@ export function RecipeView(): JSX.Element {
       outputFormat,
       speedFactor,
       globalEmotion: { ...globalEmotion, emotionAlpha: performance.intensity },
-      generation,
+      generation: editorMode === "storyboard"
+        ? { ...generation, speech_render_policy: "phrases-v1" }
+        : generation,
       cachePolicy,
       ...(editorMode === "storyboard" && prebuiltSegments.length > 0
         ? {
-            prebuiltSegments: prebuiltSegments.map((seg) =>
-              seg.emotion
-                ? { ...seg, emotion: { ...seg.emotion, emotionAlpha: performance.intensity } }
-                : seg,
-            ),
+            prebuiltSegments: runnableStoryboardJobs.map((job) => job.segment),
           }
         : {}),
     }),
-    [effectiveScript, editorMode, outputFormat, speedFactor, performance.intensity, globalEmotion, generation, cachePolicy, prebuiltSegments],
+    [effectiveScript, editorMode, outputFormat, speedFactor, performance.intensity, globalEmotion, generation, cachePolicy, prebuiltSegments, runnableStoryboardJobs],
   );
 
   const diagnostics = useMemo(
@@ -616,7 +626,14 @@ export function RecipeView(): JSX.Element {
   );
 
   const hasQueue = editorMode === "storyboard" && prebuiltSegments.length > 0;
-  const canGenerate = effectiveScript.trim().length > 0 || hasQueue;
+  const beams = generation.num_beams;
+  const chunkTokens = generation.max_text_tokens_per_segment;
+  const phraseRendering = createPayload.generation?.speech_render_policy === "phrases-v1";
+  const validGeneration = typeof beams === "number" && Number.isInteger(beams) && beams >= 5 && beams <= 10
+    && isValidTemperature(generation.temperature)
+    && (!phraseRendering || (typeof chunkTokens === "number" && Number.isInteger(chunkTokens) && chunkTokens >= 40 && chunkTokens <= 120));
+  const canGenerate = (effectiveScript.trim().length > 0 || hasQueue)
+    && modelFamily !== null && !modelSettingsBusy && validGeneration;
 
   return (
     <>
@@ -642,14 +659,18 @@ export function RecipeView(): JSX.Element {
       <RecipeUi
         deployment={deployment}
         canGenerate={canGenerate}
-        hero={<DeploymentHeader deployment={deployment} />}
+        hero={<>
+          <DeploymentHeader deployment={deployment} />
+          <ModelFamilySettings deploymentId={deployment.deploymentId}
+            onFamilyChange={setModelFamily} onBusyChange={setModelSettingsBusy} />
+        </>}
         quickActions={
           <RunPanel
             deploymentId={deployment.deploymentId}
             createPayload={createPayload}
             canGenerate={canGenerate}
             diagnostics={legacyDiagnostics}
-            storyboardJobs={editorMode === "storyboard" ? storyboardJobs : undefined}
+            storyboardJobs={editorMode === "storyboard" ? runnableStoryboardJobs : undefined}
             onJobProgressChange={setJobProgress}
           />
         }
@@ -762,6 +783,8 @@ export function RecipeView(): JSX.Element {
               onCachePolicyChange={setCachePolicy}
               generation={generation}
               onGenerationChange={setGeneration}
+              experimentalModel={modelFamily === "indextts-2-5"}
+              phraseRendering={phraseRendering}
             />
           </>
         }

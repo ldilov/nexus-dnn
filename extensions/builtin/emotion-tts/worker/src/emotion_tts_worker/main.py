@@ -9,6 +9,7 @@ Phase 3 under user-story tasks.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import gc
 import json
 import sys
@@ -16,6 +17,7 @@ import threading
 from typing import Any, Awaitable, Callable
 
 from . import __version__
+from .cancellation import GLOBAL_TOKEN
 from .page_cache import default_cache_paths, drop_page_cache
 from .rpc import ErrorCodes, Methods, error_response, ok_response
 from .telemetry import WorkerLogger
@@ -25,6 +27,7 @@ ProtocolVersion = "1.0"
 
 # REQUIRED: every nexus worker implements runtime.release_memory.
 RELEASE_MEMORY = "runtime.release_memory"
+CONTROL_METHODS = frozenset({Methods.HANDSHAKE, Methods.HEALTH, Methods.CANCEL, Methods.SHUTDOWN})
 
 
 def _cuda_memory_mb() -> tuple[int, int]:
@@ -81,6 +84,8 @@ class Worker:
         self._shutdown = asyncio.Event()
         self._stdout_lock = asyncio.Lock()
         self._stdout_sync_lock = threading.Lock()
+        self._operation: asyncio.Task[None] | None = None
+        self._operation_request_id: str | None = None
         self.logger = WorkerLogger(self._emit_sync)
         self._register_intrinsic()
 
@@ -93,38 +98,52 @@ class Worker:
         self.logger.info("worker.start", version=__version__)
         loop = asyncio.get_running_loop()
 
-        # Cross-platform stdin bridge. asyncio.connect_read_pipe(sys.stdin)
-        # is unreliable on Windows — the call returns successfully but
-        line_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
+        # Bridge blocking stdin to asyncio; connect_read_pipe is unreliable on Windows.
+        line_queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=32)
+        stop_pump = threading.Event()
+
+        def enqueue(chunk: bytes | None) -> bool:
+            if stop_pump.is_set():
+                return False
+            pending = asyncio.run_coroutine_threadsafe(line_queue.put(chunk), loop)
+            while not stop_pump.is_set():
+                try:
+                    pending.result(timeout=0.1)
+                    return True
+                except concurrent.futures.TimeoutError:
+                    continue
+            pending.cancel()
+            return False
 
         def _stdin_pump() -> None:
             try:
                 stream = sys.stdin.buffer
-                while True:
+                while not stop_pump.is_set():
                     chunk = stream.readline()
-                    loop.call_soon_threadsafe(line_queue.put_nowait, chunk)
-                    if not chunk:
+                    if not enqueue(chunk) or not chunk:
                         break
             except Exception:  # noqa: BLE001 — last-resort: signal EOF
-                loop.call_soon_threadsafe(line_queue.put_nowait, None)
+                if not stop_pump.is_set():
+                    enqueue(None)
 
         threading.Thread(target=_stdin_pump, daemon=True, name="emotion_tts_worker.stdin").start()
 
-        while not self._shutdown.is_set():
-            try:
+        try:
+            while not self._shutdown.is_set():
                 line = await line_queue.get()
-            except (asyncio.CancelledError, KeyboardInterrupt):
-                break
-            if not line:
-                # Empty bytes (EOF on parent close) or None (pump errored)
-                # — either way we're done.
-                break
-            await self._dispatch_line(line)
+                if not line:
+                    break
+                await self._dispatch_line(line, background=True)
+        except (asyncio.CancelledError, KeyboardInterrupt):
+            pass
+        finally:
+            stop_pump.set()
+            await self._drain_operation()
 
         self.logger.info("worker.stop")
         return 0
 
-    async def _dispatch_line(self, line: bytes) -> None:
+    async def _dispatch_line(self, line: bytes, *, background: bool = False) -> None:
         try:
             request = json.loads(line)
         except json.JSONDecodeError as exc:
@@ -152,6 +171,47 @@ class Worker:
             await self._emit(error_response(request_id, ErrorCodes.METHOD_NOT_FOUND, f"method not found: {method}"))
             return
 
+        if method in CONTROL_METHODS:
+            await self._invoke(handler, method, request_id, params)
+            return
+        if self._operation is not None and not self._operation.done():
+            if request_id is not None:
+                await self._emit(error_response(
+                    request_id, ErrorCodes.RUNTIME_UNAVAILABLE,
+                    "worker is busy; retry after the active operation completes",
+                    {"category": "worker_busy"},
+                ))
+            return
+
+        self._operation_request_id = (
+            str(params.get("request_id", ""))
+            if method in {Methods.SYNTHESIZE, Methods.SYNTHESIZE_BATCH} and isinstance(params, dict)
+            else None
+        )
+        if self._operation_request_id:
+            GLOBAL_TOKEN.reserve(self._operation_request_id)
+        self._operation = asyncio.create_task(self._run_operation(handler, method, request_id, params))
+        if not background:
+            await asyncio.shield(self._operation)
+
+    def request_cancel(self, request_id: str) -> bool:
+        """Request cooperative stop, including before synthesis binds its token."""
+        return GLOBAL_TOKEN.cancel(request_id)
+
+    async def _drain_operation(self) -> None:
+        if self._operation_request_id:
+            self.request_cancel(self._operation_request_id)
+        if self._operation is not None:
+            await asyncio.shield(self._operation)
+
+    async def _run_operation(self, handler: Handler, method: str, request_id: Any, params: Any) -> None:
+        try:
+            await self._invoke(handler, method, request_id, params)
+        finally:
+            if self._operation_request_id:
+                GLOBAL_TOKEN.clear()
+
+    async def _invoke(self, handler: Handler, method: str, request_id: Any, params: Any) -> None:
         try:
             result = await handler(params)
         except ValueError as exc:
@@ -227,13 +287,14 @@ class Worker:
             return {"status": "ok", "version": __version__}
 
         async def shutdown(_: Any) -> dict[str, Any]:
+            await self._drain_operation()
             evicted = await asyncio.to_thread(drop_page_cache, default_cache_paths())
             self.logger.info("page_cache.dropped", **evicted)
             self._shutdown.set()
             return {"status": "shutting_down"}
 
         async def release_memory(_: Any) -> dict[str, int]:
-            stats = base_release_memory()
+            stats = await asyncio.to_thread(base_release_memory)
             evicted = await asyncio.to_thread(drop_page_cache, default_cache_paths())
             self.logger.info("page_cache.dropped", **evicted)
             return {**stats, "page_cache_files": evicted["files"], "page_cache_bytes": evicted["bytes"]}

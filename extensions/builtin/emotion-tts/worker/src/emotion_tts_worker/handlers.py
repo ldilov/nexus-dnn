@@ -14,8 +14,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import __version__, audio_edit as audio_edit_module
-from .cancellation import GLOBAL_TOKEN
+from . import __version__
+from . import audio_edit as audio_edit_module
 from .main import RELEASE_MEMORY, ProtocolVersion, Worker, base_release_memory
 from .model_loader import (
     ModelLoadFailedError,
@@ -26,7 +26,6 @@ from .model_loader import (
     probe_model_dir,
 )
 from .rpc import ErrorCodes, Methods
-
 
 DEFAULT_HANDSHAKE_PROTOCOL = ProtocolVersion
 
@@ -48,6 +47,9 @@ def register_phase4_handlers(
                 received=str(client_version),
             )
             raise _RpcErrorProxy(mismatch.rpc_error()) from mismatch
+        model_version = None
+        if adapter is not None and hasattr(adapter, "model_version_for_cache"):
+            model_version = await asyncio.to_thread(adapter.model_version_for_cache)
         return {
             "protocol_version": DEFAULT_HANDSHAKE_PROTOCOL,
             "worker_version": __version__,
@@ -56,7 +58,9 @@ def register_phase4_handlers(
             "torch_version": _optional_import_version("torch"),
             "cuda_available": _cuda_available(),
             "device": _active_device(),
-            "model_family_id": "huggingface/IndexTeam/IndexTTS-2",
+            "model_family_id": getattr(adapter, "_model_family", "indextts-2"),
+            "model_version": model_version,
+            "model_identity_version": 1,
             "model_present": adapter is not None and getattr(adapter, "_model", None) is not None,
             "capabilities": [
                 "tts.synthesis",
@@ -84,7 +88,10 @@ def register_phase4_handlers(
 
     async def ensure_model(params: Any) -> dict[str, Any]:
         try:
-            return handle_ensure_model(params if isinstance(params, dict) else {})
+            return await asyncio.to_thread(handle_ensure_model, {
+                **(params if isinstance(params, dict) else {}),
+                "model_family": getattr(adapter, "_model_family", "indextts-2"),
+            })
         except ModelMissingError as exc:
             raise _RpcErrorProxy(exc.rpc_error()) from exc
 
@@ -98,38 +105,38 @@ def register_phase4_handlers(
 
         if adapter is None:
             raise ModelLoadFailedError("adapter is not configured")
-        presence = probe_model_dir(adapter._settings.model_dir_abs)
+        family = getattr(adapter, "_model_family", "indextts-2")
+        presence = await asyncio.to_thread(probe_model_dir, adapter._settings.model_dir_abs, family)
         if not presence.present:
             raise _RpcErrorProxy(ModelMissingError(presence.missing_files).rpc_error())
-        include_qwen = bool(params.get("include_qwen", True)) if isinstance(params, dict) else True
         try:
-            return orchestrate_load(
+            return await asyncio.to_thread(
+                orchestrate_load,
                 adapter_ensure=adapter.ensure_model,
                 emit=worker.emit,
-                include_qwen=include_qwen,
+                include_qwen=False,
             )
         except ModelLoadFailedError as exc:
             raise _RpcErrorProxy(exc.rpc_error()) from exc
 
     async def unload_model(_: Any) -> dict[str, Any]:
-        freed_mb = adapter.unload() if adapter is not None else 0
+        freed_mb = await asyncio.to_thread(adapter.unload) if adapter is not None else 0
         return handle_unload_model(vram_freed_mb=freed_mb)
 
     async def release_memory(_: Any) -> dict[str, int]:
-        # REQUIRED: every nexus worker implements runtime.release_memory.
-        # Full unload first (frees model VRAM), then the generic gc +
+        # Every worker implements runtime.release_memory; unload model VRAM before generic reclaim.
         if adapter is not None:
             try:
-                adapter.unload()
+                await asyncio.to_thread(adapter.unload)
             except Exception as exc:  # noqa: BLE001 — best-effort reclaim
                 worker.logger.warning("release_memory.unload_failed", error=str(exc))
-        return base_release_memory()
+        return await asyncio.to_thread(base_release_memory)
 
     async def cancel(params: Any) -> dict[str, Any]:
         request_id = str(params.get("request_id", "")) if isinstance(params, dict) else ""
         if not request_id:
             raise ValueError("request_id is required")
-        cancelled = GLOBAL_TOKEN.cancel(request_id)
+        cancelled = worker.request_cancel(request_id)
         return {"request_id": request_id, "cancel_acked": cancelled}
 
     async def voice_preprocess(params: Any) -> dict[str, Any]:
@@ -224,12 +231,12 @@ def register_phase4_handlers(
         async def synthesize_batch(params: Any) -> dict[str, Any]:
             if not isinstance(params, dict):
                 raise ValueError("synthesize.batch params must be an object")
-            return synthesis.handle_synthesize_batch(params)
+            return await asyncio.to_thread(synthesis.handle_synthesize_batch, params)
 
         async def synthesize(params: Any) -> dict[str, Any]:
             if not isinstance(params, dict):
                 raise ValueError("synthesize params must be an object")
-            return synthesis.handle_synthesize(params)
+            return await asyncio.to_thread(synthesis.handle_synthesize, params)
 
         worker.register(Methods.SYNTHESIZE_BATCH, synthesize_batch)
         worker.register(Methods.SYNTHESIZE, synthesize)

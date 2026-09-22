@@ -28,6 +28,7 @@ use crate::queue::SharedQueue;
 
 #[derive(Clone)]
 pub struct RuntimeState {
+    pub repos: crate::storage::Repos,
     pub provider: Arc<LeaseProvider>,
     pub pool: Arc<LeaseProviderPool>,
     pub queue: SharedQueue,
@@ -145,16 +146,14 @@ fn normalize_handshake(raw: &Value) -> Value {
     })
 }
 
-/// Optional `POST /runtime/start` body. `numWorkers` selects how many TTS
-/// workers may run concurrently this session (each a full resident model,
-/// ~N× VRAM), clamped to `[1, EMOTIONTTS_MAX_WORKERS]`. Absent ⇒ 1.
-/// `warmup` (default `true`) preloads exactly `numWorkers` workers in the
-/// background so the selected concurrency is resident; set `false` to keep
-/// them lazy. Warming the full env ceiling regardless of `numWorkers` was the
-/// 2026-07-11 memory-blowout bug (4 models resident behind a 1-worker UI).
+/// `deploymentId` selects the persisted family; omission preserves the previous family.
+/// `numWorkers` defaults to one and is clamped to the configured ceiling.
+/// `warmup` preloads available workers up to that count; busy slots are never borrowed.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct StartRequest {
+    #[serde(default)]
+    deployment_id: Option<String>,
     #[serde(default)]
     num_workers: Option<usize>,
     #[serde(default = "default_true")]
@@ -164,6 +163,7 @@ struct StartRequest {
 impl Default for StartRequest {
     fn default() -> Self {
         Self {
+            deployment_id: None,
             num_workers: None,
             warmup: default_true(),
         }
@@ -176,6 +176,16 @@ const fn default_true() -> bool {
 
 async fn start(State(state): State<RuntimeState>, body: Option<Json<StartRequest>>) -> Response {
     let req = body.map(|Json(b)| b).unwrap_or_default();
+    let family = match selected_family(&state, req.deployment_id.as_deref()).await {
+        Ok(family) => family,
+        Err(err) => return err.into_response(),
+    };
+    let Some(first_provider) = state.pool.try_acquire() else {
+        return EmotionTtsError::conflict(
+            "all speech workers are in use; retry Start when generation finishes",
+        )
+        .into_response();
+    };
     let ceiling = crate::dispatcher::worker_ceiling();
     let requested = req.num_workers.unwrap_or(1).clamp(1, ceiling);
     let active = state.queue.set_max_in_flight(requested);
@@ -191,7 +201,15 @@ async fn start(State(state): State<RuntimeState>, body: Option<Json<StartRequest
             // A worker is truly warm only when its model is resident, not when its
             // process exists — so send + await an idempotent `model.load` first.
             let mut loaded = 0usize;
-            for (idx, provider) in pool.providers()[..warm].iter().enumerate() {
+            let mut reserved = vec![first_provider];
+            for idx in 0..warm {
+                if idx > 0 {
+                    let Some(slot) = pool.try_acquire() else {
+                        break;
+                    };
+                    reserved.push(slot);
+                }
+                let provider = reserved[idx].provider();
                 if pool.generation() != gen {
                     tracing::info!(
                         target: "emotion_tts::dispatch",
@@ -200,7 +218,7 @@ async fn start(State(state): State<RuntimeState>, body: Option<Json<StartRequest
                     );
                     return;
                 }
-                let client = match provider.spawn_if_needed().await {
+                let client = match spawn_selected(&provider, family.as_deref()).await {
                     Ok(client) => client,
                     Err(err) => {
                         tracing::error!(
@@ -240,6 +258,7 @@ async fn start(State(state): State<RuntimeState>, body: Option<Json<StartRequest
                 workers = loaded,
                 "runtime warmup complete"
             );
+            while reserved.pop().is_some() {}
         });
         return (
             StatusCode::ACCEPTED,
@@ -252,7 +271,7 @@ async fn start(State(state): State<RuntimeState>, body: Option<Json<StartRequest
             .into_response();
     }
 
-    match state.provider.spawn_if_needed().await {
+    match spawn_selected(&first_provider.provider(), family.as_deref()).await {
         Ok(_) => (
             StatusCode::ACCEPTED,
             Json(json!({
@@ -263,6 +282,31 @@ async fn start(State(state): State<RuntimeState>, body: Option<Json<StartRequest
         )
             .into_response(),
         Err(err) => err.into_response(),
+    }
+}
+
+async fn selected_family(state: &RuntimeState, deployment: Option<&str>) -> Result<Option<String>> {
+    let Some(raw_id) = deployment else {
+        return Ok(None);
+    };
+    let id = crate::domain::DeploymentId::try_from(raw_id)?;
+    let row = state
+        .repos
+        .deployments
+        .get(&id)
+        .await?
+        .ok_or_else(|| EmotionTtsError::not_found(format!("deployment {id}")))?;
+    crate::families::validate_family_id(&row.model_family)?;
+    Ok(Some(row.model_family))
+}
+
+async fn spawn_selected(
+    provider: &LeaseProvider,
+    family: Option<&str>,
+) -> Result<crate::backend_client::BackendClient> {
+    match family {
+        Some(family) => provider.spawn_for_family(family).await,
+        None => provider.spawn_if_needed().await,
     }
 }
 

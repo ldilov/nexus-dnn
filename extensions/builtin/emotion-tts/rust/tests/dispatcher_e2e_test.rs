@@ -30,6 +30,7 @@ use tokio::sync::mpsc;
 
 struct ChannelLease {
     id: RuntimeLeaseId,
+    released: std::sync::atomic::AtomicBool,
     /// Receiver wrapped in a Mutex so `subscribe_notifications` can take it
     /// exactly once (the dispatcher only subscribes once per run).
     notif_rx: tokio::sync::Mutex<Option<mpsc::UnboundedReceiver<NotificationEnvelope>>>,
@@ -48,6 +49,7 @@ impl ChannelLease {
         let (tx, rx) = mpsc::unbounded_channel();
         let lease = Arc::new(Self {
             id: RuntimeLeaseId::new(),
+            released: std::sync::atomic::AtomicBool::new(false),
             notif_rx: tokio::sync::Mutex::new(Some(rx)),
             handler: Arc::new(handler),
         });
@@ -62,7 +64,11 @@ impl BackendRuntimeLease for ChannelLease {
     }
 
     fn state(&self) -> LeaseState {
-        LeaseState::Ready
+        if self.released.load(std::sync::atomic::Ordering::SeqCst) {
+            LeaseState::Released
+        } else {
+            LeaseState::Ready
+        }
     }
 
     async fn send_rpc(
@@ -85,6 +91,8 @@ impl BackendRuntimeLease for ChannelLease {
     }
 
     async fn release(&self) -> Result<(), LeaseError> {
+        self.released
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 }
@@ -114,6 +122,463 @@ async fn fresh_pool() -> SqlitePool {
             .unwrap_or_else(|e| panic!("migration {} failed: {e}", m.name));
     }
     pool
+}
+
+struct SelectedFamilyFactory {
+    requested: std::sync::Mutex<Vec<String>>,
+    leases: std::sync::Mutex<Vec<Arc<ChannelLease>>>,
+    timeout_batch: bool,
+    cancel_startup: bool,
+}
+
+#[async_trait]
+impl LeaseFactory for SelectedFamilyFactory {
+    async fn acquire(&self) -> emotion_tts_extension::domain::Result<SharedLease> {
+        self.acquire_for_family("indextts-2").await
+    }
+    async fn acquire_for_family_cancellable(
+        &self,
+        family: &str,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> emotion_tts_extension::domain::Result<SharedLease> {
+        if self.cancel_startup && family == "indextts-2-5" {
+            self.requested.lock().unwrap().push(family.into());
+            cancel.cancel();
+            return Err(
+                emotion_tts_extension::domain::EmotionTtsError::RuntimeUnavailable(
+                    "cold startup failed after cancellation".into(),
+                ),
+            );
+        }
+        self.acquire_for_family(family).await
+    }
+    async fn acquire_for_family(
+        &self,
+        family: &str,
+    ) -> emotion_tts_extension::domain::Result<SharedLease> {
+        self.requested.lock().unwrap().push(family.into());
+        let family = family.to_string();
+        let timeout_batch = self.timeout_batch;
+        let sender = Arc::new(std::sync::Mutex::new(
+            None::<mpsc::UnboundedSender<NotificationEnvelope>>,
+        ));
+        let notifications = sender.clone();
+        let (lease, tx) = ChannelLease::new(move |method, params| {
+            if method == "handshake" {
+                return Ok(
+                    json!({"model_family_id": family, "model_version": format!("{family}@revision-test"), "worker_version": "test"}),
+                );
+            }
+            assert_eq!(method, "synthesize.batch");
+            if timeout_batch {
+                return Err(LeaseError::Timeout);
+            }
+            for segment in params["segments"].as_array().unwrap() {
+                notifications.lock().unwrap().as_ref().unwrap().send(NotificationEnvelope {
+                    method: "segment_completed".into(),
+                    params: json!({"segmentId": segment["segment_id"], "runId": params["run_id"], "durationMs": 100, "outputPathAbs": segment["output_target_abs"]}),
+                }).unwrap();
+            }
+            Ok(json!({"request_id": params["request_id"], "status": "ok", "segments": []}))
+        });
+        *sender.lock().unwrap() = Some(tx);
+        self.leases.lock().unwrap().push(lease.clone());
+        Ok(lease)
+    }
+}
+
+#[tokio::test]
+async fn dispatcher_switches_to_persisted_family_and_caches_its_revision() {
+    assert_selected_dispatch(false, false).await;
+}
+
+#[tokio::test]
+async fn dispatcher_terminates_timed_out_worker_before_finishing_run() {
+    assert_selected_dispatch(true, false).await;
+}
+
+#[tokio::test]
+async fn dispatcher_preserves_cancelled_when_startup_later_fails() {
+    assert_selected_dispatch(false, true).await;
+}
+
+async fn assert_selected_dispatch(timeout_batch: bool, cancel_startup: bool) {
+    let repos = Repos::from_pool(fresh_pool().await);
+    let dep = DeploymentId::new();
+    let voice = VoiceAssetId::new();
+    let run_id = RunId::new();
+    let deployment: DeploymentRow = serde_json::from_value(json!({
+        "deployment_id": dep.as_str(), "host_extension_instance_ref": "host:test",
+        "display_name": "Family dispatch", "default_output_format": "wav",
+        "default_speed_factor": 1.0, "default_generation_overrides_json": "{}",
+        "created_at": 1, "updated_at": 1
+    }))
+    .unwrap();
+    repos.deployments.insert(&deployment).await.unwrap();
+    repos
+        .deployments
+        .patch_engine_settings(&dep, None, None, None, Some("indextts-2-5"))
+        .await
+        .unwrap();
+    let voice_row: VoiceAssetRow = serde_json::from_value(json!({
+        "voice_asset_id": voice.as_str(), "deployment_id": dep.as_str(), "display_name": "Reference",
+        "kind": "speaker", "audio_artifact_ref": "/tmp/reference.wav", "content_sha256": "a".repeat(64),
+        "source_type": "upload", "is_active": true, "created_at": 1, "updated_at": 1
+    })).unwrap();
+    repos.voice_assets.insert(&voice_row).await.unwrap();
+    let run: RunRow = serde_json::from_value(json!({
+        "run_id": run_id.as_str(), "deployment_id": dep.as_str(), "kind": "batch", "status": "queued",
+        "script_snapshot": "A complete passage.", "parser_mode": "raw_text", "generation_settings_json": "{}",
+        "output_format": "wav", "speed_factor": 1.0, "speed_mode": "preserve_pitch",
+        "cache_policy": "force_regenerate", "seed_strategy": "fixed", "base_seed": 42,
+        "extension_version": "test", "queued_at": 1,
+        "prebuilt_segments_json": json!([{"text": "A complete passage.", "voice_asset_id": voice.as_str()}]).to_string()
+    })).unwrap();
+    repos.runs.insert(&run).await.unwrap();
+    let factory = Arc::new(SelectedFamilyFactory {
+        requested: std::sync::Mutex::new(vec![]),
+        leases: std::sync::Mutex::new(vec![]),
+        timeout_batch,
+        cancel_startup,
+    });
+    let provider = Arc::new(LeaseProvider::new(factory.clone()));
+    provider.spawn_for_family("indextts-2").await.unwrap();
+    let queue = Arc::new(RuntimeQueue::new());
+    queue
+        .enqueue(run_id.clone(), dep.as_str(), RunClass::Batch)
+        .await;
+    let output = tempfile::tempdir().unwrap();
+    let handle = spawn_dispatcher(
+        queue,
+        repos.clone(),
+        provider.clone(),
+        Arc::new(RunChannelRegistry::new()),
+        None,
+        "test",
+        output.path().into(),
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let status = repos.runs.get(&run_id).await.unwrap().unwrap().status;
+            if status
+                == if cancel_startup {
+                    "cancelled"
+                } else if timeout_batch {
+                    "failed"
+                } else {
+                    "completed"
+                }
+            {
+                break;
+            }
+            if !timeout_batch {
+                assert_ne!(status, "failed");
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        *factory.requested.lock().unwrap(),
+        ["indextts-2", "indextts-2-5"]
+    );
+    if timeout_batch || cancel_startup {
+        assert!(provider.current().await.is_none());
+        assert!(factory
+            .leases
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|lease| lease.state() == LeaseState::Released));
+        handle.abort();
+        return;
+    }
+    let utterance = repos
+        .utterances
+        .list_by_run(&run_id)
+        .await
+        .unwrap()
+        .remove(0);
+    let hash = emotion_tts_extension::domain::ContentHash::try_from(
+        utterance.content_hash.unwrap().as_str(),
+    )
+    .unwrap();
+    let cached = repos.cache.get(&hash).await.unwrap().unwrap();
+    assert_eq!(cached.model_version, "indextts-2-5@revision-test");
+    handle.abort();
+}
+
+struct CancellableLease {
+    id: RuntimeLeaseId,
+    calls: mpsc::UnboundedSender<(String, serde_json::Value)>,
+    cancel_acked: std::sync::atomic::AtomicBool,
+    first_finished: std::sync::atomic::AtomicBool,
+    batch_count: std::sync::atomic::AtomicUsize,
+    finish_first: tokio::sync::Notify,
+    notifications: std::sync::Mutex<Option<mpsc::UnboundedSender<NotificationEnvelope>>>,
+    writer: Option<mpsc::Sender<(String, serde_json::Value)>>,
+    cancel_on_first_poll: std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>,
+    batch_waker: std::sync::Mutex<Option<std::task::Waker>>,
+}
+
+#[async_trait]
+impl BackendRuntimeLease for CancellableLease {
+    fn id(&self) -> RuntimeLeaseId {
+        self.id.clone()
+    }
+
+    fn state(&self) -> LeaseState {
+        LeaseState::Ready
+    }
+
+    async fn send_rpc(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, LeaseError> {
+        if let Some(writer) = &self.writer {
+            if method != "handshake" {
+                if method == "synthesize.batch" {
+                    let cancel = self.cancel_on_first_poll.lock().unwrap().take();
+                    if let Some(cancel) = cancel {
+                        self.calls
+                            .send(("batch_enqueue_delayed".into(), params.clone()))
+                            .unwrap();
+                        cancel.cancel();
+                        futures::pending!();
+                    }
+                }
+                writer
+                    .send((method.to_string(), params.clone()))
+                    .await
+                    .unwrap();
+            }
+        }
+        self.calls
+            .send((method.to_string(), params.clone()))
+            .unwrap();
+        match method {
+            "handshake" => Ok(json!({"model_family_id": "indextts-2"})),
+            "synthesize.batch" => {
+                use std::sync::atomic::Ordering::SeqCst;
+
+                if self.batch_count.fetch_add(1, SeqCst) == 0 {
+                    let finish = self.finish_first.notified();
+                    tokio::pin!(finish);
+                    let mut waiting_reported = false;
+                    std::future::poll_fn(|cx| {
+                        *self.batch_waker.lock().unwrap() = Some(cx.waker().clone());
+                        if self.cancel_acked.load(SeqCst) && !waiting_reported {
+                            waiting_reported = true;
+                            self.calls
+                                .send(("waiting_for_terminal".into(), json!({})))
+                                .unwrap();
+                        }
+                        std::future::Future::poll(finish.as_mut(), cx)
+                    })
+                    .await;
+                    self.first_finished.store(true, SeqCst);
+                    return Err(LeaseError::Cancelled);
+                }
+                assert!(
+                    self.first_finished.load(SeqCst),
+                    "next batch reached a busy worker"
+                );
+                for segment in params["segments"].as_array().unwrap() {
+                    self.notifications
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .unwrap()
+                        .send(NotificationEnvelope {
+                            method: "segment_completed".into(),
+                            params: json!({
+                                "segmentId": segment["segment_id"], "runId": params["run_id"],
+                                "durationMs": 100, "outputPathAbs": segment["output_target_abs"]
+                            }),
+                        })
+                        .unwrap();
+                }
+                Ok(json!({"request_id": params["request_id"], "status": "ok", "segments": []}))
+            }
+            "cancel" => {
+                self.cancel_acked
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                if let Some(waker) = self.batch_waker.lock().unwrap().as_ref() {
+                    waker.wake_by_ref();
+                }
+                Ok(json!({"request_id": params["request_id"], "cancel_acked": true}))
+            }
+            _ => panic!("unexpected RPC: {method}"),
+        }
+    }
+
+    async fn subscribe_notifications(&self) -> NotificationStream {
+        let (tx, rx) = mpsc::unbounded_channel();
+        *self.notifications.lock().unwrap() = Some(tx);
+        Box::pin(tokio_stream::wrappers::UnboundedReceiverStream::new(rx))
+    }
+
+    async fn release(&self) -> Result<(), LeaseError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn cancellation_waits_for_active_batch_before_starting_next_run() {
+    assert_cancellation_ordering(false).await;
+}
+
+#[tokio::test]
+async fn cancellation_cannot_overtake_delayed_batch_on_full_sender() {
+    assert_cancellation_ordering(true).await;
+}
+
+async fn assert_cancellation_ordering(delay_enqueue: bool) {
+    let repos = Repos::from_pool(fresh_pool().await);
+    let dep = DeploymentId::new();
+    let voice = VoiceAssetId::new();
+    let run_id = RunId::new();
+    let now = Utc::now().timestamp();
+    let deployment: DeploymentRow = serde_json::from_value(json!({
+        "deployment_id": dep.as_str(), "host_extension_instance_ref": "host:test",
+        "display_name": "Cancellation contract", "default_output_format": "wav",
+        "default_speed_factor": 1.0, "default_generation_overrides_json": "{}",
+        "created_at": now, "updated_at": now
+    }))
+    .unwrap();
+    repos.deployments.insert(&deployment).await.unwrap();
+    let voice_row: VoiceAssetRow = serde_json::from_value(json!({
+        "voice_asset_id": voice.as_str(), "deployment_id": dep.as_str(),
+        "display_name": "Reference", "kind": "speaker", "audio_artifact_ref": "/tmp/reference.wav",
+        "content_sha256": "a".repeat(64), "source_type": "upload", "is_active": true,
+        "created_at": now, "updated_at": now
+    }))
+    .unwrap();
+    repos.voice_assets.insert(&voice_row).await.unwrap();
+    let run: RunRow = serde_json::from_value(json!({
+        "run_id": run_id.as_str(), "deployment_id": dep.as_str(), "kind": "batch",
+        "status": "queued", "script_snapshot": "A complete passage.", "parser_mode": "raw_text",
+        "generation_settings_json": "{}", "output_format": "wav", "speed_factor": 1.0,
+        "speed_mode": "preserve_pitch", "cache_policy": "force_regenerate",
+        "seed_strategy": "fixed", "base_seed": 42, "extension_version": "test", "queued_at": now,
+        "prebuilt_segments_json": json!([{"text": "A complete passage.", "voice_asset_id": voice.as_str()}]).to_string()
+    })).unwrap();
+    repos.runs.insert(&run).await.unwrap();
+    let next_run_id = RunId::new();
+    let next_run = RunRow {
+        run_id: next_run_id.clone(),
+        ..run.clone()
+    };
+    repos.runs.insert(&next_run).await.unwrap();
+
+    let (calls, mut received) = mpsc::unbounded_channel();
+    let (writer, mut wire) = mpsc::channel(1);
+    writer
+        .send(("full_sender".into(), json!({})))
+        .await
+        .unwrap();
+    let lease = Arc::new(CancellableLease {
+        id: RuntimeLeaseId::new(),
+        calls,
+        cancel_acked: std::sync::atomic::AtomicBool::new(false),
+        first_finished: std::sync::atomic::AtomicBool::new(false),
+        batch_count: std::sync::atomic::AtomicUsize::new(0),
+        finish_first: tokio::sync::Notify::new(),
+        notifications: std::sync::Mutex::new(None),
+        writer: delay_enqueue.then_some(writer),
+        cancel_on_first_poll: std::sync::Mutex::new(None),
+        batch_waker: std::sync::Mutex::new(None),
+    });
+    let provider = Arc::new(LeaseProvider::new(Arc::new(StaticLeaseFactory(
+        lease.clone(),
+    ))));
+    let queue = Arc::new(RuntimeQueue::new());
+    let first = queue
+        .enqueue(run_id.clone(), dep.as_str(), RunClass::Batch)
+        .await;
+    queue
+        .enqueue(next_run_id.clone(), dep.as_str(), RunClass::Batch)
+        .await;
+    if delay_enqueue {
+        *lease.cancel_on_first_poll.lock().unwrap() = Some(first.cancel);
+    }
+    let output = tempfile::tempdir().unwrap();
+    let dispatcher = spawn_dispatcher(
+        queue.clone(),
+        repos.clone(),
+        provider,
+        Arc::new(RunChannelRegistry::new()),
+        None,
+        "test",
+        output.path().to_path_buf(),
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        if delay_enqueue {
+            loop {
+                let (event, _) = received.recv().await.unwrap();
+                if event == "batch_enqueue_delayed" {
+                    break;
+                }
+            }
+            assert_eq!(wire.recv().await.unwrap().0, "full_sender");
+            assert_eq!(wire.recv().await.unwrap().0, "synthesize.batch");
+            assert_eq!(wire.recv().await.unwrap().0, "cancel");
+        }
+        let batch = loop {
+            let (method, params) = received.recv().await.unwrap();
+            if method == "synthesize.batch" {
+                break params;
+            }
+        };
+        if !delay_enqueue {
+            assert!(queue.cancel(&run_id).await);
+        }
+        let (method, params) = received.recv().await.unwrap();
+        assert_eq!(method, "cancel");
+        assert_eq!(params, json!({"request_id": batch["request_id"]}));
+        assert!(batch["request_id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty()));
+        let (event, _) = received.recv().await.unwrap();
+        assert_eq!(event, "waiting_for_terminal");
+        let snapshot = queue.snapshot().await;
+        assert_eq!(snapshot.in_flight, vec![run_id.clone()]);
+        assert_eq!(snapshot.pending, vec![next_run_id.clone()]);
+        assert_eq!(
+            repos.runs.get(&run_id).await.unwrap().unwrap().status,
+            "running"
+        );
+        assert!(received.try_recv().is_err());
+        lease.finish_first.notify_one();
+
+        if delay_enqueue {
+            assert_eq!(wire.recv().await.unwrap().0, "synthesize.batch");
+        }
+        let (refresh, _) = received.recv().await.unwrap();
+        assert_eq!(refresh, "handshake");
+        let (method, next_batch) = received.recv().await.unwrap();
+        assert_eq!(method, "synthesize.batch");
+        assert_eq!(next_batch["run_id"], next_run_id.as_str());
+        loop {
+            if repos.runs.get(&next_run_id).await.unwrap().unwrap().status == "completed" {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            repos.runs.get(&run_id).await.unwrap().unwrap().status,
+            "cancelled"
+        );
+        let utterances = repos.utterances.list_by_run(&run_id).await.unwrap();
+        assert_eq!(utterances.len(), 1);
+        assert_eq!(utterances[0].status, "cancelled");
+        assert!(utterances[0].audio_artifact_ref.is_none());
+    })
+    .await
+    .expect("dispatcher must await cancellation completion before the next batch");
+    dispatcher.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -239,6 +704,9 @@ async fn dispatcher_emits_segment_events_and_runs_to_completion() {
     // Build ChannelLease. The RPC handler for `synthesize.batch` reads the
     // first segment_id from the params, then spawns a task that pushes
     let (lease, notif_tx) = ChannelLease::new(move |method, _params| {
+        if method == "handshake" {
+            return Ok(json!({}));
+        }
         if method != "synthesize.batch" {
             return Err(LeaseError::Rpc {
                 code: -32601,
@@ -514,6 +982,9 @@ async fn dispatcher_writes_export_history_on_completed_run() {
 
     let wav_path_for_notifier = wav_path_str.clone();
     let (lease, notif_tx) = ChannelLease::new(move |method, _params| {
+        if method == "handshake" {
+            return Ok(json!({}));
+        }
         if method != "synthesize.batch" {
             return Err(LeaseError::Rpc {
                 code: -32601,
@@ -764,12 +1235,19 @@ async fn dispatcher_serves_cache_hits_without_calling_worker() {
     let cache_input = CacheKeyInput {
         extension_version: "0.0.0-test".into(),
         runtime_version: emotion_tts_extension::backend_client::FALLBACK_RUNTIME_VERSION.into(),
-        model_version: emotion_tts_extension::backend_client::FALLBACK_MODEL_VERSION.into(),
-        model_family: emotion_tts_extension::backend_client::FALLBACK_MODEL_FAMILY.into(),
+        model_version: "indextts-2".into(),
+        model_family: "indextts-2".into(),
         text: "Narrator: Hello world.".into(),
         speaker_ref_sha256: voice_sha256,
         emotion: EmotionPayload::None,
-        generation_params: BTreeMap::new(),
+        generation_params: BTreeMap::from([
+            ("num_beams".into(), "10".into()),
+            ("speech_render_policy".into(), "legacy-v1".into()),
+            (
+                "text_normalization_revision".into(),
+                "prose-dashes-v1".into(),
+            ),
+        ]),
         seed: 42,
         speed_factor: 1.0,
         speed_mode: "preserve_pitch".into(),
@@ -785,7 +1263,7 @@ async fn dispatcher_serves_cache_hits_without_calling_worker() {
             audio_artifact_ref: "/tmp/cached_seg.wav".into(),
             extension_version: "0.0.0-test".into(),
             runtime_version: emotion_tts_extension::backend_client::FALLBACK_RUNTIME_VERSION.into(),
-            model_version: emotion_tts_extension::backend_client::FALLBACK_MODEL_VERSION.into(),
+            model_version: "indextts-2".into(),
             size_bytes: 100,
             hit_count: 0,
             created_at: now,
@@ -1007,12 +1485,19 @@ async fn resume_run_reuses_cache_from_original() {
     let cache_input = CacheKeyInput {
         extension_version: "0.0.0-test".into(),
         runtime_version: emotion_tts_extension::backend_client::FALLBACK_RUNTIME_VERSION.into(),
-        model_version: emotion_tts_extension::backend_client::FALLBACK_MODEL_VERSION.into(),
-        model_family: emotion_tts_extension::backend_client::FALLBACK_MODEL_FAMILY.into(),
+        model_version: "indextts-2".into(),
+        model_family: "indextts-2".into(),
         text: "Narrator: Hello world.".into(),
         speaker_ref_sha256: voice_sha256,
         emotion: EmotionPayload::None,
-        generation_params: BTreeMap::new(),
+        generation_params: BTreeMap::from([
+            ("num_beams".into(), "10".into()),
+            ("speech_render_policy".into(), "legacy-v1".into()),
+            (
+                "text_normalization_revision".into(),
+                "prose-dashes-v1".into(),
+            ),
+        ]),
         seed: 42,
         speed_factor: 1.0,
         speed_mode: "preserve_pitch".into(),
@@ -1028,7 +1513,7 @@ async fn resume_run_reuses_cache_from_original() {
             audio_artifact_ref: "/tmp/resume_cached_seg.wav".into(),
             extension_version: "0.0.0-test".into(),
             runtime_version: emotion_tts_extension::backend_client::FALLBACK_RUNTIME_VERSION.into(),
-            model_version: emotion_tts_extension::backend_client::FALLBACK_MODEL_VERSION.into(),
+            model_version: "indextts-2".into(),
             size_bytes: 100,
             hit_count: 0,
             created_at: now,
@@ -1288,6 +1773,9 @@ async fn raw_text_run_uses_deployment_default_voice() {
     std::fs::create_dir_all(&wav_dir).unwrap();
 
     let (lease, notif_tx) = ChannelLease::new(move |method, _params| {
+        if method == "handshake" {
+            return Ok(json!({}));
+        }
         if method != "synthesize.batch" {
             return Err(LeaseError::Rpc {
                 code: -32601,
@@ -1550,6 +2038,9 @@ async fn test_line_skips_cache_and_export() {
 
     let wav_path_for_notifier = wav_path_str.clone();
     let (lease, notif_tx) = ChannelLease::new(move |method, _params| {
+        if method == "handshake" {
+            return Ok(json!({}));
+        }
         if method != "synthesize.batch" {
             return Err(LeaseError::Rpc {
                 code: -32601,
@@ -1822,12 +2313,19 @@ async fn mapping_vector_preset_default_applied_to_cache_key() {
     let expected_cache_input = CacheKeyInput {
         extension_version: "0.0.0-test".into(),
         runtime_version: emotion_tts_extension::backend_client::FALLBACK_RUNTIME_VERSION.into(),
-        model_version: emotion_tts_extension::backend_client::FALLBACK_MODEL_VERSION.into(),
-        model_family: emotion_tts_extension::backend_client::FALLBACK_MODEL_FAMILY.into(),
+        model_version: "indextts-2".into(),
+        model_family: "indextts-2".into(),
         text: "Narrator: Hello world.".into(),
         speaker_ref_sha256: voice_sha256.clone(),
         emotion: EmotionPayload::EmotionVector { vector, alpha: 1.0 },
-        generation_params: BTreeMap::new(),
+        generation_params: BTreeMap::from([
+            ("num_beams".into(), "10".into()),
+            ("speech_render_policy".into(), "legacy-v1".into()),
+            (
+                "text_normalization_revision".into(),
+                "prose-dashes-v1".into(),
+            ),
+        ]),
         seed: 42,
         speed_factor: 1.0,
         speed_mode: "preserve_pitch".into(),
@@ -1858,7 +2356,7 @@ async fn mapping_vector_preset_default_applied_to_cache_key() {
             audio_artifact_ref: "/tmp/cached_vec_preset_seg.wav".into(),
             extension_version: "0.0.0-test".into(),
             runtime_version: emotion_tts_extension::backend_client::FALLBACK_RUNTIME_VERSION.into(),
-            model_version: emotion_tts_extension::backend_client::FALLBACK_MODEL_VERSION.into(),
+            model_version: "indextts-2".into(),
             size_bytes: 100,
             hit_count: 0,
             created_at: now,
@@ -2080,15 +2578,22 @@ async fn inline_emotion_vector_override_applied_to_cache_key() {
     let expected_cache_input = CacheKeyInput {
         extension_version: "0.0.0-test".into(),
         runtime_version: emotion_tts_extension::backend_client::FALLBACK_RUNTIME_VERSION.into(),
-        model_version: emotion_tts_extension::backend_client::FALLBACK_MODEL_VERSION.into(),
-        model_family: emotion_tts_extension::backend_client::FALLBACK_MODEL_FAMILY.into(),
+        model_version: "indextts-2".into(),
+        model_family: "indextts-2".into(),
         text: "Hello world.".into(),
         speaker_ref_sha256: voice_sha256.clone(),
         emotion: EmotionPayload::EmotionVector {
             vector: inline_vector,
             alpha: 1.0,
         },
-        generation_params: BTreeMap::new(),
+        generation_params: BTreeMap::from([
+            ("num_beams".into(), "10".into()),
+            ("speech_render_policy".into(), "legacy-v1".into()),
+            (
+                "text_normalization_revision".into(),
+                "prose-dashes-v1".into(),
+            ),
+        ]),
         seed: 42,
         speed_factor: 1.0,
         speed_mode: "preserve_pitch".into(),
@@ -2119,7 +2624,7 @@ async fn inline_emotion_vector_override_applied_to_cache_key() {
             audio_artifact_ref: "/tmp/cached_inline_vec_seg.wav".into(),
             extension_version: "0.0.0-test".into(),
             runtime_version: emotion_tts_extension::backend_client::FALLBACK_RUNTIME_VERSION.into(),
-            model_version: emotion_tts_extension::backend_client::FALLBACK_MODEL_VERSION.into(),
+            model_version: "indextts-2".into(),
             size_bytes: 100,
             hit_count: 0,
             created_at: now,
@@ -2332,6 +2837,9 @@ async fn read_only_cache_policy_skips_cache_writes() {
         .unwrap();
 
     let (lease, notif_tx) = ChannelLease::new(move |method, _params| {
+        if method == "handshake" {
+            return Ok(json!({}));
+        }
         if method != "synthesize.batch" {
             return Err(LeaseError::Rpc {
                 code: -32601,

@@ -19,6 +19,25 @@ use crate::domain::{EmotionTtsError, Result};
 /// (mirrors `storage::repo_traits::DEFAULT_MODEL_FAMILY`).
 pub const DEFAULT_FAMILY_ID: &str = "indextts-2";
 
+pub fn validate_family_id(family_id: &str) -> Result<()> {
+    match family_id {
+        "indextts-2" | "indextts-2-5" => Ok(()),
+        _ => Err(EmotionTtsError::validation(format!(
+            "unsupported modelFamily '{family_id}'"
+        ))),
+    }
+}
+
+pub fn model_store_family_id(family_id: &str) -> Result<&'static str> {
+    match family_id {
+        "indextts-2" => Ok("huggingface:IndexTeam/IndexTTS-2"),
+        "indextts-2-5" => Ok("huggingface:IndexTeam/IndexTTS-2.5"),
+        _ => Err(EmotionTtsError::validation(format!(
+            "unsupported modelFamily '{family_id}'"
+        ))),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FamilyDescriptor {
     pub family_id: String,

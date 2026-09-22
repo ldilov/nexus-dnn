@@ -8,18 +8,18 @@ segments, and respects the cooperative cancel token. Registered into
 from __future__ import annotations
 
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
-from .cancellation import CancelToken, CancelledError, GLOBAL_TOKEN
-from .gpt_compile import CompileSettings, CompiledGpt, compile_gpt_stage
+from .cancellation import GLOBAL_TOKEN, CancelledError, CancelToken
+from .gpt_compile import CompiledGpt, CompileSettings, compile_gpt_stage
 from .indextts_adapter import (
     AdapterSettings,
     IndexTtsAdapter,
     SegmentOutcome,
     SynthesisSegment,
 )
-from .rpc import ErrorCodes, notification
-
+from .rpc import notification
 
 Notifier = Callable[[dict[str, Any]], None]
 
@@ -118,7 +118,7 @@ class SynthesisService:
         compile_active = self._apply_compile_toggle(request_id, enable_compile)
 
         try:
-            for seg in segments:
+            for index, seg in enumerate(segments):
                 if self._token.is_cancelled():
                     outcomes.append(
                         SegmentOutcome(segment_id=seg.segment_id, status="cancelled")
@@ -126,10 +126,13 @@ class SynthesisService:
                     saw_cancel = True
                     continue
 
+                self._token.begin_segment(final=index == len(segments) - 1)
                 self._emit_started(params, seg)
                 outcome = self._adapter.synthesise(seg, request_id, self._token)
                 outcomes.append(outcome)
-                if outcome.status == "failed":
+                if outcome.status == "cancelled":
+                    saw_cancel = True
+                elif outcome.status == "failed":
                     self._emit_failed(params, seg, outcome)
                 else:
                     self._emit_completed(params, seg, outcome)

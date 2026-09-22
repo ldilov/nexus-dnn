@@ -54,13 +54,13 @@ fn default_family_is_loadable() {
     assert_eq!(desc.model_family_ref, "IndexTeam/IndexTTS-2");
     assert!(desc.supported_languages.contains(&"zh".into()));
     assert!(desc.supported_languages.contains(&"en".into()));
-    // Reality check — the 16-file manifest shipped under spec 031 must
-    // survive into the descriptor so T134 (host resolve test) can use it.
-    assert!(
-        desc.expected_artifacts.len() >= 14,
-        "indextts-2 should declare at least 14 expected artifacts; got {}",
-        desc.expected_artifacts.len(),
-    );
+    assert_eq!(desc.expected_artifacts.len(), 11);
+    assert!(desc.expected_artifacts.iter().any(|a| a == "feat1.pt"));
+    assert!(desc.expected_artifacts.iter().any(|a| a == "feat2.pt"));
+    assert!(!desc
+        .expected_artifacts
+        .iter()
+        .any(|a| a.starts_with("bigvgan_")));
     assert!(desc.expected_artifacts.iter().any(|a| a == "gpt.pth"));
     assert!(desc
         .expected_artifacts
@@ -69,13 +69,19 @@ fn default_family_is_loadable() {
 }
 
 #[test]
-fn indextts_2_5_stub_is_speculative_but_valid() {
+fn indextts_2_5_declares_matched_codec_and_tokenizer() {
     let reg = FamilyRegistry::load_from_dir(&families_dir()).expect("load");
     let desc = reg.get("indextts-2-5").expect("2.5 stub present");
     assert_eq!(desc.model_family_ref, "IndexTeam/IndexTTS-2.5");
     // 2.5 adds languages beyond zh/en per spec Acceptance Scenario 4.
-    assert!(desc.supported_languages.contains(&"ja".into()));
-    assert!(desc.supported_languages.contains(&"es".into()));
+    assert!(desc.supported_languages.contains(&"JA".into()));
+    assert!(desc.supported_languages.contains(&"ES".into()));
+    assert!(desc.expected_artifacts.iter().any(|a| a == "codec.pth"));
+    assert!(desc
+        .expected_artifacts
+        .iter()
+        .any(|a| a.ends_with(".tiktoken")));
+    assert!(!desc.expected_artifacts.iter().any(|a| a == "bpe.model"));
 }
 
 #[test]

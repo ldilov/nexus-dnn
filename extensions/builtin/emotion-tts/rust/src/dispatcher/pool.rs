@@ -158,6 +158,15 @@ impl LeaseProviderPool {
             .acquire_owned()
             .await
             .expect("pool semaphore never closed");
+        self.checkout(permit)
+    }
+
+    pub fn try_acquire(&self) -> Option<PooledProvider> {
+        let permit = self.sem.clone().try_acquire_owned().ok()?;
+        Some(self.checkout(permit))
+    }
+
+    fn checkout(&self, permit: OwnedSemaphorePermit) -> PooledProvider {
         let provider = self
             .available
             .lock()
@@ -231,7 +240,7 @@ mod tests {
             _method: &str,
             _params: serde_json::Value,
         ) -> std::result::Result<serde_json::Value, LeaseError> {
-            Ok(serde_json::Value::Null)
+            Ok(serde_json::json!({}))
         }
         async fn subscribe_notifications(&self) -> NotificationStream {
             use futures::stream::StreamExt;

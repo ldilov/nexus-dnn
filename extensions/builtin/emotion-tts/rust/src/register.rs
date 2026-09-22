@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::Router;
+use futures::FutureExt;
 use nexus_extension::{BuildRouterError, ExtensionContext, ExtensionRouterProvider};
 use sqlx::SqlitePool;
 
@@ -147,6 +148,8 @@ impl EmotionTtsRouterProvider {
             // Families
             "/families".into(),
             "/families/{family_id}".into(),
+            "/families/{family_id}/install-hint".into(),
+            "/families/{family_id}/install".into(),
         ]
     }
 
@@ -255,6 +258,44 @@ impl EmotionTtsRouterProvider {
         ));
         drop(crate::dispatcher::spawn_idle_watcher_pooled(pool.clone()));
         let artifact_store = self.resources.artifact_store.clone();
+        let family_registry = Arc::new(match self.resources.extension_dir.as_ref() {
+            Some(root) => crate::families::FamilyRegistry::load_from_dir(
+                &crate::families::families_dir(root),
+            )?,
+            None => crate::families::FamilyRegistry::new(Vec::new()),
+        });
+        let registry_for_probe = family_registry.clone();
+        let locator = self.resources.model_locator.clone();
+        let reconciler: crate::router::families::BoxReconciler =
+            Arc::new(move |family_id: &str| {
+                let descriptor = registry_for_probe.get(family_id).cloned();
+                let locator = locator.clone();
+                async move {
+                    use crate::families::FamilyStatusSnapshot;
+                    let Some(desc) = descriptor else {
+                        return Ok(FamilyStatusSnapshot::not_installed());
+                    };
+                    let store_id = crate::families::model_store_family_id(&desc.family_id)?;
+                    let path = match locator {
+                        Some(locator) => locator.locate_family(store_id).await,
+                        None => None,
+                    };
+                    let Some(path) = path else {
+                        return Ok(FamilyStatusSnapshot::not_installed());
+                    };
+                    let missing = desc
+                        .expected_artifacts
+                        .into_iter()
+                        .filter(|name| !path.join(name).is_file())
+                        .collect::<Vec<_>>();
+                    Ok(if missing.is_empty() {
+                        FamilyStatusSnapshot::available()
+                    } else {
+                        FamilyStatusSnapshot::partial(missing)
+                    })
+                }
+                .boxed()
+            });
         Ok(crate::router::build_router_with_families(
             repos,
             queue,
@@ -263,9 +304,13 @@ impl EmotionTtsRouterProvider {
             Some(pool),
             artifact_store,
             run_channels,
-            Arc::new(crate::families::FamilyRegistry::new(Vec::new())),
-            crate::router::families::default_reconciler(),
-        ))
+            family_registry.clone(),
+            reconciler,
+        )
+        .merge(crate::router::families::install_router(
+            family_registry,
+            self.resources.model_locator.clone(),
+        )))
     }
 }
 

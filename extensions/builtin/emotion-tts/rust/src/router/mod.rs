@@ -92,7 +92,10 @@ pub fn build_router_with_families(
             "/exports",
             exports::router(repos.clone(), artifact_store.clone()),
         )
-        .merge(engine_settings::router(repos.clone()))
+        .merge(engine_settings::router_with_queue(
+            repos.clone(),
+            Some(queue.clone()),
+        ))
         .merge(audit::router(repos.clone()))
         .merge(families::router(families::FamiliesState {
             registry: family_registry,
@@ -102,7 +105,7 @@ pub fn build_router_with_families(
     if let Some(store) = artifact_store {
         router = router.nest(
             "/voice-assets",
-            voice_assets::router(repos, store, provider.clone()),
+            voice_assets::router(repos.clone(), store, provider.clone()),
         );
     } else {
         router = router.nest("/voice-assets", voice_assets_stub());
@@ -111,6 +114,7 @@ pub fn build_router_with_families(
     if let Some(provider) = provider {
         let pool = pool.unwrap_or_else(|| Arc::new(LeaseProviderPool::single(provider.clone())));
         router = router.merge(runtime::router(runtime::RuntimeState {
+            repos,
             provider,
             pool,
             queue,

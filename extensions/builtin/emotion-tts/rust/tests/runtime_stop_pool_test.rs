@@ -44,7 +44,7 @@ impl BackendRuntimeLease for CountingLease {
         _method: &str,
         _params: serde_json::Value,
     ) -> Result<serde_json::Value, LeaseError> {
-        Ok(serde_json::Value::Null)
+        Ok(serde_json::json!({}))
     }
     async fn subscribe_notifications(&self) -> NotificationStream {
         futures::stream::iter(Vec::<NotificationEnvelope>::new()).boxed()

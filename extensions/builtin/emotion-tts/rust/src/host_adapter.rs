@@ -27,10 +27,6 @@ use crate::host_contract::{
     ModelArtifactLocator, NotificationEnvelope, NotificationStream, SharedLease,
 };
 
-/// Family id the worker's IndexTTS adapter expects. Hard-coded here because
-/// EmotionTTS is single-family today; broaden when family.switch lands.
-const INDEXTTS_FAMILY_ID: &str = "huggingface:IndexTeam/IndexTTS-2";
-
 use nexus_backend_runtimes::generic::enums::LeaseState as HostLeaseState;
 use nexus_backend_runtimes::generic::ids::RuntimeLeaseId as HostLeaseId;
 use nexus_backend_runtimes::generic::install_ctx::LaunchSpec;
@@ -46,6 +42,7 @@ pub struct EmotionTtsLeaseFactory {
     extension_dir: PathBuf,
     extension_data_dir: PathBuf,
     model_locator: Option<Arc<dyn ModelArtifactLocator>>,
+    failed_cleanup: tokio::sync::Mutex<Vec<Arc<StdioLease>>>,
 }
 
 impl EmotionTtsLeaseFactory {
@@ -58,33 +55,107 @@ impl EmotionTtsLeaseFactory {
             extension_dir,
             extension_data_dir,
             model_locator,
+            failed_cleanup: tokio::sync::Mutex::new(Vec::new()),
         }
+    }
+
+    async fn release_failed_acquisition(&self, inner: &Arc<StdioLease>) -> ExtResult<()> {
+        if let Err(err) = inner.release().await {
+            self.failed_cleanup.lock().await.push(inner.clone());
+            return Err(EmotionTtsError::RuntimeUnavailable(format!(
+                "worker cleanup failed: {}",
+                format_lease_error(&err)
+            )));
+        }
+        Ok(())
+    }
+
+    async fn retry_failed_cleanup(&self) -> ExtResult<()> {
+        let mut pending = self.failed_cleanup.lock().await;
+        while let Some(inner) = pending.last() {
+            inner.release().await.map_err(|err| {
+                EmotionTtsError::RuntimeUnavailable(format!(
+                    "worker cleanup remains unconfirmed: {}",
+                    format_lease_error(&err)
+                ))
+            })?;
+            pending.pop();
+        }
+        Ok(())
+    }
+    async fn launch_for_family(&self, family_id: &str) -> ExtResult<LaunchSpec> {
+        let store_family_id = crate::families::model_store_family_id(family_id)?;
+        let model_dir = match self.model_locator.as_ref() {
+            Some(locator) => locator.locate_family(store_family_id).await,
+            None => None,
+        };
+        if model_dir.is_none() {
+            return Err(EmotionTtsError::ModelMissing(format!(
+                "Model artifacts not found for `{store_family_id}`. Download the selected \
+                 model from EmotionTTS model settings, then retry. No model fallback was applied."
+            )));
+        }
+        let model_dir = model_dir.expect("checked above");
+
+        let mut launch = build_launch_spec(
+            &self.extension_dir,
+            &self.extension_data_dir,
+            &model_dir,
+            family_id,
+        )
+        .map_err(|e| {
+            EmotionTtsError::RuntimeUnavailable(format!("worker spawn setup failed: {e}"))
+        })?;
+        if family_id == "indextts-2-5" {
+            if let Some(locator) = self.model_locator.as_ref() {
+                if let Some(legacy_dir) = locator
+                    .locate_family(crate::families::model_store_family_id("indextts-2")?)
+                    .await
+                {
+                    let qwen_dir = if legacy_dir
+                        .file_name()
+                        .is_some_and(|name| name == "qwen0.6bemo4-merge")
+                    {
+                        legacy_dir
+                    } else {
+                        legacy_dir.join("qwen0.6bemo4-merge")
+                    };
+                    if qwen_dir.is_dir() {
+                        launch = launch.with_env(
+                            "EMOTIONTTS_QWEN_MODEL_DIR_ABS",
+                            qwen_dir.to_string_lossy().to_string(),
+                        );
+                    }
+                }
+            }
+        }
+
+        Ok(launch)
     }
 }
 
 #[async_trait]
 impl ExtLeaseFactory for EmotionTtsLeaseFactory {
     async fn acquire(&self) -> ExtResult<SharedLease> {
-        // Resolve the IndexTTS-2 model directory BEFORE spawning so the
-        // worker's Python entrypoint sees `EMOTIONTTS_MODEL_DIR_ABS` and
-        let model_dir = match self.model_locator.as_ref() {
-            Some(locator) => locator.locate_family(INDEXTTS_FAMILY_ID).await,
-            None => None,
-        };
-        if model_dir.is_none() {
-            return Err(EmotionTtsError::ModelMissing(format!(
-                "IndexTTS-2 model artifacts not found for family `{INDEXTTS_FAMILY_ID}`. \
-                 Run the dependency installer (Settings → Dependencies → Install all) \
-                 to download the model, then retry."
-            )));
+        self.acquire_for_family(crate::families::DEFAULT_FAMILY_ID)
+            .await
+    }
+
+    async fn acquire_for_family(&self, family_id: &str) -> ExtResult<SharedLease> {
+        self.acquire_for_family_cancellable(family_id, &tokio_util::sync::CancellationToken::new())
+            .await
+    }
+
+    async fn acquire_for_family_cancellable(
+        &self,
+        family_id: &str,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> ExtResult<SharedLease> {
+        self.retry_failed_cleanup().await?;
+        let launch = self.launch_for_family(family_id).await?;
+        if cancel.is_cancelled() {
+            return Err(EmotionTtsError::Cancelled);
         }
-        let model_dir = model_dir.expect("checked above");
-
-        let launch = build_launch_spec(&self.extension_dir, &self.extension_data_dir, &model_dir)
-            .map_err(|e| {
-            EmotionTtsError::RuntimeUnavailable(format!("worker spawn setup failed: {e}"))
-        })?;
-
         let lease_id = HostLeaseId::new();
         let inner = StdioLease::spawn(launch, lease_id).await.map_err(|e| {
             EmotionTtsError::RuntimeUnavailable(format!("worker spawn failed: {e}"))
@@ -98,10 +169,12 @@ impl ExtLeaseFactory for EmotionTtsLeaseFactory {
             timeout_secs = handshake_timeout.as_secs(),
             "waiting for worker handshake (worker is doing pre-imports)…"
         );
-        match inner
-            .send_rpc_with_timeout("handshake", serde_json::json!({}), handshake_timeout)
-            .await
-        {
+        let handshake = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(HostLeaseError::Cancelled),
+            result = inner.send_rpc_with_timeout("handshake", serde_json::json!({}), handshake_timeout) => result,
+        };
+        match handshake {
             Ok(_) => {
                 tracing::info!(
                     target: "emotion_tts_lease",
@@ -109,7 +182,10 @@ impl ExtLeaseFactory for EmotionTtsLeaseFactory {
                 );
             }
             Err(e) => {
-                let _ = inner.release().await;
+                self.release_failed_acquisition(&inner).await?;
+                if cancel.is_cancelled() {
+                    return Err(EmotionTtsError::Cancelled);
+                }
                 return Err(EmotionTtsError::RuntimeUnavailable(format!(
                     "worker handshake failed: {}. The worker spawned but \
                      either crashed during pre-imports or didn't reach its \
@@ -175,9 +251,11 @@ impl ExtLeaseFactory for EmotionTtsLeaseFactory {
         });
 
         let load_start = std::time::Instant::now();
-        let outcome = inner
-            .send_rpc_with_timeout("model.load", serde_json::json!({}), MODEL_LOAD_TIMEOUT)
-            .await;
+        let outcome = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(HostLeaseError::Cancelled),
+            result = inner.send_rpc_with_timeout("model.load", serde_json::json!({}), MODEL_LOAD_TIMEOUT) => result,
+        };
         progress_kill.cancel();
         let _ = progress_task.await;
 
@@ -198,10 +276,13 @@ impl ExtLeaseFactory for EmotionTtsLeaseFactory {
                     elapsed_ms = load_start.elapsed().as_millis() as u64,
                     "model.load failed; releasing lease"
                 );
-                let _ = inner.release().await;
+                self.release_failed_acquisition(&inner).await?;
+                if cancel.is_cancelled() {
+                    return Err(EmotionTtsError::Cancelled);
+                }
                 return Err(EmotionTtsError::RuntimeUnavailable(format!(
                     "model.load failed: {surfaced}. The worker spawned and \
-                     handshook successfully but couldn't load IndexTTS-2 \
+                     handshook successfully but couldn't load {family_id} \
                      weights — see the worker stderr in the host log for \
                      the full traceback."
                 )));
@@ -326,6 +407,7 @@ fn build_launch_spec(
     extension_dir: &Path,
     extension_data_dir: &Path,
     model_dir: &Path,
+    family_id: &str,
 ) -> Result<LaunchSpec, String> {
     let venv_dir = extension_data_dir
         .join("runtime")
@@ -383,6 +465,7 @@ fn build_launch_spec(
         .with_arg(module_name)
         .with_working_dir(worker_dir)
         .with_env("VIRTUAL_ENV", venv_dir.to_string_lossy().to_string())
+        .with_env("EMOTIONTTS_MODEL_FAMILY", family_id)
         // Tell the worker entrypoint where IndexTTS-2 weights live. Without
         // this the worker's `__main__.py` skips IndexTtsAdapter construction
         .with_env(
@@ -582,6 +665,84 @@ impl ExtArtifactStore for HostArtifactStoreAdapter {
             .await
             .map_err(|e| HostContractError::Artifact(format!("blob_path({id}): {e}")))?;
         Ok(path.to_string_lossy().to_string())
+    }
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+
+    struct Locator {
+        legacy: PathBuf,
+        experimental: PathBuf,
+    }
+
+    #[async_trait]
+    impl ModelArtifactLocator for Locator {
+        async fn locate_family(&self, family_id: &str) -> Option<PathBuf> {
+            Some(if family_id == "huggingface:IndexTeam/IndexTTS-2.5" {
+                self.experimental.clone()
+            } else {
+                self.legacy.clone()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn production_launch_passes_selected_model_and_qwen_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let extension = root.path().join("extension");
+        let data = root.path().join("data");
+        let venv = data.join("runtime/packages/.venv");
+        let binary = if cfg!(windows) {
+            "Scripts/python.exe"
+        } else {
+            "bin/python"
+        };
+        std::fs::create_dir_all(venv.join(binary).parent().unwrap()).unwrap();
+        std::fs::write(venv.join("pyvenv.cfg"), "").unwrap();
+        std::fs::write(venv.join(binary), "").unwrap();
+        std::fs::create_dir_all(extension.join("worker")).unwrap();
+        let legacy = root.path().join("legacy");
+        let experimental = root.path().join("experimental");
+        let qwen = legacy.join("qwen0.6bemo4-merge");
+        std::fs::create_dir_all(&qwen).unwrap();
+        std::fs::create_dir_all(&experimental).unwrap();
+        for legacy_location in [&legacy, &qwen] {
+            let factory = EmotionTtsLeaseFactory::new(
+                extension.clone(),
+                data.clone(),
+                Some(Arc::new(Locator {
+                    legacy: legacy_location.clone(),
+                    experimental: experimental.clone(),
+                })),
+            );
+            let launch = factory.launch_for_family("indextts-2-5").await.unwrap();
+            assert_eq!(launch.env["EMOTIONTTS_MODEL_FAMILY"], "indextts-2-5");
+            assert_eq!(
+                launch.env["EMOTIONTTS_MODEL_DIR_ABS"],
+                experimental.to_string_lossy()
+            );
+            assert_eq!(
+                launch.env["EMOTIONTTS_QWEN_MODEL_DIR_ABS"],
+                qwen.to_string_lossy()
+            );
+        }
+        let factory = EmotionTtsLeaseFactory::new(
+            extension,
+            data,
+            Some(Arc::new(Locator {
+                legacy: legacy.clone(),
+                experimental,
+            })),
+        );
+        let launch = factory.launch_for_family("indextts-2").await.unwrap();
+        assert_eq!(launch.env["EMOTIONTTS_MODEL_FAMILY"], "indextts-2");
+        assert_eq!(
+            launch.env["EMOTIONTTS_MODEL_DIR_ABS"],
+            legacy.to_string_lossy()
+        );
+        assert!(!launch.env.contains_key("EMOTIONTTS_QWEN_MODEL_DIR_ABS"));
     }
 }
 

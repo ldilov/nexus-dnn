@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from .rpc import ErrorCodes, notification
-
 
 REQUIRED_FILES = (
     "config.yaml",
@@ -28,6 +28,10 @@ REQUIRED_FILES = (
 )
 
 QWEN_DIR = "qwen0.6bemo4-merge"
+REQUIRED_FILES_2_5 = tuple(name for name in REQUIRED_FILES if name != "bpe.model") + (
+    "codec.pth",
+    "multilingual_zh_ja_yue_char_del.tiktoken",
+)
 QWEN_REQUIRED_FILES = (
     "model.safetensors",
     "tokenizer.json",
@@ -45,30 +49,35 @@ class ModelPresence:
     model_version: str | None
 
 
-def probe_model_dir(model_dir_abs: str) -> ModelPresence:
+def probe_model_dir(model_dir_abs: str, model_family: str = "indextts-2", *, include_qwen: bool = False) -> ModelPresence:
+    if model_family not in ("indextts-2", "indextts-2-5"):
+        raise ValueError(f"unsupported model family: {model_family}")
+    required = REQUIRED_FILES_2_5 if model_family == "indextts-2-5" else REQUIRED_FILES
     root = Path(model_dir_abs)
     missing: list[str] = []
 
     if not root.exists() or not root.is_dir():
         return ModelPresence(
             present=False,
-            missing_files=list(REQUIRED_FILES),
+            missing_files=list(required),
             model_version=None,
         )
 
-    for name in REQUIRED_FILES:
+    for name in required:
         if not (root / name).exists():
             missing.append(name)
 
     qwen = root / QWEN_DIR
-    if not qwen.exists() or not qwen.is_dir():
+    if not include_qwen:
+        pass
+    elif not qwen.exists() or not qwen.is_dir():
         missing.append(f"{QWEN_DIR}/")
     else:
         for name in QWEN_REQUIRED_FILES:
             if not (qwen / name).exists():
                 missing.append(f"{QWEN_DIR}/{name}")
 
-    version = _derive_model_version(root) if not missing else None
+    version = _derive_model_version(root, model_family) if not missing else None
     return ModelPresence(
         present=not missing,
         missing_files=missing,
@@ -76,12 +85,12 @@ def probe_model_dir(model_dir_abs: str) -> ModelPresence:
     )
 
 
-def _derive_model_version(model_dir_abs: Path) -> str:
+def _derive_model_version(model_dir_abs: Path, model_family: str = "indextts-2") -> str:
     config_path = model_dir_abs / "config.yaml"
     if not config_path.exists():
         return "unknown"
     stat = os.stat(config_path)
-    return f"indextts-2-{int(stat.st_mtime)}"
+    return f"{model_family}-{int(stat.st_mtime)}"
 
 
 def handle_ensure_model(params: dict[str, Any]) -> dict[str, Any]:
@@ -89,7 +98,7 @@ def handle_ensure_model(params: dict[str, Any]) -> dict[str, Any]:
     if not model_dir:
         raise ValueError("model_dir_abs is required")
 
-    presence = probe_model_dir(model_dir)
+    presence = probe_model_dir(model_dir, str(params.get("model_family", "indextts-2")))
     if not presence.present:
         raise ModelMissingError(presence.missing_files)
 

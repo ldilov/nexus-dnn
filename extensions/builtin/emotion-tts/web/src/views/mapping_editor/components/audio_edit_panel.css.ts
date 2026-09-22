@@ -92,17 +92,6 @@ export const controlBlock = style({
   gap: vars.space.xs,
 });
 
-export const toggleRow = style({
-  display: "flex",
-  alignItems: "center",
-  gap: vars.space.sm,
-  fontFamily: vars.font.body,
-  fontSize: vars.text.caption,
-  color: vars.color.text,
-  letterSpacing: 0,
-  textTransform: "none",
-});
-
 export const opsList = style({
   display: "flex",
   flexDirection: "column",

@@ -1,4 +1,5 @@
 import { useId, type CSSProperties } from "react";
+import { Checkbox } from "../../../components/checkbox";
 import { Button } from "../../../components/button";
 import {
   IDENTITY_SLIDER_STATE,
@@ -354,15 +355,12 @@ function SilenceSection({ enabled, thresholdDb, onChange, disabled }: SilenceSec
     <div className={css.subSection}>
       <span className={css.subSectionTitle}>Silence trim</span>
       <div className={css.silenceRow}>
-        <label className={css.checkboxLabel}>
-          <input
-            type="checkbox"
-            checked={enabled}
-            disabled={disabled}
-            onChange={(e) => onChange(e.target.checked, thresholdDb)}
-          />
-          Enabled
-        </label>
+        <Checkbox
+          checked={enabled}
+          disabled={disabled ?? false}
+          onChange={(next) => onChange(next, thresholdDb)}
+          label="Enabled"
+        />
         <input
           type="range"
           min={SILENCE_MIN}

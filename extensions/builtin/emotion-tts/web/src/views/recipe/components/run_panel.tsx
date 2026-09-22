@@ -89,6 +89,7 @@ export function RunPanel(props: Props): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [run, setRun] = useState<Run | null>(null);
   const [health, setHealth] = useState<RuntimeHealth | null>(null);
+  const runtimeReady = health?.badge === "ready" || health?.badge === "running";
   const unsubscribeRef = useRef<(() => void) | null>(null);
   const multiUnsubRef = useRef<Array<() => void>>([]);
   const chunksRef = useRef<RunChunk[]>([]);
@@ -261,22 +262,21 @@ export function RunPanel(props: Props): JSX.Element {
   }, [props.deploymentId, props.createPayload, handleRunTerminal, teardownStreams]);
 
   const startRun = useCallback(async () => {
+    if (!props.canGenerate || !runtimeReady || phase === "starting" || phase === "running") return;
     if (isStoryboard) {
       await startStoryboardRuns();
     } else {
       await startSingleRun();
     }
-  }, [isStoryboard, startStoryboardRuns, startSingleRun]);
+  }, [props.canGenerate, runtimeReady, phase, isStoryboard, startStoryboardRuns, startSingleRun]);
 
   // Sticky action bar bridge — listen for "trigger-generate" events fired by
   // the floating toolbar and start a run when we're idle/terminal/error.
   useEffect(() => {
     return subscribeTriggerGenerate(() => {
-      if (phase === "idle" || phase === "terminal" || phase === "error") {
-        void startRun();
-      }
+      void startRun();
     });
-  }, [phase, startRun]);
+  }, [startRun]);
 
   const cancel = useCallback(async () => {
     if (isStoryboard) {
@@ -373,9 +373,6 @@ export function RunPanel(props: Props): JSX.Element {
   const errorIsUnmapped = error?.toLowerCase().includes("unmapped") ?? false;
 
   const diagnostics = props.diagnostics ?? [];
-
-  const badge = health?.badge ?? "not_installed";
-  const runtimeReady = badge === "ready" || badge === "running";
 
   const totalJobs = storyboardJobs?.length ?? 0;
   const generateBlockedReason = !runtimeReady

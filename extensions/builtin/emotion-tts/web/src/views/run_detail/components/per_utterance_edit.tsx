@@ -15,6 +15,7 @@ import type {
 import type { UtteranceState } from "../../../services/types";
 import { WaveformCanvas } from "../../mapping_editor/components/waveform_canvas";
 import * as css from "./per_utterance_edit.css";
+import { Checkbox } from "../../../components/checkbox";
 import { Banner } from "../../../components/banner";
 import { Button } from "../../../components/button";
 import {
@@ -196,15 +197,12 @@ export function PerUtteranceEdit(props: PerUtteranceEditProps): JSX.Element {
         </div>
 
         <div className={css.controls}>
-          <label className={css.toggleRow}>
-            <input
-              type="checkbox"
-              checked={normalizeOn}
-              onChange={(e) => toggleNormalize(e.currentTarget.checked)}
-              aria-label="Toggle loudness normalization"
-            />
-            <span>Normalize to {DEFAULT_LUFS.toFixed(0)} LUFS (broadcast-friendly)</span>
-          </label>
+          <Checkbox
+            checked={normalizeOn}
+            onChange={toggleNormalize}
+            aria-label="Toggle loudness normalization"
+            label={`Normalize to ${DEFAULT_LUFS.toFixed(0)} LUFS (broadcast-friendly)`}
+          />
           <button
             type="button"
             className={css.advancedDisclosure}

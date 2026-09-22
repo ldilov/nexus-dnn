@@ -113,6 +113,7 @@ async fn create_impl(
     let model_family = body
         .model_family
         .unwrap_or_else(|| crate::storage::repo_traits::DEFAULT_MODEL_FAMILY.to_string());
+    crate::families::validate_family_id(&model_family)?;
     if !state.family_registry.descriptors().is_empty()
         && !state.family_registry.contains(&model_family)
     {

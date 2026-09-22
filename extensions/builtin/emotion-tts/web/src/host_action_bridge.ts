@@ -129,7 +129,7 @@ export function attachActionBridge(host: HTMLElement, deploymentId: string): Bri
       if (isRunning) {
         await stopRuntime();
       } else {
-        await startRuntime(getDesiredWorkers(), getDesiredWarmup());
+        await startRuntime(getDesiredWorkers(), getDesiredWarmup(), deploymentId);
       }
       // Refresh health immediately so the label flips quickly.
       try {

@@ -21,7 +21,17 @@ use crate::domain::{DeploymentId, EmotionTtsError, Result};
 use crate::storage::repo_traits::DeploymentRow;
 use crate::storage::Repos;
 
+#[derive(Clone)]
+struct EngineSettingsState {
+    repos: Repos,
+    queue: Option<crate::queue::SharedQueue>,
+}
+
 pub fn router(repos: Repos) -> Router {
+    router_with_queue(repos, None)
+}
+
+pub fn router_with_queue(repos: Repos, queue: Option<crate::queue::SharedQueue>) -> Router {
     Router::new()
         .route(
             "/deployments/{deployment_id}/engine-settings",
@@ -31,11 +41,11 @@ pub fn router(repos: Repos) -> Router {
             "/deployments/{deployment_id}/oas-threshold",
             patch(patch_oas_threshold),
         )
-        .with_state(repos)
+        .with_state(EngineSettingsState { repos, queue })
 }
 
-async fn fetch(State(repos): State<Repos>, Path(id): Path<String>) -> Response {
-    match fetch_impl(&repos, &id).await {
+async fn fetch(State(state): State<EngineSettingsState>, Path(id): Path<String>) -> Response {
+    match fetch_impl(&state.repos, &id).await {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
         Err(err) => err.into_response(),
     }
@@ -65,11 +75,11 @@ struct EngineSettingsPatch {
 }
 
 async fn patch_settings(
-    State(repos): State<Repos>,
+    State(state): State<EngineSettingsState>,
     Path(id): Path<String>,
     Json(body): Json<EngineSettingsPatch>,
 ) -> Response {
-    match patch_settings_impl(&repos, &id, body).await {
+    match patch_settings_impl(&state.repos, state.queue.as_ref(), &id, body).await {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
         Err(err) => err.into_response(),
     }
@@ -77,13 +87,22 @@ async fn patch_settings(
 
 async fn patch_settings_impl(
     repos: &Repos,
+    queue: Option<&crate::queue::SharedQueue>,
     raw_id: &str,
     body: EngineSettingsPatch,
 ) -> Result<Value> {
     let id = DeploymentId::try_from(raw_id)?;
-    // Ensure row exists — COALESCE would silently no-op against a missing row.
-    if repos.deployments.get(&id).await?.is_none() {
-        return Err(EmotionTtsError::not_found(format!("deployment {id}")));
+    repos
+        .deployments
+        .get(&id)
+        .await?
+        .ok_or_else(|| EmotionTtsError::not_found(format!("deployment {id}")))?;
+    let mut settings_guard = None;
+    if let Some(family) = body.model_family.as_deref() {
+        crate::families::validate_family_id(family)?;
+        if let Some(queue) = queue {
+            settings_guard = Some(queue.idle_settings_guard().await?);
+        }
     }
     repos
         .deployments
@@ -95,6 +114,7 @@ async fn patch_settings_impl(
             body.model_family.as_deref(),
         )
         .await?;
+    drop(settings_guard);
     let fresh = repos
         .deployments
         .get(&id)
@@ -114,11 +134,11 @@ struct OasThresholdPatch {
 }
 
 async fn patch_oas_threshold(
-    State(repos): State<Repos>,
+    State(state): State<EngineSettingsState>,
     Path(id): Path<String>,
     Json(body): Json<OasThresholdPatch>,
 ) -> Response {
-    match patch_oas_threshold_impl(&repos, &id, body).await {
+    match patch_oas_threshold_impl(&state.repos, &id, body).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => err.into_response(),
     }

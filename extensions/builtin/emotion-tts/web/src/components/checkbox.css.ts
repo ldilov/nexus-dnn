@@ -4,14 +4,13 @@ import { vars } from "../theme/tokens.css";
 export const wrapper = style({
   display: "inline-flex",
   alignItems: "center",
-  // audit-allow: px — design-system-spec'd touch-zone gap
-  gap: "12px",
+  gap: vars.space.md,
   cursor: "pointer",
   userSelect: "none",
   selectors: {
     "&[data-disabled='true']": {
       cursor: "not-allowed",
-      opacity: 0.55,
+      opacity: 0.45,
     },
   },
 });
@@ -34,9 +33,9 @@ export const box = style({
   // audit-allow: px — design-system-spec'd checkbox dimension
   height: "18px",
   flex: "0 0 auto",
-  background: vars.color.surface,
-  border: `1px solid ${vars.color.borderGhost}`,
-  borderRadius: vars.radius.sm,
+  background: "var(--surface-floor, #000000)",
+  border: `1px solid ${vars.color.textFaint}`,
+  borderRadius: "var(--r-xs, 4px)",
   color: "transparent",
   transition:
     "background 160ms cubic-bezier(0.2, 0, 0, 1), border-color 160ms cubic-bezier(0.2, 0, 0, 1), color 160ms cubic-bezier(0.2, 0, 0, 1), box-shadow 160ms cubic-bezier(0.2, 0, 0, 1)",
@@ -45,12 +44,13 @@ export const box = style({
       borderColor: vars.color.accent,
     },
     [`${input}:focus-visible + &`]: {
-      boxShadow: `0 0 0 2px ${vars.color.accent}`,
+      outline: `2px solid ${vars.color.accent}`,
+      outlineOffset: "2px",
     },
     [`${input}:checked + &`]: {
       background: vars.color.accent,
       borderColor: vars.color.accent,
-      color: "var(--on-primary, #0c0e10)",
+      color: vars.color.surface,
     },
   },
 });
@@ -65,19 +65,18 @@ export const glyph = style({
 export const labelBlock = style({
   display: "inline-flex",
   alignItems: "baseline",
-  // audit-allow: px — design-system-spec'd label gap
-  gap: "10px",
+  gap: vars.space.sm,
   flexWrap: "wrap",
-  fontSize: vars.text.body,
+  fontSize: "0.8125rem",
   color: vars.color.text,
 });
 
 export const label = style({
   fontFamily: vars.font.body,
-  fontWeight: 600,
+  fontWeight: 400,
   // audit-allow: px — sub-token tracking
   letterSpacing: "-0.01em",
-  fontSize: vars.text.body,
+  fontSize: "0.8125rem",
   color: vars.color.text,
   selectors: {
     [`${wrapperEmphasised} &`]: {

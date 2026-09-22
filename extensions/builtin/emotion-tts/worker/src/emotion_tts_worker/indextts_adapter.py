@@ -13,16 +13,21 @@ from __future__ import annotations
 
 import gc
 import hashlib
-import json
+import importlib
+import math
+import re
 import threading
 import time
+import uuid
+import warnings
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from .cancellation import GLOBAL_TOKEN, CancelToken
 from .speaker_cache import SpeakerCache, SpeakerCacheKey
-
+from .speech_text import SpeechPhrase, plan_phrases, render_text
 
 VECTOR_KEYS = ("happy", "angry", "sad", "afraid", "disgusted", "melancholic", "surprised", "calm")
 
@@ -98,7 +103,7 @@ def _resolve_output_channels(generation: dict[str, Any]) -> int:
     return 2 if n >= 2 else 1
 
 
-def _apply_output_channels(wav: "Any", channels: int) -> "Any":
+def _apply_output_channels(wav: Any, channels: int) -> Any:
     """Return `wav` unchanged for mono, or an (N, channels) dual-mono tile.
 
     The mono path is byte-identical to pre-stereo behaviour; the stereo path
@@ -164,6 +169,7 @@ def _resolve_use_cuda_kernel(requested: bool | None) -> bool:
 @dataclass
 class AdapterSettings:
     model_dir_abs: str
+    qwen_model_dir_abs: str | None = None
     cfg_path: str = ""
     use_fp16: bool = True
     use_cuda_kernel: bool | None = None
@@ -216,9 +222,14 @@ class IndexTtsAdapter:
         runtime_version: str = "0.1.0",
     ) -> None:
         self._settings = settings
+        if model_family not in ("indextts-2", "indextts-2-5"):
+            raise ValueError(f"unsupported model family: {model_family}")
         self._lock = threading.Lock()
         self._model = None
         self._qwen_ready = False
+        self._identity_lock = threading.Lock()
+        self._cache_identity: str | None = None
+        self._identity_resolved = False
         self._speaker_cache_path = Path(self._settings.model_dir_abs).parent / "cache" / "speaker_embeddings"
         self._speaker_cache_path.mkdir(parents=True, exist_ok=True)
         self._model_family = model_family
@@ -226,6 +237,23 @@ class IndexTtsAdapter:
         self._speaker_cache: SpeakerCache[Any] = SpeakerCache(
             budget_mb=self._settings.speaker_cache_mb,
         )
+
+    def model_version_for_cache(self) -> str | None:
+        with self._lock:
+            if self._model is None:
+                return None
+            return self._resolve_loaded_identity()
+
+    def _resolve_loaded_identity(self) -> str | None:
+        from .model_identity import cache_model_version
+
+        with self._identity_lock:
+            if not self._identity_resolved:
+                root = Path(self._settings.model_dir_abs)
+                qwen = Path(self._settings.qwen_model_dir_abs or root / "qwen0.6bemo4-merge")
+                self._cache_identity = cache_model_version(root, qwen, self._model_family)
+                self._identity_resolved = True
+            return self._cache_identity
 
     def ensure_model(self, on_stage: Callable[[str], None] | None = None) -> None:
         if self._model is not None:
@@ -256,7 +284,8 @@ class IndexTtsAdapter:
             _ckpt("imported _indextts_compat — patching text normalizer")
 
             patch_indextts_text_normalizer()
-            _ckpt("text normalizer patched — about to import indextts.infer_v2")
+            module_name = "indextts.infer_v2_5" if self._model_family == "indextts-2-5" else "indextts.infer_v2"
+            _ckpt(f"text normalizer patched — about to import {module_name}")
 
             # Arm a watchdog: if the import hangs >120s, faulthandler
             # dumps every thread's Python stack to stderr so we can see
@@ -265,10 +294,10 @@ class IndexTtsAdapter:
                 _fh.enable()
             _fh.dump_traceback_later(120, repeat=True, file=_sys.stderr)
             try:
-                from indextts.infer_v2 import IndexTTS2
+                engine_type = importlib.import_module(module_name).IndexTTS2
             finally:
                 _fh.cancel_dump_traceback_later()
-            _ckpt("imported indextts.infer_v2.IndexTTS2 — about to construct")
+            _ckpt(f"imported {module_name}.IndexTTS2 — about to construct")
 
             cfg_path = self._settings.cfg_path or str(Path(self._settings.model_dir_abs) / "config.yaml")
             resolved_use_cuda_kernel = _resolve_use_cuda_kernel(self._settings.use_cuda_kernel)
@@ -285,16 +314,22 @@ class IndexTtsAdapter:
                       "sm_70/sm_80 only; CUDA 13 dropped compute_70). "
                       "Synthesis still works on torch fallback.")
             _ckpt("calling IndexTTS2(...) — heavy work begins here")
-            self._model = IndexTTS2(
+            precision = (
+                {"use_bf16": self._settings.use_fp16, "use_qwen_emo": False}
+                if self._model_family == "indextts-2-5"
+                else {"use_fp16": self._settings.use_fp16, "use_qwen_emo": False}
+            )
+            self._model = engine_type(
                 cfg_path=cfg_path,
                 model_dir=self._settings.model_dir_abs,
-                use_fp16=self._settings.use_fp16,
+                **precision,
                 device=self._settings.device,
                 use_cuda_kernel=resolved_use_cuda_kernel,
                 use_deepspeed=self._settings.use_deepspeed,
                 use_accel=self._settings.use_accel,
                 use_torch_compile=self._settings.use_torch_compile,
             )
+            self._resolve_loaded_identity()
             t_ctor = _ckpt(f"IndexTTS2 construction COMPLETED in {_time.monotonic() - t0:.1f}s")
             if on_stage is not None:
                 on_stage("loading_s2mel")
@@ -315,28 +350,14 @@ class IndexTtsAdapter:
 
     def _force_qwen_load(self) -> None:
         if self._model is None:
+            raise RuntimeError("Load the speech model before Qwen emotion guidance")
+        if getattr(self._model, "qwen_emo", None) is not None:
             return
-        for attr in ("load_qwen_emotion", "load_emo_text_model", "_ensure_qwen"):
-            fn = getattr(self._model, attr, None)
-            if callable(fn):
-                fn()
-                return
-        qwen = getattr(self._model, "qwen_emotion", None) or getattr(self._model, "emo_text_model", None)
-        if qwen is not None and hasattr(qwen, "to"):
-            device = self._settings.device or "cuda"
-            try:
-                qwen.to(device)
-            except Exception as exc:
-                # Don't swallow silently — a failed `.to(device)` here means
-                # `synthesise(emotion_mode="qwen_template")` will either run
-                import logging
-                logging.getLogger("emotion_tts_worker").warning(
-                    "qwen .to(%s) failed during load: %s — emotion_mode=qwen_template "
-                    "may fall back to CPU or fail at synth time",
-                    device,
-                    exc,
-                    exc_info=True,
-                )
+        qwen_dir = Path(self._settings.qwen_model_dir_abs or Path(self._settings.model_dir_abs) / "qwen0.6bemo4-merge")
+        if not (qwen_dir / "model.safetensors").is_file():
+            raise ValueError("Text emotion needs the IndexTTS-2 Qwen emotion weights; install them or use vector/audio emotion")
+        module_name = "indextts.infer_v2_5" if self._model_family == "indextts-2-5" else "indextts.infer_v2"
+        self._model.qwen_emo = importlib.import_module(module_name).QwenEmotion(str(qwen_dir))
 
     def synthesise(
         self,
@@ -383,58 +404,70 @@ class IndexTtsAdapter:
                 ),
             )
 
-        if segment.emotion_mode == "qwen_template":
-            _ckpt("ensuring qwen")
-            self._ensure_qwen()
-            _ckpt("qwen ready")
-
         token = token or GLOBAL_TOKEN
-        token.check()
-        _ckpt("ensure_model (should be cached)")
-        self.ensure_model()
-        _ckpt("ensure_model done — building infer kwargs")
-
-        kwargs = self._build_infer_kwargs(segment)
-        _params = ", ".join(f"{k}={kwargs[k]!r}" for k in sorted(kwargs) if k != "on_step")
-        _ckpt(f"infer params — fp16={self._settings.use_fp16} {_params}")
-
         started = time.time()
+        target = Path(segment.output_target_abs)
+        temporary = target.with_name(f".{target.stem}.{uuid.uuid4().hex}.tmp{target.suffix}")
         try:
-            infer_kwargs = dict(kwargs)
-
-            # Apply `seed` to every RNG before the generate call instead of
-            # forwarding it as a kwarg — recent transformers reject unknown
+            token.check()
+            infer_kwargs = self._build_infer_kwargs(segment)
+            self.ensure_model()
             seed_value = infer_kwargs.pop("__seed__", None)
             if seed_value is not None:
                 self._apply_seed(seed_value)
-                _ckpt(f"seed applied — value={seed_value}")
-
             if hasattr(self._model, "set_cancel_callback"):
                 self._model.set_cancel_callback(token.as_on_step())
-                _ckpt("set_cancel_callback installed")
             elif _accepts_on_step(self._model.infer):
                 infer_kwargs["on_step"] = token.as_on_step()
-                _ckpt("on_step kwarg installed")
 
-            _ckpt("calling IndexTTS2.infer() — heavy work begins")
-            # IndexTTS's torchaudio.save corrupts int16 PCM on this torch/cu130
-            # aarch64 stack (saturated garbage); take the array + save via soundfile.
-            infer_kwargs["stream_return"] = False
-            sr, wav_data = self._model.infer(
-                spk_audio_prompt=segment.speaker_audio_abs,
-                text=segment.text,
-                output_path=None,
-                **infer_kwargs,
-            )
-            import numpy as _np
+            import numpy as np
+            import torch
 
-            from .audio_edit.codecs import encode_output
+            from .phrase_audio import PhraseAudioWriter
 
-            wav_f = _np.asarray(wav_data).astype(_np.float32) / 32768.0
-            wav_f = _apply_output_channels(wav_f, _resolve_output_channels(segment.generation))
-            encode_output(wav_f, sr, Path(segment.output_target_abs))
-            _ckpt(f"IndexTTS2.infer returned in {time.time() - started:.1f}s — "
-                  f"output={segment.output_target_abs}")
+            rendered = render_text(segment.text)
+            bounded = segment.generation.get("speech_render_policy") == "phrases-v1"
+            phrases = self._plan(rendered, infer_kwargs, token.check) if bounded else [SpeechPhrase(rendered, 0, 0, len(rendered), 0)]
+            if not rendered.strip() or not phrases:
+                raise ValueError("There is no spoken text in this passage")
+            with torch.no_grad(), PhraseAudioWriter(
+                temporary, _resolve_output_channels(segment.generation), token,
+            ) as audio:
+                if infer_kwargs.get("use_emo_text"):
+                    self._ensure_qwen()
+                    emotion = self._model.qwen_emo.inference(infer_kwargs.pop("emo_text"))
+                    infer_kwargs.pop("use_emo_text")
+                    infer_kwargs["emo_vector"] = list(emotion.values())
+                if bounded:
+                    # Fix conditioning across phrases, including callers that requested random emotion exemplars.
+                    infer_kwargs["use_random"] = False
+                for index, phrase in enumerate(phrases):
+                    token.check()
+                    _ckpt(f"phrase {index + 1}/{len(phrases)} tokens={phrase.token_count} "
+                          f"beams={infer_kwargs['num_beams']} family={self._model_family}")
+                    with warnings.catch_warnings():
+                        warnings.filterwarnings("error", message=r".*generation stopped due to exceeding.*max_mel_tokens.*", category=RuntimeWarning)
+                        sr, pcm = self._infer_phrase(bounded=bounded,
+                            spk_audio_prompt=segment.speaker_audio_abs,
+                            text=phrase.text,
+                            output_path=None,
+                            **{**infer_kwargs, "emo_vector": list(infer_kwargs["emo_vector"])}
+                            if "emo_vector" in infer_kwargs else dict(infer_kwargs),
+                        )
+                    token.check()
+                    wave = np.asarray(pcm)
+                    if wave.size == 0 or wave.ndim not in (1, 2) or (wave.ndim == 2 and min(wave.shape) != 1):
+                        raise ValueError("Speech phrase returned empty or non-mono audio")
+                    wave = wave.reshape(-1).astype(np.float32) / 32768.0
+                    if not np.isfinite(wave).all():
+                        raise ValueError("Speech phrase returned non-finite audio")
+                    audio.append(wave, sr, phrase.pause_after_ms, fade=bounded and len(phrases) > 1)
+                    del pcm
+                audio.finish()
+                sample_rate = audio.sample_rate
+                frame_count = audio.frames
+            token.commit(lambda: temporary.replace(target))
+            _ckpt(f"assembled {len(phrases)} phrases in {time.time() - started:.1f}s")
         except Exception as exc:
             from .cancellation import CancelledError
 
@@ -446,18 +479,82 @@ class IndexTtsAdapter:
                 failure_category=category,
                 failure_detail=str(exc),
             )
+        finally:
+            temporary.unlink(missing_ok=True)
 
-        duration_ms = int(round((time.time() - started) * 1000))
         return SegmentOutcome(
             segment_id=segment.segment_id,
             status="completed",
             output_path_abs=segment.output_target_abs,
-            duration_ms=duration_ms,
+            duration_ms=int(round(frame_count / sample_rate * 1000)),
+            sample_rate=sample_rate,
+        )
+
+    def _infer_phrase(self, *, bounded: bool, **kwargs: Any) -> tuple[int, Any]:
+        """Bypass 2.5's character splitter only for application-planned phrases."""
+        if not bounded or self._model_family != "indextts-2-5":
+            return self._model.infer(**kwargs)
+        generator = self._model.infer_generator(**kwargs)
+        try:
+            result = next(generator, None)
+            if result is None or next(generator, None) is not None:
+                raise ValueError("IndexTTS-2.5 must return exactly one non-streaming phrase result")
+            return result
+        finally:
+            generator.close()
+
+    def _plan(
+        self, text: str, kwargs: dict[str, Any], check_cancel: Callable[[], None] | None = None
+    ) -> list[SpeechPhrase]:
+        """Use the selected model's normalized token count, including its language prefix."""
+        from functools import lru_cache
+
+        @lru_cache(maxsize=4096)
+        def count(fragment: str) -> int:
+            if self._model_family == "indextts-2":
+                return len(self._model.tokenizer.tokenize(fragment))
+            lang = kwargs["lang"].lower()
+            upstream = importlib.import_module("indextts.infer_v2_5")
+            normalizer = self._model.text_process
+            fragment = normalizer.clean_pattern.sub(lambda m: normalizer.char_rep_map[m.group()], fragment)
+            if kwargs.get("text_normalization", True):
+                if lang in ("zh", "en"):
+                    fragment = normalizer.normalize(fragment)
+                elif lang in ("ja", "es"):
+                    fragment = upstream.nemo_text_normalize(fragment, lang)
+            fragment = fragment.upper() if lang == "es" else fragment.lower()
+            fragment = upstream.apply_pronunciation_annotations(fragment)
+            if lang == "ja":
+                fragment = self._model.ja_text_process.process_ja_text(fragment)
+            fragment = re.sub(r"<\|([^|]+)\|>", lambda m: f"<|{m.group(1).upper()}|>", fragment)
+            return len(self._model.tokenizer.encode(f"<|{lang}|> " + fragment, allowed_special="all")) + 1
+
+        return plan_phrases(
+            text, max_tokens=kwargs["max_text_tokens_per_segment"], count_tokens=count, check_cancel=check_cancel
         )
 
     def _build_infer_kwargs(self, segment: SynthesisSegment) -> dict[str, Any]:
         gen = dict(segment.generation)
         kwargs: dict[str, Any] = {}
+        beams = gen.get("num_beams", DEFAULT_GENERATION["num_beams"])
+        if type(beams) is not int or not 5 <= beams <= 10:
+            raise ValueError("num_beams must be an integer from 5 to 10; it will not be lowered automatically")
+        temperature = gen.get("temperature", DEFAULT_GENERATION["temperature"])
+        if type(temperature) not in (int, float) or not math.isfinite(temperature) or temperature <= 0:
+            raise ValueError("temperature must be a finite positive number")
+        policy = gen.pop("speech_render_policy", "legacy-v1")
+        gen.pop("text_normalization_revision", None)
+        if policy not in ("legacy-v1", "phrases-v1"):
+            raise ValueError(f"Unknown speech render policy: {policy}")
+        if policy == "phrases-v1":
+            budget = gen.setdefault("max_text_tokens_per_segment", 80)
+            if type(budget) is not int or not 40 <= budget <= 120:
+                raise ValueError("Phrase token budget must be an integer from 40 to 120")
+        lang = gen.pop("lang", "EN")
+        if self._model_family == "indextts-2-5":
+            if not isinstance(lang, str) or lang.upper() not in ("EN", "ZH", "JA", "ES"):
+                raise ValueError("IndexTTS-2.5 language must be EN, ZH, JA or ES")
+            kwargs["lang"] = lang.upper()
 
         if segment.emotion_mode == "audio_ref" and segment.emotion_audio_ref_abs:
             kwargs["emo_audio_prompt"] = segment.emotion_audio_ref_abs
@@ -575,6 +672,9 @@ class IndexTtsAdapter:
             before = _cuda_allocated_bytes(self._settings.device)
             self._model = None
             self._qwen_ready = False
+            with self._identity_lock:
+                self._cache_identity = None
+                self._identity_resolved = False
             gc.collect()
             _cuda_empty_cache()
             after = _cuda_allocated_bytes(self._settings.device)

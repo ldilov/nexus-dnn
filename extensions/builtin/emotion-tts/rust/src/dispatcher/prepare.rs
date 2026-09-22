@@ -82,10 +82,11 @@ pub(crate) async fn prepare(
     // `CreateRunBody.generation`). Tolerates malformed JSON / non-object
     let generation_value: serde_json::Value = serde_json::from_str(&run.generation_settings_json)
         .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()));
-    let generation_obj: serde_json::Map<String, serde_json::Value> = match &generation_value {
+    let mut generation_obj: serde_json::Map<String, serde_json::Value> = match &generation_value {
         serde_json::Value::Object(m) => m.clone(),
         _ => serde_json::Map::new(),
     };
+    normalize_speech_generation(&mut generation_obj)?;
     let generation_params_btree: BTreeMap<String, String> = generation_obj
         .iter()
         // The per-utterance `seed` is computed below from
@@ -829,12 +830,43 @@ fn format_inline_num(n: f64) -> String {
     }
 }
 
-/// Stable string representation of a generation-param value for cache-key
-/// hashing. Numbers are formatted via `serde_json` so `1.0` and `1` agree
-/// with their JSON representation, booleans become `"true"`/`"false"`,
-/// strings drop their quotes, and any other shape (object/array/null)
-/// falls through to the canonical JSON string. Two runs with semantically
-/// equal generation maps must produce byte-equal strings here.
+/// Apply synthesis defaults before cache hashing and reject unsafe settings.
+pub(crate) fn normalize_speech_generation(
+    generation: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<()> {
+    let beams = generation
+        .entry("num_beams")
+        .or_insert(serde_json::json!(10));
+    if !beams.as_u64().is_some_and(|n| (5..=10).contains(&n)) {
+        return Err(EmotionTtsError::validation(
+            "num_beams must be an integer from 5 to 10",
+        ));
+    }
+    let policy = generation
+        .entry("speech_render_policy")
+        .or_insert(serde_json::json!("legacy-v1"));
+    match policy.as_str() {
+        Some("legacy-v1") => {}
+        Some("phrases-v1") => {
+            let cap = generation
+                .entry("max_text_tokens_per_segment")
+                .or_insert(serde_json::json!(80));
+            if !cap.as_u64().is_some_and(|n| (40..=120).contains(&n)) {
+                return Err(EmotionTtsError::validation(
+                    "phrase token limit must be an integer from 40 to 120",
+                ));
+            }
+        }
+        _ => return Err(EmotionTtsError::validation("unknown speech_render_policy")),
+    }
+    generation.insert(
+        "text_normalization_revision".into(),
+        serde_json::json!("prose-dashes-v1"),
+    );
+    Ok(())
+}
+
+/// Stable, quote-free scalar representation for cache-key hashing.
 fn stringify_generation_value(v: &serde_json::Value) -> String {
     match v {
         serde_json::Value::String(s) => s.clone(),
@@ -877,6 +909,37 @@ async fn build_voice_chain_digest_map(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speech_defaults_preserve_beams_and_bound_explicit_storyboard_rendering() {
+        let mut legacy = serde_json::Map::new();
+        normalize_speech_generation(&mut legacy).unwrap();
+        assert_eq!(legacy["num_beams"], 10);
+        assert_eq!(legacy["speech_render_policy"], "legacy-v1");
+        let mut phrases = serde_json::json!({"num_beams": 7, "speech_render_policy": "phrases-v1"})
+            .as_object()
+            .unwrap()
+            .clone();
+        normalize_speech_generation(&mut phrases).unwrap();
+        assert_eq!(phrases["num_beams"], 7);
+        assert_eq!(phrases["max_text_tokens_per_segment"], 80);
+        assert_ne!(
+            legacy["speech_render_policy"],
+            phrases["speech_render_policy"]
+        );
+        for bad in [
+            serde_json::json!(3),
+            serde_json::json!(11),
+            serde_json::json!(5.5),
+            serde_json::json!("7"),
+        ] {
+            phrases.insert("num_beams".into(), bad);
+            assert!(normalize_speech_generation(&mut phrases).is_err());
+        }
+        phrases.insert("num_beams".into(), serde_json::json!(10));
+        phrases.insert("max_text_tokens_per_segment".into(), serde_json::json!(600));
+        assert!(normalize_speech_generation(&mut phrases).is_err());
+    }
 
     fn cfg_with_resolver_returning_path(path: &'static str) -> PrepareConfig {
         PrepareConfig {

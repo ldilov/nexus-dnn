@@ -405,6 +405,13 @@ fn resolve_run_fields(values: &ControlValues) -> Result<ResolvedRunFields> {
     let resolved = crate::recipe_resolve::resolve(values, None)
         .map_err(|e| binding_error_to_validation(&e))?;
     let ri = &resolved.resolved_inputs;
+    if let Some(generation) = ri.get("generation") {
+        let mut generation = generation
+            .as_object()
+            .cloned()
+            .ok_or_else(|| EmotionTtsError::validation("generation must be an object"))?;
+        crate::dispatcher::prepare::normalize_speech_generation(&mut generation)?;
+    }
     // A bound control always resolves into `resolved_inputs`; a missing or
     // wrong-typed key means the projection drifted, not a user error.
     let str_field = |key: &str| -> Result<String> {
@@ -683,6 +690,11 @@ async fn cancel_run_impl(state: &RunsState, deployment_id: &str, run_id: &str) -
         .get(&run_id)
         .await?
         .ok_or_else(|| EmotionTtsError::not_found(format!("run {run_id}")))?;
+    if row.deployment_id != dep {
+        return Err(EmotionTtsError::not_found(format!(
+            "run {run_id} does not belong to deployment {deployment_id}"
+        )));
+    }
     if is_terminal(&row.status) {
         return Err(EmotionTtsError::Conflict(format!(
             "run is already {}",
@@ -691,11 +703,25 @@ async fn cancel_run_impl(state: &RunsState, deployment_id: &str, run_id: &str) -
     }
     let cancelled = state.queue.cancel(&run_id).await;
     let status = if cancelled { "cancelling" } else { "cancelled" };
-    state
+    let updated = state
         .repos
         .runs
-        .update_status(&run_id, "cancelled", Some(Utc::now().timestamp()))
+        .update_status_guarded(
+            &run_id,
+            "cancelled",
+            Some(Utc::now().timestamp()),
+            &["queued", "running"],
+        )
         .await?;
+    if !updated {
+        let current = state
+            .repos
+            .runs
+            .get(&run_id)
+            .await?
+            .ok_or_else(|| EmotionTtsError::not_found(format!("run {run_id}")))?;
+        return Ok(json!({"status": current.status}));
+    }
     if row.kind == "batch" {
         state
             .repos

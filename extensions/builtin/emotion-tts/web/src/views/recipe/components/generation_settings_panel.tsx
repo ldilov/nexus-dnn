@@ -1,5 +1,6 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import type { CachePolicy, OutputFormat } from "../../../services/types";
+import { isValidTemperature } from "../../../services/generation_validation";
 import * as css from "./generation_settings_panel.css";
 
 interface Props {
@@ -11,6 +12,8 @@ interface Props {
   onCachePolicyChange: (next: CachePolicy) => void;
   generation: Record<string, unknown>;
   onGenerationChange: (next: Record<string, unknown>) => void;
+  experimentalModel?: boolean;
+  phraseRendering?: boolean;
 }
 
 const CACHE_POLICIES: readonly { id: CachePolicy; label: string; help: string }[] = [
@@ -41,13 +44,11 @@ const TEMPERATURE_DEFAULT = 0.8;
 const TOP_P_DEFAULT = 0.8;
 const SEED_DEFAULT = 42;
 
-const CHUNK_TOKENS_DEFAULT = 600;
-const CHUNK_TOKENS_MIN = 100;
-const CHUNK_TOKENS_MAX = 800;
-const CHUNK_TOKENS_STEP = 25;
+const CHUNK_TOKENS_DEFAULT = 80;
+const CHUNK_TOKENS_STEP = 1;
 const CHUNK_TOKENS_HELP =
-  "Max text tokens synthesized per chunk. Larger chunks mean fewer splits and " +
-  "smoother prosody, but very long chunks can hit the per-chunk audio cap.";
+  "Text token budget per phrase (40–120). Shorter phrases reduce peak memory; " +
+  "the complete Storyboard segment remains one audio clip.";
 
 const CHANNELS_HELP =
   "The voice is mono. Stereo writes a dual-mono file (identical L/R) — twice " +
@@ -72,6 +73,8 @@ export function GenerationSettingsPanel({
   onCachePolicyChange,
   generation,
   onGenerationChange,
+  experimentalModel = false,
+  phraseRendering = generation.speech_render_policy === "phrases-v1",
 }: Props): JSX.Element {
   const formatId = useId();
   const speedId = useId();
@@ -80,6 +83,9 @@ export function GenerationSettingsPanel({
   const seedId = useId();
   const chunkId = useId();
   const channelsId = useId();
+  const beamsId = useId();
+  const languageId = useId();
+  const [beamsError, setBeamsError] = useState<string | null>(null);
 
   const update = (key: string, value: number): void => {
     onGenerationChange({ ...generation, [key]: value });
@@ -103,7 +109,8 @@ export function GenerationSettingsPanel({
   const activePolicy =
     CACHE_POLICIES.find((p) => p.id === cachePolicy) ?? CACHE_POLICIES[0]!;
   const speedPct = ((speedFactor - SPEED_MIN) / (SPEED_MAX - SPEED_MIN)) * 100;
-  const temperature = readNumber(generation, "temperature", TEMPERATURE_DEFAULT);
+  const temperature = generation.temperature === undefined ? TEMPERATURE_DEFAULT : generation.temperature;
+  const invalidTemperature = !isValidTemperature(temperature);
   const topP = readNumber(generation, "top_p", TOP_P_DEFAULT);
   const seed = readNumber(generation, "seed", SEED_DEFAULT);
   const chunkTokens = readNumber(
@@ -112,6 +119,16 @@ export function GenerationSettingsPanel({
     CHUNK_TOKENS_DEFAULT,
   );
   const isStereo = readNumber(generation, "output_channels", 1) >= 2;
+  const beams = readNumber(generation, "num_beams", 10);
+  const invalidBeams = (generation.num_beams !== undefined && typeof generation.num_beams !== "number")
+    || !Number.isInteger(beams) || beams < 5 || beams > 10;
+  const invalidChunk = phraseRendering && (
+    (generation.max_text_tokens_per_segment !== undefined && typeof generation.max_text_tokens_per_segment !== "number")
+    || !Number.isInteger(chunkTokens) || chunkTokens < 40 || chunkTokens > 120);
+  const chunkMin = phraseRendering ? 40 : 1;
+  const chunkMax = phraseRendering ? 120 : 800;
+  const chunkHelp = phraseRendering ? CHUNK_TOKENS_HELP
+    : "Max text tokens synthesized per chunk. Larger chunks mean fewer splits, but can hit the audio cap.";
 
   const setStereo = (stereo: boolean): void => {
     if (stereo === isStereo) return;
@@ -126,6 +143,39 @@ export function GenerationSettingsPanel({
 
   return (
     <div className={css.root}>
+      <div className={css.row}>
+        <label htmlFor={beamsId} className={css.label}>Beams</label>
+        <div className={css.control}>
+          <select id={beamsId} className={css.select} value={invalidBeams ? "invalid" : beams}
+            aria-invalid={invalidBeams}
+            aria-describedby={beamsError ? `${beamsId}-error` : undefined}
+            onChange={(event) => {
+              const value = Number(event.currentTarget.value);
+              if (!Number.isInteger(value) || value < 5 || value > 10) {
+                setBeamsError("Choose a whole number from 5 to 10.");
+                return;
+              }
+              setBeamsError(null);
+              update("num_beams", value);
+            }}>
+            {invalidBeams && <option value="invalid" disabled>{String(generation.num_beams ?? beams)} (choose 5–10)</option>}
+            {[5, 6, 7, 8, 9, 10].map((value) => <option key={value} value={value}>{value}</option>)}
+          </select>
+          <span className={css.helpText}>More beams use more memory.</span>
+        </div>
+      </div>
+      {beamsError && <p id={`${beamsId}-error`} role="alert">{beamsError}</p>}
+      {(invalidBeams || invalidChunk) && <p role="alert">Update the saved settings before generating: beams must be 5–10{phraseRendering ? " and phrase chunk size must be 40–120" : ""}.</p>}
+      {experimentalModel && <div className={css.row}>
+        <label htmlFor={languageId} className={css.label}>Language</label>
+        <select id={languageId} className={css.select} value={String(generation.lang ?? "EN")}
+          onChange={(event) => onGenerationChange({ ...generation, lang: event.currentTarget.value })}>
+          <option value="EN">English</option>
+          <option value="ZH">Chinese</option>
+          <option value="JA">Japanese</option>
+          <option value="ES">Spanish</option>
+        </select>
+      </div>}
       <div className={css.row}>
         <label htmlFor={formatId} className={css.label}>
           Format
@@ -203,11 +253,19 @@ export function GenerationSettingsPanel({
             type="number"
             className={css.numberInput}
             min={0}
-            max={2}
-            step={0.05}
-            value={temperature}
-            onChange={(e) => update("temperature", Number(e.currentTarget.value))}
+            step="any"
+            value={typeof temperature === "string" || isValidTemperature(temperature) ? temperature
+              : typeof temperature === "number" && Number.isFinite(temperature) ? temperature : ""}
+            aria-invalid={invalidTemperature}
+            aria-describedby={invalidTemperature ? `${tempId}-error` : undefined}
+            onChange={(e) => {
+              const raw = e.currentTarget.value;
+              onGenerationChange({ ...generation, temperature: raw === "" ? "" : Number(raw) });
+            }}
           />
+          {invalidTemperature && <span id={`${tempId}-error`} className={css.helpText} role="alert">
+            Enter a finite temperature greater than 0 before generating.
+          </span>}
         </div>
       </div>
 
@@ -230,7 +288,7 @@ export function GenerationSettingsPanel({
       </div>
 
       <div className={css.row}>
-        <label htmlFor={chunkId} className={css.label} title={CHUNK_TOKENS_HELP}>
+        <label htmlFor={chunkId} className={css.label} title={chunkHelp}>
           Chunk size
         </label>
         <div className={css.control}>
@@ -238,17 +296,18 @@ export function GenerationSettingsPanel({
             id={chunkId}
             type="number"
             className={css.numberInput}
-            min={CHUNK_TOKENS_MIN}
-            max={CHUNK_TOKENS_MAX}
+            min={chunkMin}
+            max={chunkMax}
             step={CHUNK_TOKENS_STEP}
             value={chunkTokens}
-            title={CHUNK_TOKENS_HELP}
+            aria-invalid={invalidChunk}
+            title={chunkHelp}
             onChange={(e) => {
               const raw = Number(e.currentTarget.value);
               if (!Number.isFinite(raw)) return;
               update(
                 "max_text_tokens_per_segment",
-                Math.min(CHUNK_TOKENS_MAX, Math.max(CHUNK_TOKENS_MIN, Math.trunc(raw))),
+                Math.min(chunkMax, Math.max(chunkMin, Math.trunc(raw))),
               );
             }}
           />

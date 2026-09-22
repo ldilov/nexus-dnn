@@ -1,21 +1,60 @@
 //! Spec 034 US5 / T102 — model-family registry HTTP surface.
 //!
-//! The handlers are side-effect-free beyond the reconciliation probe they
-//! delegate to the caller. Extensions never mutate the host model-store
-//! from this surface — GETs only — so we can share the registry as a
-//! plain clone-on-read `Arc`.
+//! Reads family readiness and delegates explicit snapshot installs to the host.
 
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Router;
 use serde_json::{json, Value};
 
 use crate::domain::{EmotionTtsError, Result};
 use crate::families::{FamilyEntry, FamilyRegistry, FamilyStatusSnapshot};
+use crate::host_contract::ModelArtifactLocator;
+
+#[derive(Clone)]
+struct FamilyInstallState {
+    registry: Arc<FamilyRegistry>,
+    locator: Option<Arc<dyn ModelArtifactLocator>>,
+}
+
+pub fn install_router(
+    registry: Arc<FamilyRegistry>,
+    locator: Option<Arc<dyn ModelArtifactLocator>>,
+) -> Router {
+    Router::new()
+        .route("/families/{family_id}/install", post(install))
+        .with_state(FamilyInstallState { registry, locator })
+}
+
+async fn install(
+    State(state): State<FamilyInstallState>,
+    Path(family_id): Path<String>,
+) -> Response {
+    let result = async {
+        let desc = state
+            .registry
+            .get(&family_id)
+            .ok_or_else(|| EmotionTtsError::not_found(format!("family {family_id}")))?;
+        let store_id = crate::families::model_store_family_id(&family_id)?;
+        let locator = state.locator.as_ref().ok_or_else(|| {
+            EmotionTtsError::RuntimeUnavailable("model downloads are not configured".into())
+        })?;
+        let job_id = locator
+            .start_download_family(store_id, &desc.expected_artifacts)
+            .await
+            .map_err(EmotionTtsError::RuntimeUnavailable)?;
+        Ok::<_, EmotionTtsError>(json!({"jobId": job_id}))
+    }
+    .await;
+    match result {
+        Ok(body) => (StatusCode::ACCEPTED, Json(body)).into_response(),
+        Err(err) => err.into_response(),
+    }
+}
 
 pub type ReconcileResult = std::result::Result<FamilyStatusSnapshot, EmotionTtsError>;
 
@@ -104,12 +143,10 @@ async fn install_hint_impl(state: &FamiliesState, family_id: &str) -> Result<Val
         .registry
         .get(family_id)
         .ok_or_else(|| EmotionTtsError::not_found(format!("family {family_id}")))?;
-    // URL-encode the model-family ref — the host's model-store accepts
-    // percent-encoded slashes in its /families/:ref path segment.
-    let encoded = urlencoding::encode(&desc.model_family_ref);
     Ok(json!({
         "modelFamilyRef": desc.model_family_ref,
-        "hostEndpoint": format!("/api/v1/model-store/families/{encoded}/download"),
+        "hostEndpoint": format!("/api/v1/extensions/nexus.audio.emotiontts/families/{family_id}/install"),
+        "installRequest": {},
     }))
 }
 

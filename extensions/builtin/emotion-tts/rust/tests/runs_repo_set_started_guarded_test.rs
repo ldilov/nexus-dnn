@@ -110,6 +110,29 @@ async fn set_started_guarded_promotes_queued_run_to_running() {
 }
 
 #[tokio::test]
+async fn guarded_cancel_preserves_completion_committed_after_stale_read() {
+    let (repos, dep) = setup().await;
+    let run = insert_run(&repos, &dep, "running").await;
+    assert_eq!(
+        repos.runs.get(&run).await.unwrap().unwrap().status,
+        "running"
+    );
+    repos
+        .runs
+        .update_status(&run, "completed", Some(123))
+        .await
+        .unwrap();
+    assert!(!repos
+        .runs
+        .update_status_guarded(&run, "cancelled", Some(456), &["queued", "running"])
+        .await
+        .unwrap());
+    let current = repos.runs.get(&run).await.unwrap().unwrap();
+    assert_eq!(current.status, "completed");
+    assert_eq!(current.finished_at, Some(123));
+}
+
+#[tokio::test]
 async fn set_started_guarded_does_not_overwrite_cancelled_run() {
     let (repos, dep) = setup().await;
     // Simulate the race: a cancel arrived between `insert_many` and the

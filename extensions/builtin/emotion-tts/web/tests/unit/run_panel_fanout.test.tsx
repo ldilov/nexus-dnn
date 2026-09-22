@@ -1,8 +1,10 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { MemoryRouter } from "react-router";
 import type { ProgressEvent } from "../../src/services/types";
-import type { StoryboardJob } from "../../src/views/recipe/components/run_panel_items";
+import { withStoryboardIntensity, type StoryboardJob } from "../../src/views/recipe/components/run_panel_items";
+import { GenerationSettingsPanel } from "../../src/views/recipe/components/generation_settings_panel";
 
 const createRunMock = vi.fn();
 const createRunsMock = vi.fn();
@@ -99,6 +101,42 @@ beforeEach(() => {
 });
 
 describe("RunPanel storyboard fan-out", () => {
+  it("sends the selected beams, phrase budget, language and intensity through Generate", async () => {
+    createRunsMock.mockResolvedValue([{ runId: "runA", queuePosition: 0, preflight: {} }]);
+    const rawJob: StoryboardJob = { jobId: "stable-job", label: "SEG-001", segment: {
+      text: "A full paragraph stays together.", voice_asset_id: "v1",
+      emotion: { mode: "emotion_vector", vector: [1, 0, 0, 0, 0, 0, 0, 0] },
+    } };
+    function Controls(): JSX.Element {
+      const [generation, setGeneration] = useState<Record<string, unknown>>({
+        num_beams: 10, max_text_tokens_per_segment: 80, lang: "EN", speech_render_policy: "phrases-v1",
+      });
+      const jobs = withStoryboardIntensity([rawJob], 0.35);
+      return <MemoryRouter>
+        <GenerationSettingsPanel outputFormat="mp3" onOutputFormatChange={vi.fn()} speedFactor={1}
+          onSpeedFactorChange={vi.fn()} cachePolicy="use_cache" onCachePolicyChange={vi.fn()}
+          generation={generation} onGenerationChange={setGeneration} experimentalModel />
+        <RunPanel deploymentId="dep_x" canGenerate storyboardJobs={jobs}
+          createPayload={{ script: "", outputFormat: "mp3", generation, prebuiltSegments: jobs.map((job) => job.segment) }} />
+      </MemoryRouter>;
+    }
+    render(<Controls />);
+    expect(screen.getByLabelText<HTMLSelectElement>("Beams").value).toBe("10");
+    expect(screen.getByLabelText<HTMLInputElement>("Chunk size").value).toBe("80");
+    fireEvent.change(screen.getByLabelText("Beams"), { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("Chunk size"), { target: { value: "120" } });
+    fireEvent.change(screen.getByLabelText("Language"), { target: { value: "ZH" } });
+    const generate = await screen.findByRole("button", { name: /Generate/i });
+    await act(async () => { generate.click(); });
+    await waitFor(() => expect(createRunsMock).toHaveBeenCalledTimes(1));
+    const sent = createRunsMock.mock.calls[0]?.[1][0];
+    expect(sent.generation).toMatchObject({ num_beams: 5, max_text_tokens_per_segment: 120, lang: "ZH", speech_render_policy: "phrases-v1" });
+    expect(sent.prebuiltSegments).toHaveLength(1);
+    expect(sent.prebuiltSegments[0].emotion.emotionAlpha).toBe(0.35);
+    expect(sent.prebuiltSegments[0].text).toBe(rawJob.segment.text);
+    expect(rawJob.segment.emotion?.emotionAlpha).toBeUndefined();
+  });
+
   it("issues 3 createRun calls (one per chunk) when workersActive=3 and 6 jobs", async () => {
     createRunsMock.mockResolvedValue([
       { runId: "runA", queuePosition: 0, preflight: { unresolvedCharacters: [], predictedFilenames: [], parserWarnings: [] } },

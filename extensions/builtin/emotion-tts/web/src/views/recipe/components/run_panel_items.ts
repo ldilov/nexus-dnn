@@ -9,6 +9,15 @@ export interface StoryboardJob {
   segment: PrebuiltSegment;
 }
 
+export function withStoryboardIntensity(jobs: readonly StoryboardJob[], intensity: number): StoryboardJob[] {
+  return jobs.map((job) => ({
+    ...job,
+    segment: job.segment.emotion
+      ? { ...job.segment, emotion: { ...job.segment.emotion, emotionAlpha: intensity } }
+      : job.segment,
+  }));
+}
+
 export type ItemStatus = "queued" | "generating" | "done" | "failed" | "cancelled";
 
 /** Live UI state for a single storyboard item, merged from its run's SSE

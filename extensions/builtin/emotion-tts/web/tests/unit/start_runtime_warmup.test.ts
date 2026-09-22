@@ -12,6 +12,25 @@ function bodyOf(init: RequestInit | undefined): Record<string, unknown> | null {
 }
 
 describe("startRuntime warmup wiring", () => {
+  it.each([true, false])("the host Start action sends its deployment with warmup=%s", async (warmup) => {
+    const { attachActionBridge } = await import("../../src/host_action_bridge");
+    const { setDesiredWarmup, setDesiredWorkers } = await import("../../src/services/worker_pref");
+    setDesiredWarmup(warmup);
+    setDesiredWorkers(1);
+    apiFetch.mockImplementation(async (path) => path === "/runtime/health" ? { badge: "stopped" } : undefined);
+    const host = document.createElement("div");
+    const bridge = attachActionBridge(host, "dep-selected-25");
+    try {
+      host.dispatchEvent(new CustomEvent("ext-action-invoke", { detail: { id: "emotion-tts.run" } }));
+      await vi.waitFor(() => expect(apiFetch.mock.calls.some(([path]) => path === "/runtime/start")).toBe(true));
+      const start = apiFetch.mock.calls.find(([path]) => path === "/runtime/start");
+      expect(bodyOf(start?.[1])).toEqual({ numWorkers: 1, warmup, deploymentId: "dep-selected-25" });
+    } finally {
+      bridge.dispose();
+      setDesiredWarmup(true);
+    }
+  });
+
   beforeEach(() => {
     apiFetch.mockReset();
     apiFetch.mockResolvedValue(undefined);

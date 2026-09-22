@@ -29,6 +29,14 @@ pub trait ModelArtifactLocator: Send + Sync {
     /// Returns the absolute path to the model artifact root for `family_id`,
     /// or `None` if the family is not installed.
     async fn locate_family(&self, family_id: &str) -> Option<PathBuf>;
+
+    async fn start_download_family(
+        &self,
+        _family_id: &str,
+        _files: &[String],
+    ) -> Result<String, String> {
+        Err("model downloads are not configured by the host".into())
+    }
 }
 
 #[async_trait]

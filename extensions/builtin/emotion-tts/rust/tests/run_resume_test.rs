@@ -137,6 +137,26 @@ async fn parse(resp: axum::response::Response) -> (StatusCode, Value) {
     (status, body)
 }
 
+#[tokio::test]
+async fn cancel_rejects_run_from_another_deployment() {
+    let (router, repos, dep) = setup().await;
+    let run = insert_run(&repos, &dep, "running", "batch").await;
+    let other = DeploymentId::new();
+    let response = router
+        .oneshot(
+            Request::post(format!("/deployments/{other}/runs/{run}/cancel"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        repos.runs.get(&run).await.unwrap().unwrap().status,
+        "running"
+    );
+}
+
 async fn post_resume(router: &axum::Router, dep: &str, run_id: &str) -> (StatusCode, Value) {
     let req = Request::builder()
         .method(Method::POST)

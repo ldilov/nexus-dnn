@@ -51,7 +51,21 @@ struct QueueState {
     in_flight: Vec<QueuedRun>,
 }
 
+pub(crate) struct IdleSettingsGuard<'a> {
+    _state: tokio::sync::MutexGuard<'a, QueueState>,
+}
+
 impl RuntimeQueue {
+    pub(crate) async fn idle_settings_guard(&self) -> Result<IdleSettingsGuard<'_>> {
+        let state = self.state.lock().await;
+        if !state.in_flight.is_empty() || !state.pending.is_empty() || state.test_slot.is_some() {
+            return Err(EmotionTtsError::conflict(
+                "finish or cancel queued speech before changing models",
+            ));
+        }
+        Ok(IdleSettingsGuard { _state: state })
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self::with_max_in_flight(Arc::new(AtomicUsize::new(1)))

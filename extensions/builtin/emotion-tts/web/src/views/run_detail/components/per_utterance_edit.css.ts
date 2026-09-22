@@ -24,14 +24,6 @@ export const controls = style({
   gap: vars.space.xs,
 });
 
-export const toggleRow = style({
-  display: "flex",
-  alignItems: "center",
-  gap: vars.space.sm,
-  fontSize: vars.text.caption,
-  color: vars.color.textMuted,
-});
-
 export const advancedDisclosure = style({
   border: "none",
   background: "transparent",

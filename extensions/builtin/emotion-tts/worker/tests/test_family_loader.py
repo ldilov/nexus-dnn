@@ -35,9 +35,12 @@ def test_real_indextts_2_descriptor_round_trips_expected_artifacts():
     assert desc.model_family_ref == "IndexTeam/IndexTTS-2"
     assert "zh" in desc.supported_languages
     assert "en" in desc.supported_languages
-    # Sanity — matches the Rust-side test (≥14 expected artifacts).
-    assert len(desc.expected_artifacts) >= 14
-    assert "gpt.pth" in desc.expected_artifacts
+    assert set(desc.expected_artifacts) == {
+        "config.yaml", "gpt.pth", "s2mel.pth", "bpe.model", "feat1.pt", "feat2.pt",
+        "wav2vec2bert_stats.pt", "qwen0.6bemo4-merge/model.safetensors",
+        "qwen0.6bemo4-merge/config.json", "qwen0.6bemo4-merge/tokenizer.json",
+        "qwen0.6bemo4-merge/tokenizer_config.json",
+    }
 
 
 def test_wire_list_result_matches_rust_contract_shape():

@@ -8,20 +8,16 @@ export interface CheckboxProps {
   readonly hint?: ReactNode;
   readonly disabled?: boolean;
   readonly id?: string;
+  readonly "aria-label"?: string;
   readonly className?: string;
   /** When true, the rendered tone shifts to accent (used by Quick-mode toolbar). */
   readonly emphasis?: boolean;
 }
 
-/**
- * Styled checkbox primitive matching the Spectral Graphite reference:
- * 18px square, ghost border at rest, accent fill + Material check glyph
- * when checked. Native input is visually hidden but keeps keyboard +
- * screen-reader semantics intact.
- */
+/** Spectral Graphite checkbox with native keyboard and screen-reader semantics. */
 export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(
   function Checkbox(
-    { checked, onChange, label, hint, disabled, id, className, emphasis = false },
+    { checked, onChange, label, hint, disabled, id, "aria-label": ariaLabel, className, emphasis = false },
     ref,
   ): JSX.Element {
     const handleChange = (e: ChangeEvent<HTMLInputElement>): void => {
@@ -38,6 +34,7 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(
         <input
           ref={ref}
           id={id}
+          aria-label={ariaLabel}
           type="checkbox"
           className={css.input}
           checked={checked}

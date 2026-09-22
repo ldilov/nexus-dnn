@@ -40,6 +40,8 @@ pub struct HandshakeInfo {
     pub cuda_available: Option<bool>,
     pub device: Option<String>,
     pub model_family_id: Option<String>,
+    pub model_version: Option<String>,
+    pub model_identity_version: Option<u32>,
     pub model_present: Option<bool>,
 }
 
@@ -55,15 +57,13 @@ impl HandshakeInfo {
             .unwrap_or(FALLBACK_RUNTIME_VERSION)
     }
 
-    /// Cache-key string for `model_version`. Today the worker contract has
-    /// no dedicated `model_version` field — the family id (e.g.
-    /// `"indextts-2"`) encodes model identity. When/if a true revision
-    /// field is added, migrate this accessor (and `cache_key.rs` callers)
-    /// to it.
+    /// Prefer immutable model identity; legacy workers retain their family key.
     #[must_use]
     pub fn model_version_for_cache(&self) -> &str {
-        self.model_family_id
+        self.model_version
             .as_deref()
+            .filter(|version| !version.is_empty())
+            .or(self.model_family_id.as_deref())
             .unwrap_or(FALLBACK_MODEL_VERSION)
     }
 
@@ -241,6 +241,28 @@ impl BackendClient {
 #[async_trait]
 pub trait LeaseFactory: Send + Sync {
     async fn acquire(&self) -> Result<SharedLease>;
+
+    async fn acquire_for_family(&self, family_id: &str) -> Result<SharedLease> {
+        if family_id != crate::families::DEFAULT_FAMILY_ID {
+            return Err(EmotionTtsError::RuntimeUnavailable(format!(
+                "runtime does not support {family_id}"
+            )));
+        }
+        self.acquire().await
+    }
+
+    async fn acquire_for_family_cancellable(
+        &self,
+        family_id: &str,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<SharedLease> {
+        let lease = self.acquire_for_family(family_id).await?;
+        if cancel.is_cancelled() {
+            lease.release().await.map_err(rpc::lease_error_to_domain)?;
+            return Err(EmotionTtsError::Cancelled);
+        }
+        Ok(lease)
+    }
 }
 
 /// Lazy lease holder implementing the Q1 lifecycle: acquire once on first
@@ -257,14 +279,18 @@ pub struct LeaseProvider {
 }
 
 struct LeaseSlot {
+    quarantined: bool,
     client: Option<BackendClient>,
+    model_family: Option<String>,
     last_activity: Option<std::time::Instant>,
 }
 
 impl Default for LeaseSlot {
     fn default() -> Self {
         Self {
+            quarantined: false,
             client: None,
+            model_family: None,
             last_activity: None,
         }
     }
@@ -281,47 +307,133 @@ impl LeaseProvider {
     }
 
     pub async fn spawn_if_needed(&self) -> Result<BackendClient> {
+        self.spawn_selected_family(None, &tokio_util::sync::CancellationToken::new())
+            .await
+    }
+
+    pub async fn spawn_for_family(&self, family_id: &str) -> Result<BackendClient> {
+        crate::families::validate_family_id(family_id)?;
+        self.spawn_for_family_cancellable(family_id, &tokio_util::sync::CancellationToken::new())
+            .await
+    }
+
+    pub async fn spawn_for_family_cancellable(
+        &self,
+        family_id: &str,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<BackendClient> {
+        crate::families::validate_family_id(family_id)?;
+        self.spawn_selected_family(Some(family_id), cancel).await
+    }
+
+    async fn spawn_selected_family(
+        &self,
+        requested: Option<&str>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<BackendClient> {
         let mut slot = self.state.lock().await;
+        if cancel.is_cancelled() {
+            return Err(EmotionTtsError::Cancelled);
+        }
+        if slot.quarantined {
+            return Err(EmotionTtsError::RuntimeUnavailable(
+                "worker termination is unconfirmed; stop the runtime before retrying".into(),
+            ));
+        }
+        let family_id = requested
+            .unwrap_or_else(|| {
+                slot.model_family
+                    .as_deref()
+                    .unwrap_or(crate::families::DEFAULT_FAMILY_ID)
+            })
+            .to_string();
+        if slot
+            .model_family
+            .as_deref()
+            .is_some_and(|active| active != family_id)
+        {
+            if let Some(existing) = slot.client.as_ref() {
+                if existing.lease().state() == crate::host_contract::LeaseState::Busy {
+                    return Err(EmotionTtsError::conflict(
+                        "cannot switch models while the worker is busy",
+                    ));
+                }
+            }
+            release_slot(&mut slot).await?;
+            *self.cached_handshake.lock().await = None;
+        }
         let reuse = slot
             .client
             .as_ref()
             .filter(|c| is_serviceable(c.lease().state()))
             .cloned();
-        if let Some(existing) = reuse {
-            slot.last_activity = Some(std::time::Instant::now());
-            return Ok(existing);
-        }
-        let lease = self.factory.acquire().await?;
-        let client = BackendClient::new(lease);
+        // Refresh metadata even on reuse: an explicit unload may have changed weights.
+        *self.cached_handshake.lock().await = None;
+        let client = match reuse {
+            Some(existing) => existing,
+            None => BackendClient::new(
+                self.factory
+                    .acquire_for_family_cancellable(&family_id, cancel)
+                    .await?,
+            ),
+        };
         slot.client = Some(client.clone());
-        slot.last_activity = Some(std::time::Instant::now());
-
-        // Fire a best-effort handshake in the background to populate the
-        // cache-key metadata. Failure here MUST NOT block lease creation
-        let handshake_client = client.clone();
-        let cached = self.cached_handshake.clone();
-        tokio::spawn(async move {
-            let params = serde_json::json!({
-                "protocol_version": "1.0",
-                "client": "emotion-tts-extension",
-                "client_version": env!("CARGO_PKG_VERSION"),
-            });
-            match handshake_client
-                .call::<_, HandshakeInfo>(rpc::methods::HANDSHAKE, &params)
-                .await
-            {
-                Ok(info) => {
-                    *cached.lock().await = Some(info);
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        target: "emotion_tts::dispatch",
-                        error = %err,
-                        "handshake failed; cache-key will use fallback sentinel strings"
-                    );
-                }
-            }
+        slot.model_family = Some(family_id.clone());
+        let handshake_params = serde_json::json!({
+            "protocol_version": "1.0",
+            "client": "emotion-tts-extension",
+            "client_version": env!("CARGO_PKG_VERSION"),
         });
+        let info = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(EmotionTtsError::Cancelled),
+            result = async {
+                let mut info = client.call::<_, HandshakeInfo>(rpc::methods::HANDSHAKE, &handshake_params).await?;
+                if info.model_present == Some(false) {
+                    client.call_with_timeout::<_, serde_json::Value>(rpc::methods::MODEL_LOAD, &serde_json::json!({}), std::time::Duration::from_secs(600)).await?;
+                    info = client.call::<_, HandshakeInfo>(rpc::methods::HANDSHAKE, &handshake_params).await?;
+                }
+                Ok(info)
+            } => result,
+        };
+        if cancel.is_cancelled() {
+            release_slot(&mut slot).await?;
+            return Err(EmotionTtsError::Cancelled);
+        }
+        match info {
+            Ok(info) => {
+                if info
+                    .model_identity_version
+                    .is_some_and(|version| version >= 1)
+                    && info.model_version.as_deref().is_none_or(str::is_empty)
+                {
+                    release_slot(&mut slot).await?;
+                    return Err(EmotionTtsError::RuntimeUnavailable(
+                        "worker did not report loaded model content identity".into(),
+                    ));
+                }
+                if info
+                    .model_family_id
+                    .as_deref()
+                    .is_some_and(|actual| actual != family_id)
+                    || (family_id != crate::families::DEFAULT_FAMILY_ID
+                        && info.model_family_id.is_none())
+                {
+                    release_slot(&mut slot).await?;
+                    return Err(EmotionTtsError::RuntimeUnavailable(format!(
+                        "worker did not load requested model {family_id}"
+                    )));
+                }
+                *self.cached_handshake.lock().await = Some(info);
+            }
+            Err(err) => {
+                release_slot(&mut slot).await?;
+                return Err(err);
+            }
+        }
+        slot.client = Some(client.clone());
+        slot.model_family = Some(family_id);
+        slot.last_activity = Some(std::time::Instant::now());
 
         Ok(client)
     }
@@ -346,13 +458,7 @@ impl LeaseProvider {
 
     pub async fn stop(&self) -> Result<()> {
         let mut slot = self.state.lock().await;
-        if let Some(client) = slot.client.take() {
-            client
-                .lease()
-                .release()
-                .await
-                .map_err(rpc::lease_error_to_domain)?;
-        }
+        release_slot(&mut slot).await?;
         // Drop the cached handshake so a restart can't accidentally serve
         // stale `worker_version`/`model_family_id` to the cache key.
         *self.cached_handshake.lock().await = None;
@@ -374,6 +480,20 @@ impl LeaseProvider {
         }
         slot.last_activity.map(|t| t.elapsed())
     }
+}
+
+async fn release_slot(slot: &mut LeaseSlot) -> Result<()> {
+    slot.quarantined = true;
+    if let Some(client) = slot.client.as_ref() {
+        client
+            .lease()
+            .release()
+            .await
+            .map_err(rpc::lease_error_to_domain)?;
+    }
+    slot.client = None;
+    slot.quarantined = false;
+    Ok(())
 }
 
 /// A lease is serviceable iff a caller can still send RPCs through it

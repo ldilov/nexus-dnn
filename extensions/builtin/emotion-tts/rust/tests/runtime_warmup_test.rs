@@ -46,7 +46,7 @@ impl BackendRuntimeLease for ReadyLease {
         _method: &str,
         _params: serde_json::Value,
     ) -> Result<serde_json::Value, LeaseError> {
-        Ok(serde_json::Value::Null)
+        Ok(serde_json::json!({}))
     }
     async fn subscribe_notifications(&self) -> NotificationStream {
         futures::stream::iter(Vec::<NotificationEnvelope>::new()).boxed()
@@ -138,6 +138,28 @@ async fn post_start(router: &axum::Router, body: Value) -> StatusCode {
         .await
         .unwrap()
         .status()
+}
+
+#[tokio::test]
+async fn start_rejects_reserved_generation_worker_without_releasing_it() {
+    for warmup in [false, true] {
+        let h = harness(1).await;
+        let slot = h.pool.acquire().await;
+        let provider = slot.provider();
+        let before = provider.spawn_if_needed().await.unwrap();
+        let status = tokio::time::timeout(
+            Duration::from_secs(1),
+            post_start(&h.router, json!({"warmup": warmup})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(h.acquired.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            provider.current().await.unwrap().lease().id(),
+            before.lease().id()
+        );
+    }
 }
 
 /// Poll an async predicate until it returns `true` or the deadline passes.
@@ -303,7 +325,7 @@ impl BackendRuntimeLease for GatedLease {
         _method: &str,
         _params: serde_json::Value,
     ) -> Result<serde_json::Value, LeaseError> {
-        Ok(serde_json::Value::Null)
+        Ok(serde_json::json!({}))
     }
     async fn subscribe_notifications(&self) -> NotificationStream {
         futures::stream::iter(Vec::<NotificationEnvelope>::new()).boxed()
@@ -449,7 +471,7 @@ impl BackendRuntimeLease for LoadRecordingLease {
         if method == "model.load" {
             self.model_loads.fetch_add(1, Ordering::SeqCst);
         }
-        Ok(serde_json::Value::Null)
+        Ok(serde_json::json!({}))
     }
     async fn subscribe_notifications(&self) -> NotificationStream {
         futures::stream::iter(Vec::<NotificationEnvelope>::new()).boxed()

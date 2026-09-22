@@ -20,6 +20,7 @@ import { AuditHistoryPanel } from "./audit_history_panel";
 import { EditChainList } from "./edit_chain_list";
 import { WaveformCanvas } from "./waveform_canvas";
 import * as css from "./audio_edit_panel.css";
+import { Checkbox } from "../../../components/checkbox";
 import { Banner } from "../../../components/banner";
 import { Button } from "../../../components/button";
 import { HelpDot } from "../../../components/tooltip";
@@ -391,15 +392,12 @@ export function AudioEditPanel(props: AudioEditPanelProps): JSX.Element {
               </span>
             )}
           </span>
-          <label className={css.toggleRow}>
-            <input
-              type="checkbox"
-              checked={normalizeOn}
-              onChange={(e) => toggleNormalize(e.currentTarget.checked)}
-              aria-label="Toggle loudness normalization"
-            />
-            <span>Target {DEFAULT_LUFS.toFixed(0)} LUFS (broadcast-friendly)</span>
-          </label>
+          <Checkbox
+            checked={normalizeOn}
+            onChange={toggleNormalize}
+            aria-label="Toggle loudness normalization"
+            label={`Target ${DEFAULT_LUFS.toFixed(0)} LUFS (broadcast-friendly)`}
+          />
           {normalizeOn && normalize && (
             <input
               type="range"

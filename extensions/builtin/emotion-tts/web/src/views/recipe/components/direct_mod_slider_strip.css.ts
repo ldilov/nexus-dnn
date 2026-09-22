@@ -215,16 +215,6 @@ export const silenceRow = style({
   flexWrap: "wrap",
 });
 
-export const checkboxLabel = style({
-  display: "inline-flex",
-  alignItems: "center",
-  gap: vars.space.xs,
-  fontFamily: vars.font.body,
-  fontSize: vars.text.body,
-  color: vars.color.text,
-  cursor: "pointer",
-});
-
 export const sectionDivider = style({
   height: "0",
   margin: 0,

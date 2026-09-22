@@ -48,10 +48,11 @@ export async function getRuntimeHandshake(): Promise<HandshakeInfo> {
   return apiFetch("/runtime/handshake");
 }
 
-export async function startRuntime(numWorkers?: number, warmup?: boolean): Promise<void> {
-  const body: { numWorkers?: number; warmup?: boolean } = {};
+export async function startRuntime(numWorkers?: number, warmup?: boolean, deploymentId?: string): Promise<void> {
+  const body: { numWorkers?: number; warmup?: boolean; deploymentId?: string } = {};
   if (numWorkers != null) body.numWorkers = numWorkers;
   if (warmup != null) body.warmup = warmup;
+  if (deploymentId != null) body.deploymentId = deploymentId;
   await apiFetch("/runtime/start", {
     method: "POST",
     ...(Object.keys(body).length > 0 ? { body: JSON.stringify(body) } : {}),

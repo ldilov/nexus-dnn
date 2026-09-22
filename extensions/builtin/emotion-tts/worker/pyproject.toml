@@ -2,7 +2,7 @@
 name = "emotion-tts-worker"
 version = "0.1.0"
 description = "IndexTTS-2 synthesis worker for the EmotionTTS Nexus extension (spec 031). Speaks JSON-RPC/NDJSON over stdio to the host-side Rust shim."
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.11,<3.12"
 readme = "README.md"
 license = { text = "GPL-3.0-or-later" }
 
@@ -32,10 +32,8 @@ dependencies = [
   # leaving room for security patches in the .x lane.
   "transformers>=4.52,<5.0",
   "tokenizers>=0.21,<0.22",
-  # Upstream pins numpy==1.26.2 exactly. NumPy 2.x has incompatible API
-  # breaks (`np.float_`, etc.) that librosa<0.11 and numba<0.59 rely on,
-  # plus a torch ABI break — keep the worker pinned to 1.x explicitly.
-  "numpy>=1.26,<2.0",
+  # The shared IndexTTS-2/2.5 runtime pins NumPy 2.2.6 and Numba 0.63.
+  "numpy==2.2.6",
   "pydantic>=2.8",
   "ffmpeg-python>=0.2",
   "soundfile>=0.12",
@@ -91,6 +89,8 @@ managed = true
 # wetextprocessing wherever it would otherwise be required.
 override-dependencies = [
   "wetextprocessing ; python_version < '0'",
+  # Upstream's OpenCV 4.9 wheel predates NumPy 2 ABI support (added in 4.10).
+  "opencv-python==4.10.0.84",
   # indextts pins torch/torchaudio to its own cu128 index; override both so the
   # root's cu130 source (sm_121/GB10 + torchcodec) wins instead of conflicting.
   "torch>=2.11,<2.12",
@@ -104,14 +104,8 @@ override-dependencies = [
 torch = { index = "pytorch-cuda" }
 torchaudio = { index = "pytorch-cuda" }
 torchcodec = { index = "pytorch-cuda" }
-# indextts is not on PyPI. Upstream's only published tag is `v1.5.0`, which
-# is the IndexTTS v1 line and does NOT contain `indextts/infer_v2.py` —
-# the IndexTTS-2 entrypoint we need (`from indextts.infer_v2 import IndexTTS2`)
-# only exists on `main`. Pin to a SHA on `main` for reproducibility:
-#   * `version` field on main self-reports 2.0.0
-#   * SHA below was verified to contain `indextts/infer_v2.py`
-# When upstream cuts a v2 release tag, switch this to `tag = "v2.x.y"`.
-indextts = { git = "https://github.com/index-tts/index-tts", rev = "830f6f8f94a51fea23ab1d639027a86200075a4e" }
+# Immutable official revision retains infer_v2 and adds opt-in infer_v2_5.
+indextts = { git = "https://github.com/index-tts/index-tts", rev = "ee40fa7d6c6b8a2c7f06105f9f1e65775b74868c" }
 
 [[tool.uv.index]]
 name = "pytorch-cuda"

@@ -19,6 +19,10 @@ use crate::queue::QueuedRun;
 use crate::storage::repo_traits::UtteranceRow;
 use crate::storage::Repos;
 
+#[cfg(test)]
+#[path = "commit_tests.rs"]
+mod commit_tests;
+
 pub(crate) async fn process_one(
     qrun: QueuedRun,
     repos: Repos,
@@ -185,9 +189,40 @@ async fn dispatch_inner(
             voice_sha256s.get(voice_asset_id).cloned()
         });
 
-    // Snapshot the latest cached handshake (populated as a side-effect of
-    // earlier `spawn_if_needed` calls or explicit `/runtime/handshake`
-    let runtime_meta = lease_provider.cached_handshake().await;
+    if qrun.cancel.is_cancelled() {
+        return Ok("cancelled".to_string());
+    }
+    // Acquire the selected worker before computing cache identity; cold starts can take minutes.
+    let lease_started = std::time::Instant::now();
+    let client = lease_provider
+        .spawn_for_family_cancellable(&dep_row.model_family, &qrun.cancel)
+        .await;
+    let lease_elapsed_ms = lease_started.elapsed().as_millis() as u64;
+    if lease_elapsed_ms > 60_000 {
+        tracing::warn!(
+            target: "emotion_tts::dispatch",
+            run_id = %run_id.as_str(),
+            elapsed_ms = lease_elapsed_ms,
+            "lease acquisition exceeded 60s — likely cold-start"
+        );
+    } else if lease_elapsed_ms > 1_000 {
+        tracing::info!(
+            target: "emotion_tts::dispatch",
+            run_id = %run_id.as_str(),
+            elapsed_ms = lease_elapsed_ms,
+            "lease acquisition finished"
+        );
+    }
+    if qrun.cancel.is_cancelled() {
+        if client.is_ok() {
+            lease_provider.stop().await?;
+        }
+        return Ok("cancelled".to_string());
+    }
+    let client = client?;
+    let mut runtime_meta = lease_provider.cached_handshake().await.unwrap_or_default();
+    runtime_meta.model_family_id = Some(dep_row.model_family.clone());
+    let runtime_meta = Some(runtime_meta);
 
     let cfg = PrepareConfig {
         output_root,
@@ -355,8 +390,7 @@ async fn dispatch_inner(
         return Ok("cancelled".to_string());
     }
 
-    // Lifecycle: queued → running succeeded. Distinct INFO event so a
-    // grep can separate "dispatched-but-blocked-on-lease" from
+    // Record synthesis start separately from dispatch and lease acquisition.
     tracing::info!(
         target: "emotion_tts::dispatch",
         run_id = %run_id.as_str(),
@@ -367,26 +401,7 @@ async fn dispatch_inner(
         "run started"
     );
 
-    // Acquire the lease (spawns the worker if needed; takes minutes on cold start).
-    let lease_started = std::time::Instant::now();
-    let client = lease_provider.spawn_if_needed().await?;
     let mut notifications = client.lease().subscribe_notifications().await;
-    let lease_elapsed_ms = lease_started.elapsed().as_millis() as u64;
-    if lease_elapsed_ms > 60_000 {
-        tracing::warn!(
-            target: "emotion_tts::dispatch",
-            run_id = %run_id.as_str(),
-            elapsed_ms = lease_elapsed_ms,
-            "lease acquisition exceeded 60s — likely cold-start"
-        );
-    } else if lease_elapsed_ms > 1_000 {
-        tracing::info!(
-            target: "emotion_tts::dispatch",
-            run_id = %run_id.as_str(),
-            elapsed_ms = lease_elapsed_ms,
-            "lease acquired"
-        );
-    }
 
     // Filter the batch payload to miss segments only — cache hits have
     // already been inserted as `completed` and don't need synthesis.
@@ -407,8 +422,7 @@ async fn dispatch_inner(
         .segments
         .retain(|s| miss_segment_ids.contains(&s.segment_id));
 
-    // Dispatch the batch RPC and the notification draining concurrently.
-    // The worker emits per-segment notifications while the RPC is in
+    // Drain per-segment notifications while the batch RPC is in flight.
     let segment_total = batch_input.segments.len();
     let segment_lookup: std::collections::HashMap<String, i64> = prepared
         .utterances
@@ -454,34 +468,48 @@ async fn dispatch_inner(
             status: "ok".into(),
             segments: vec![],
         })
+    } else if qrun.cancel.is_cancelled() {
+        Err(EmotionTtsError::Conflict("run cancelled".into()))
     } else {
+        let batch = batch_op.execute(batch_input.clone());
+        tokio::pin!(batch);
         tokio::select! {
             biased;
+            // Poll the batch send before cancellation can enqueue its control request.
+            result = &mut batch => result,
             _ = qrun.cancel.cancelled() => {
-                // Best-effort cancel RPC; ignore the result.
-                let _ = client
-                    .call::<_, serde_json::Value>(
-                        "cancel",
-                        &serde_json::json!({"run_id": run_id.as_str()}),
-                    )
-                    .await;
-                Err(EmotionTtsError::Conflict("run cancelled".into()))
+                // Acknowledgement only requests cancellation; retain the queue slot until
+                // the original batch exits, with its existing transport timeout intact.
+                let params = serde_json::json!({"request_id": batch_input.request_id});
+                let cancel = client.call::<_, serde_json::Value>("cancel", &params);
+                let (result, _) = tokio::join!(biased; &mut batch, cancel);
+                result
             }
-            result = batch_op.execute(batch_input.clone()) => result,
         }
     };
 
-    // Wait briefly for trailing notifications, then forcibly abort the
-    // drain task. Without the abort, the drain would keep writing
+    if matches!(&rpc_result, Err(EmotionTtsError::Timeout { .. })) {
+        drain.abort();
+        lease_provider.stop().await?;
+    }
+
+    // Bound trailing notification drain time, then abort to prevent late writes.
     let mut drain = drain;
     if tokio::time::timeout(Duration::from_secs(2), &mut drain)
         .await
         .is_err()
     {
         drain.abort();
+        let _ = drain.await;
     }
 
-    if qrun.cancel.is_cancelled() {
+    // The terminal reply is authoritative when cancellation stopped notification delivery.
+    let batch_committed = match &rpc_result {
+        Ok(output) => reconcile_completed_batch(repos, tx, &batch_input, output).await?,
+        Err(_) => false,
+    };
+
+    if qrun.cancel.is_cancelled() && !batch_committed {
         // Mark in-flight utterances as cancelled so the recomputed
         // terminal status (above) and any future read of the run reflect
         let utts = repos
@@ -627,6 +655,57 @@ async fn dispatch_inner(
     }
 
     Ok(status.to_string())
+}
+
+async fn reconcile_completed_batch(
+    repos: &Repos,
+    tx: &crate::dispatcher::RunEventSender,
+    input: &crate::operators::batch_synthesize::Input,
+    output: &BatchOutput,
+) -> crate::domain::Result<bool> {
+    if output.request_id != input.request_id {
+        return Ok(false);
+    }
+    let expected: std::collections::HashMap<_, _> = input
+        .segments
+        .iter()
+        .map(|segment| (segment.segment_id.as_str(), segment))
+        .collect();
+    let mut committed = std::collections::HashSet::new();
+    for outcome in &output.segments {
+        let Some(segment) = expected.get(outcome.segment_id.as_str()) else {
+            continue;
+        };
+        let Some(path) = outcome.output_path_abs.as_deref() else {
+            continue;
+        };
+        if outcome.status != "completed"
+            || Path::new(path) != Path::new(&segment.output_target_abs)
+            || !committed.insert(outcome.segment_id.as_str())
+        {
+            continue;
+        }
+        let id = crate::domain::UtteranceId::try_from(outcome.segment_id.as_str())?;
+        let row = repos.utterances.get(&id).await?;
+        if row.is_some_and(|row| {
+            row.status == "completed"
+                && row.audio_artifact_ref.as_deref() == Some(path)
+                && row.duration_ms == outcome.duration_ms
+        }) {
+            continue;
+        }
+        repos
+            .utterances
+            .mark_completed(&id, path, false, outcome.duration_ms)
+            .await?;
+        let _ = tx.send(RunEvent::SegmentCompleted {
+            run_id: input.run_id.clone(),
+            utterance_id: outcome.segment_id.clone(),
+            global_index: segment.global_index,
+            duration_ms: outcome.duration_ms.unwrap_or(0),
+        });
+    }
+    Ok(output.status == "completed" && !expected.is_empty() && committed.len() == expected.len())
 }
 
 async fn forward_notification(
