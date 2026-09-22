@@ -93,3 +93,15 @@ t??.jpg
 # Local spike/scratch (GB10 build/render reference scripts, probe artefacts,
 # blobs). Recurring ops are recipes in the justfile; these stay local-only.
 /tools/
+
+# Host local data dir (extension runtimes, venvs, db, logs). The runtime
+# package dirs carry their own uv/pytest .gitignore files, so only the db
+# and the .synced.json markers leaked through without this.
+.nexus-data/
+
+# pytest basetemp from worker runs (generated wavs, tens of MB)
+extensions/builtin/*/worker/.test-tmp/
+
+# A literal '%SystemDrive%' directory: some tool expanded the Windows env
+# var into a path instead of resolving it.
+%SystemDrive%/
