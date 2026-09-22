@@ -1,0 +1,35 @@
+{
+  "baseSeed": 42,
+  "cachePolicy": "force_regenerate",
+  "deploymentId": "01M26P9PCYPFR9VBW3W11Y7FNM",
+  "exportArtifactRef": "01M26RHPTDHK6P98ERNZKGK7T2",
+  "finishedAt": 1789080951,
+  "kind": "batch",
+  "originalRunId": null,
+  "outputFormat": "wav",
+  "queuedAt": 1789080942,
+  "runId": "01M26RHDY3JGHD0DZAP78H90HV",
+  "scriptSnapshot": "The next journey begins now, with a clear voice and a calm heart.",
+  "seedStrategy": "fixed",
+  "speedFactor": 1.0,
+  "speedMode": "preserve_pitch",
+  "startedAt": 1789080942,
+  "status": "completed",
+  "utterances": [
+    {
+      "audioArtifactRef": "C:/Users/lazar/.nexus\\extensions\\nexus.audio.emotiontts\\runs\\01M26P9PCYPFR9VBW3W11Y7FNM\\01M26RHDY3JGHD0DZAP78H90HV\\001_Verification_final_review_successor_001.wav",
+      "cacheHit": false,
+      "characterDisplay": "Verification_final_review_successor",
+      "characterIndex": 1,
+      "characterSanitised": "Verification_final_review_successor",
+      "durationMs": 4272,
+      "failureCategory": null,
+      "globalIndex": 1,
+      "resolvedEmotionMode": "none",
+      "sourceRunId": null,
+      "status": "completed",
+      "text": "The next journey begins now, with a clear voice and a calm heart.",
+      "utteranceId": "01M26RHE1RP52A4YQKRVE08VBV"
+    }
+  ]
+}

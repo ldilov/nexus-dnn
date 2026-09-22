@@ -1,0 +1,21 @@
+<!-- @dsCard group="Colors" viewport="700x150" subtitle="data-accent on body re-aims every --accent consumer" name="Accent modes" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../tokens/fonts.css"><link rel="stylesheet" href="../styles.css">
+<style>
+  body { padding: 16px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+  .mode { background: var(--surface-low); border-radius: var(--r-md); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .mode .tag { font-family: var(--font-mono); font-size: 9.5px; color: var(--on-surface-muted); }
+  .mode .demo { display: flex; align-items: center; gap: 8px; }
+</style></head><body>
+<div class="mode" data-accent="primary">
+  <span class="tag">data-accent="primary"</span>
+  <div class="demo"><button class="btn btn-primary btn--sm">Deploy</button><span class="chip accent"><span class="chip-dot"></span>active</span></div>
+</div>
+<div class="mode" data-accent="secondary">
+  <span class="tag">data-accent="secondary"</span>
+  <div class="demo"><button class="btn btn-primary btn--sm" style="color:#080079">Suggest</button><span class="chip accent"><span class="chip-dot"></span>active</span></div>
+</div>
+<div class="mode" data-accent="tertiary">
+  <span class="tag">data-accent="tertiary"</span>
+  <div class="demo"><button class="btn btn-primary btn--sm" style="color:#471a00">Commit</button><span class="chip accent"><span class="chip-dot"></span>active</span></div>
+</div>
+</body></html>

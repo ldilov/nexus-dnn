@@ -1,0 +1,88 @@
+{
+  "job_id": "01a08d91-0978-71f0-a6f7-06663d557d31",
+  "family_id": "huggingface:IndexTeam/IndexTTS-2.5",
+  "requested_kind": "bundle",
+  "include_dependencies": false,
+  "state": "downloading",
+  "targets": [
+    {
+      "artifact_id": "huggingface:IndexTeam/IndexTTS-2.5#codec.pth",
+      "filename": "codec.pth",
+      "role": "primary",
+      "expected_bytes": 607290935,
+      "downloaded_bytes": 607290935,
+      "sha256": "d15cbed16a40f478438c961fb043f68dfa6353bf56c966761315db3433e9722c",
+      "state": "downloaded"
+    },
+    {
+      "artifact_id": "huggingface:IndexTeam/IndexTTS-2.5#config.yaml",
+      "filename": "config.yaml",
+      "role": "primary",
+      "expected_bytes": 2860,
+      "downloaded_bytes": 2860,
+      "sha256": "18adf417be3e8f5e2e48e30f7420c719170a6870619436250f360d626877870e",
+      "state": "downloaded"
+    },
+    {
+      "artifact_id": "huggingface:IndexTeam/IndexTTS-2.5#feat1.pt",
+      "filename": "feat1.pt",
+      "role": "primary",
+      "expected_bytes": 57170,
+      "downloaded_bytes": 57170,
+      "sha256": "f219cb447d80216ba615666da2ff8d63ac544eee26657f3a7b278692bf7a67c4",
+      "state": "downloaded"
+    },
+    {
+      "artifact_id": "huggingface:IndexTeam/IndexTTS-2.5#feat2.pt",
+      "filename": "feat2.pt",
+      "role": "primary",
+      "expected_bytes": 374866,
+      "downloaded_bytes": 374866,
+      "sha256": "9c4292e96dee535aea9a6206e9a0c856dd578dde9212acdb16dd3ada4d12bf80",
+      "state": "downloaded"
+    },
+    {
+      "artifact_id": "huggingface:IndexTeam/IndexTTS-2.5#gpt.pth",
+      "filename": "gpt.pth",
+      "role": "primary",
+      "expected_bytes": 3259599833,
+      "downloaded_bytes": 2416980175,
+      "sha256": null,
+      "state": "downloading"
+    },
+    {
+      "artifact_id": "huggingface:IndexTeam/IndexTTS-2.5#multilingual_zh_ja_yue_char_del.tiktoken",
+      "filename": "multilingual_zh_ja_yue_char_del.tiktoken",
+      "role": "primary",
+      "expected_bytes": null,
+      "downloaded_bytes": 0,
+      "sha256": null,
+      "state": "queued"
+    },
+    {
+      "artifact_id": "huggingface:IndexTeam/IndexTTS-2.5#s2mel.pth",
+      "filename": "s2mel.pth",
+      "role": "primary",
+      "expected_bytes": null,
+      "downloaded_bytes": 0,
+      "sha256": null,
+      "state": "queued"
+    },
+    {
+      "artifact_id": "huggingface:IndexTeam/IndexTTS-2.5#wav2vec2bert_stats.pt",
+      "filename": "wav2vec2bert_stats.pt",
+      "role": "primary",
+      "expected_bytes": null,
+      "downloaded_bytes": 0,
+      "sha256": null,
+      "state": "queued"
+    }
+  ],
+  "warnings": [],
+  "progress_bytes": 3024706006,
+  "total_bytes": 3867325664,
+  "error_reason": null,
+  "created_at": "2026-09-10T23:04:47.736271500+00:00",
+  "started_at": "2026-09-10T23:04:47.739414300+00:00",
+  "finished_at": null
+}

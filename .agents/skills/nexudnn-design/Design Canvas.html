@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>NexuDNN — Design Canvas</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="stylesheet" href="styles/tokens.css?v=5" />
+<link rel="stylesheet" href="styles/shell.css?v=6" />
+<link rel="stylesheet" href="styles/screens.css?v=5" />
+<link rel="stylesheet" href="styles/deployment.css?v=1" />
+<style>
+  body { background: #08090b; }
+  .frame { width: 1440px; min-height: 900px; background: var(--surface); display: grid; grid-template-columns: 248px 1fr; position: relative; overflow: hidden; }
+  .frame::before { content: ""; position: absolute; inset: -120px auto auto -120px; width: 480px; height: 480px; background: radial-gradient(circle, var(--accent-glow) 0%, transparent 60%); filter: blur(60px); pointer-events: none; opacity: 0.55; }
+  .frame .shell-stage { display: flex; flex-direction: column; min-width: 0; position: relative; z-index: 1; }
+  .frame .shell-content { flex: 1; padding: var(--d-7) var(--pad-section) var(--d-8); min-width: 0; }
+</style>
+</head>
+<body data-accent="primary" data-density="spacious" data-card="flat">
+
+<div id="root"></div>
+
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+<script type="text/babel" src="design-canvas.jsx"></script>
+<script type="text/babel" src="screens/shell.jsx"></script>
+<script type="text/babel" src="screens/emotion-tts.jsx"></script>
+<script type="text/babel" src="screens/deployment-shell.jsx"></script>
+<script type="text/babel" src="screens/screens.jsx"></script>
+
+<script type="text/babel">
+function Frame({ activeId, crumbs, runtime, accent = "primary", children }) {
+  return (
+    <div className="frame" data-accent={accent}>
+      <Sidebar activeId={activeId} variant="expanded" />
+      <div className="shell-stage">
+        <TopBar breadcrumbs={crumbs} runtime={runtime} />
+        <main className="shell-content">{children}</main>
+      </div>
+    </div>
+  );
+}
+
+function App() {
+  return (
+    <DesignCanvas title="NexuDNN — Spectral Graphite" subtitle="Polish pass · 6 priority screens · push asymmetry · spacious density">
+      <DCSection id="core" title="Modules · Authoring">
+        <DCArtboard id="blueprint" label="Module Blueprint — read-only" width={1440} height={1400}>
+          <Frame activeId="modules" crumbs={["Modules", "Caption Studio", "Blueprint"]} accent="primary">
+            <ScreenBlueprint />
+          </Frame>
+        </DCArtboard>
+        <DCArtboard id="draft" label="Module Draft — editor + live preview" width={1440} height={1400}>
+          <Frame activeId="modules" crumbs={["Modules", "Code Reviewer", "Draft"]} accent="tertiary">
+            <ScreenDraft />
+          </Frame>
+        </DCArtboard>
+      </DCSection>
+
+      <DCSection id="deploy" title="Deployments — Tabbed Detail">
+        <DCArtboard id="deployments" label="Deployments — index" width={1440} height={1100}>
+          <Frame activeId="deployments" crumbs={["Deployments"]} accent="primary">
+            <ScreenDeployments />
+          </Frame>
+        </DCArtboard>
+        <DCArtboard id="dep-aurora" label="Aurora bench — Recipe tab (chat)" width={1440} height={1300}>
+          <Frame activeId="deployments" crumbs={["Deployments", "Caption Studio", "Aurora bench"]} accent="primary">
+            <ScreenDeploymentDetail />
+          </Frame>
+        </DCArtboard>
+        <DCArtboard id="dep-emotion-tts" label="EmotionTTS — Dialogue Batch · Recipe tab" width={1480} height={1700}>
+          <Frame activeId="deployments" crumbs={["Deployments", "EmotionTTS", "Dialogue Batch"]} accent="secondary">
+            <ScreenDeploymentEmotionTTS />
+          </Frame>
+        </DCArtboard>
+        <DCArtboard id="dep-local-chat" label="Local LLM — Local Chat · Recipe tab" width={1440} height={1100}>
+          <Frame activeId="deployments" crumbs={["Deployments", "Local LLM", "Local Chat"]} accent="secondary">
+            <ScreenDeploymentLocalChat />
+          </Frame>
+        </DCArtboard>
+        <DCArtboard id="dep-local-rag" label="Local LLM — Local RAG Chat · Recipe tab" width={1440} height={1100}>
+          <Frame activeId="deployments" crumbs={["Deployments", "Local LLM", "Local RAG Chat"]} accent="tertiary">
+            <ScreenDeploymentLocalRAG />
+          </Frame>
+        </DCArtboard>
+      </DCSection>
+
+      <DCSection id="catalog" title="Catalog">
+        <DCArtboard id="recipes" label="Recipes — grouped catalog" width={1440} height={1300}>
+          <Frame activeId="recipes" crumbs={["Recipes"]} accent="primary">
+            <ScreenRecipes />
+          </Frame>
+        </DCArtboard>
+      </DCSection>
+    </DesignCanvas>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>

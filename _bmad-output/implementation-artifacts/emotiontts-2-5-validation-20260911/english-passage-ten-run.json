@@ -1,0 +1,35 @@
+{
+  "baseSeed": 42,
+  "cachePolicy": "force_regenerate",
+  "deploymentId": "01M26S5SAEPXJPN73E6FKZVQXM",
+  "exportArtifactRef": "01M26T32N7GDG90RMK03DJEMSZ",
+  "finishedAt": 1789082569,
+  "kind": "batch",
+  "originalRunId": null,
+  "outputFormat": "wav",
+  "queuedAt": 1789082069,
+  "runId": "01M26SKTKHDMT90V71XVKX7DVS",
+  "scriptSnapshot": "At dawn, the station was almost empty. A thin ribbon of sunlight crossed the wooden floor, and the clock above the ticket window counted the quiet minutes. I had arrived early because waiting felt easier than saying goodbye. Beyond the glass, the hills were pale and distant. Somewhere on the platform, a porter moved an old trolley, its wheels tapping over the gaps between the stones. I listened until the sound disappeared around the corner.\n\nMy sister stood beside the doorway with a blue scarf folded over her arm. She had promised that this journey would be simple, but neither of us believed that simple meant easy. We had spent the previous evening sorting photographs, leaving the blurred ones in their envelopes and placing the clear ones carefully inside a small box. There were pictures of summer gardens, unfinished birthday cakes, and a dog that always looked away from the camera. Ordinary things had become difficult to put down.",
+  "seedStrategy": "fixed",
+  "speedFactor": 1.0,
+  "speedMode": "preserve_pitch",
+  "startedAt": 1789082069,
+  "status": "completed",
+  "utterances": [
+    {
+      "audioArtifactRef": "C:/Users/lazar/.nexus\\extensions\\nexus.audio.emotiontts\\runs\\01M26S5SAEPXJPN73E6FKZVQXM\\01M26SKTKHDMT90V71XVKX7DVS\\001_english-passage-ten_001.wav",
+      "cacheHit": false,
+      "characterDisplay": "english-passage-ten",
+      "characterIndex": 1,
+      "characterSanitised": "english-passage-ten",
+      "durationMs": 60065,
+      "failureCategory": null,
+      "globalIndex": 1,
+      "resolvedEmotionMode": "none",
+      "sourceRunId": null,
+      "status": "completed",
+      "text": "At dawn, the station was almost empty. A thin ribbon of sunlight crossed the wooden floor, and the clock above the ticket window counted the quiet minutes. I had arrived early because waiting felt easier than saying goodbye. Beyond the glass, the hills were pale and distant. Somewhere on the platform, a porter moved an old trolley, its wheels tapping over the gaps between the stones. I listened until the sound disappeared around the corner.\n\nMy sister stood beside the doorway with a blue scarf folded over her arm. She had promised that this journey would be simple, but neither of us believed that simple meant easy. We had spent the previous evening sorting photographs, leaving the blurred ones in their envelopes and placing the clear ones carefully inside a small box. There were pictures of summer gardens, unfinished birthday cakes, and a dog that always looked away from the camera. Ordinary things had become difficult to put down.",
+      "utteranceId": "01M26SKTNJYMWDCXYGAQESHYDR"
+    }
+  ]
+}

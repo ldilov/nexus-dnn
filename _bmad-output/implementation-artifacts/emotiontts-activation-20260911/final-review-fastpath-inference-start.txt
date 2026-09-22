@@ -1,0 +1,1 @@
+02:00:26.522 ● INFO  worker.stderr: [synth req=01M26RT0HAYM126JT5NE7AAZ7S-batch seg=01M26RT0K70DY0JV47AC7TGT4N] phrase 1/31 tokens=12 beams=5 family=indextts-2 lease_id=01M26RSCATD2B3MYK699ECCQCG

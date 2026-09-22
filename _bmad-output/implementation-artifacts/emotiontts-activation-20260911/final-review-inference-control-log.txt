@@ -1,0 +1,31 @@
+01:56:34.002 ● INFO  emotion_tts::dispatch: run dispatched run_id=01M26RK04Y6BSCFPSAXC5SXDJ0 deployment_id=01M26P9PCYPFR9VBW3W11Y7FNM lifecycle="dispatched"
+01:56:34.016 ● INFO  emotion_tts::dispatch: run started run_id=01M26RK04Y6BSCFPSAXC5SXDJ0 deployment_id=01M26P9PCYPFR9VBW3W11Y7FNM lifecycle="started" utterance_count=1 cache_hits=0
+01:56:34.017 ● INFO  worker.stderr: [synth req=01M26RK04Y6BSCFPSAXC5SXDJ0-batch seg=01M26RK06W466EGXQ68ASGD6DZ] entered — text='At dawn, the station was almost empty. A thin ribbon of sunlight crossed the wo, speaker_audio='C:/Users/lazar/.nexus\\artifacts\\blobs\\fe\\fecb3f539a5e3ac5e2330fdc884586a0ff659789a33ff1f807f7174ddba2b90a', emotion_mode='emotion_vector' lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:51.246 ● INFO  worker.stderr: [synth req=01M26RK04Y6BSCFPSAXC5SXDJ0-batch seg=01M26RK06W466EGXQ68ASGD6DZ] phrase 1/31 tokens=12 beams=5 family=indextts-2 lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.502 ● INFO  worker.stderr: torch.Size([1, 59392]) lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.509 ⚠ WARN  emotion_tts::dispatch: run terminal run_id=01M26RK04Y6BSCFPSAXC5SXDJ0 deployment_id=01M26P9PCYPFR9VBW3W11Y7FNM lifecycle="terminal" terminal_status=cancelled elapsed_ms=21506
+01:56:55.510 ● INFO  worker.stderr: >> gpt_gen_time: 3.40 seconds lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.510 ● INFO  emotion_tts::dispatch: run dispatched run_id=01M26RKMTHSCA1HSCM8RG38CZ0 deployment_id=01M26P9PCYPFR9VBW3W11Y7FNM lifecycle="dispatched"
+01:56:55.511 ● INFO  worker.stderr: >> gpt_forward_time: 0.02 seconds lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.511 ● INFO  worker.stderr: >> s2mel_time: 0.69 seconds lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.511 ● INFO  worker.stderr: >> bigvgan_time: 0.11 seconds lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.511 ● INFO  worker.stderr: >> Total inference time: 4.26 seconds lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.512 ● INFO  worker.stderr: >> Generated audio length: 2.69 seconds lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.512 ● INFO  worker.stderr: >> RTF: 1.5803 lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.512 ✗ ERROR worker.stderr: [synth req=01M26RK04Y6BSCFPSAXC5SXDJ0-batch seg=01M26RK06W466EGXQ68ASGD6DZ] FAILED (cancelled): CancelledError: cancelled by client lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.512 ✗ ERROR worker.stderr: Traceback (most recent call last): lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.513 ● INFO  worker.stderr:   File "D:\Workspace\repos\nexus-dnn\extensions\builtin\emotion-tts\worker\src\emotion_tts_worker\indextts_adapter.py", line 435, in synthesise lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.513 ● INFO  worker.stderr:     token.check() lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.513 ● INFO  worker.stderr:   File "D:\Workspace\repos\nexus-dnn\extensions\builtin\emotion-tts\worker\src\emotion_tts_worker\cancellation.py", line 61, in check lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.513 ● INFO  worker.stderr:     raise CancelledError("cancelled by client") lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.514 ✗ ERROR worker.stderr: emotion_tts_worker.cancellation.CancelledError: cancelled by client lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.515 ● INFO  emotion_tts::dispatch: run started run_id=01M26RKMTHSCA1HSCM8RG38CZ0 deployment_id=01M26P9PCYPFR9VBW3W11Y7FNM lifecycle="started" utterance_count=1 cache_hits=0
+01:56:55.516 ● INFO  worker.stderr:  lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.517 ● INFO  worker.progress: seg 1 lease_id=01M26RESNK5KQA25YPY0T3Z8J4 method=segment_started
+01:56:55.517 ● INFO  worker.stderr: [synth req=01M26RKMTHSCA1HSCM8RG38CZ0-batch seg=01M26RKN6RHKHK2W0KH9N1YYGC] entered — text='The next journey begins now, with a clear voice and a calm heart.', speaker_audio='C:/Users/lazar/.nexus\\artifacts\\blobs\\fe\\fecb3f539a5e3ac5e2330fdc884586a0ff659789a33ff1f807f7174ddba2b90a', emotion_mode='emotion_vector' lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.965 ● INFO  worker.stderr: [synth req=01M26RKMTHSCA1HSCM8RG38CZ0-batch seg=01M26RKN6RHKHK2W0KH9N1YYGC] phrase 1/1 tokens=19 beams=5 family=indextts-2 lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.972 ● INFO  worker.stderr: >> starting inference... lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:56:55.973 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.0, 0.0, 0.13, 0.0, 0.0, 0.195, 0.0, 0.325] lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:57:02.486 ● INFO  worker.stderr: [synth req=01M26RKMTHSCA1HSCM8RG38CZ0-batch seg=01M26RKN6RHKHK2W0KH9N1YYGC] assembled 1 phrases in 7.0s lease_id=01M26RESNK5KQA25YPY0T3Z8J4
+01:57:02.634 ● INFO  emotion_tts::dispatch: export ZIP written run_id="01M26RKMTHSCA1HSCM8RG38CZ0" export_id="01M26RKW587DAZHX1BEZ50H6MV"
+01:57:02.643 ● INFO  emotion_tts::dispatch: run terminal run_id=01M26RKMTHSCA1HSCM8RG38CZ0 deployment_id=01M26P9PCYPFR9VBW3W11Y7FNM lifecycle="terminal" terminal_status=completed elapsed_ms=7132

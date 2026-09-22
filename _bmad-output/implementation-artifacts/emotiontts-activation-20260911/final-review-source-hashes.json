@@ -1,0 +1,32 @@
+[
+  {
+    "Algorithm": "SHA256",
+    "Hash": "38F091D5CAED43F70C66BA627CF3341226268BEE18953FF74AA0E5DF7E831301",
+    "Path": "D:\\Workspace\\repos\\nexus-dnn\\extensions\\builtin\\emotion-tts\\worker\\src\\emotion_tts_worker\\main.py"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "CDF2B46AADDF260514D24878EDA36A1991C45D75D8814F22DE7FE4E6052AD308",
+    "Path": "D:\\Workspace\\repos\\nexus-dnn\\extensions\\builtin\\emotion-tts\\worker\\src\\emotion_tts_worker\\handlers.py"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "BCC0C8FA40718211C7AEC00E774E3D12F8555B72AA5D45D151BB0F0C974657EE",
+    "Path": "D:\\Workspace\\repos\\nexus-dnn\\extensions\\builtin\\emotion-tts\\worker\\src\\emotion_tts_worker\\cancellation.py"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "BCCEDE042E90E37C1ECF572FE7BF3D8F7797871F28D5A62019EAFAD30B73436D",
+    "Path": "D:\\Workspace\\repos\\nexus-dnn\\extensions\\builtin\\emotion-tts\\worker\\src\\emotion_tts_worker\\speech_text.py"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "3BF25EF7CA72D9B473C7848D718F407ADFF4B88F36AC53249A2B4B5AAE4AE0AB",
+    "Path": "D:\\Workspace\\repos\\nexus-dnn\\extensions\\builtin\\emotion-tts\\worker\\src\\emotion_tts_worker\\indextts_adapter.py"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "26F3C04A8FAC8D3FDDD5C9F635D5E5088804D62C6ABB4C8CCB314CE831CC10D9",
+    "Path": "D:\\Workspace\\repos\\nexus-dnn\\extensions\\builtin\\emotion-tts\\web\\dist\\emotion-tts.js"
+  }
+]

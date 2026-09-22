@@ -1,0 +1,80 @@
+[
+  {
+    "label": "english-vector-five",
+    "runId": "01M26SEGS285MPCFZX3T86QTT7",
+    "beams": 5,
+    "words": 25,
+    "queueSeconds": 66,
+    "synthesisSeconds": 83,
+    "audioSeconds": "9.570612",
+    "sampleRate": 22050,
+    "peak": 0.621185302734375,
+    "rms": 0.05469789682815063,
+    "sha256": "2B2E5C4B559D5258D9B0C04FB57BFA426CD50B486261A19851B3240F4807C3C9"
+  },
+  {
+    "label": "english-passage-ten",
+    "runId": "01M26SKTKHDMT90V71XVKX7DVS",
+    "beams": 10,
+    "words": 159,
+    "queueSeconds": 0,
+    "synthesisSeconds": 500,
+    "audioSeconds": "60.065488",
+    "sampleRate": 22050,
+    "peak": 0.56256103515625,
+    "rms": 0.056362820298684065,
+    "sha256": "CDE159E98A76ABD7F55C3A92B38B55751248ECB860B4939ABBC2AF09B8B699D2"
+  },
+  {
+    "label": "english-neutral-five",
+    "runId": "01M26T3RE41SB7EMKCBD74DDPA",
+    "beams": 5,
+    "words": 10,
+    "queueSeconds": 0,
+    "synthesisSeconds": 5,
+    "audioSeconds": "3.506213",
+    "sampleRate": 22050,
+    "peak": 0.3145751953125,
+    "rms": 0.049980978383577755,
+    "sha256": "0B9DBECB942713F150A4E7C356E2C7B56AC12C6F3A46428E10091CD92A2463D1"
+  },
+  {
+    "label": "english-qwen-five",
+    "runId": "01M26T3YZWRGZRMDJNDVXKZSM6",
+    "beams": 5,
+    "words": 12,
+    "queueSeconds": 0,
+    "synthesisSeconds": 9,
+    "audioSeconds": "3.866122",
+    "sampleRate": 22050,
+    "peak": 0.56549072265625,
+    "rms": 0.0805497198084289,
+    "sha256": "30A1614993498C1A8AF87BA4C380BAEA3B089D908A6C7C741F745A40E847150B"
+  },
+  {
+    "label": "chinese-neutral-five",
+    "runId": "01M26T49A8HPPKEXFH9BNG4TGW",
+    "beams": 5,
+    "words": 1,
+    "queueSeconds": 1,
+    "synthesisSeconds": 3,
+    "audioSeconds": "4.191202",
+    "sampleRate": 22050,
+    "peak": 0.3087158203125,
+    "rms": 0.045670419164035615,
+    "sha256": "28031305875C54A4B1DC8639C812FECD36745EEA945C3EAEAAF5F8650A97F0E2"
+  },
+  {
+    "label": "english-audio-reference-five",
+    "runId": "01M26T4ZN9DPX49Q9DX1SZTGA7",
+    "beams": 5,
+    "words": 11,
+    "queueSeconds": 0,
+    "synthesisSeconds": 5,
+    "audioSeconds": "4.783311",
+    "sampleRate": 22050,
+    "peak": 0.382659912109375,
+    "rms": 0.0563704214511344,
+    "sha256": "FC37276BCC6901AC436ED0238340AD9487DC5C901BD498AADA2729BA242F3342"
+  }
+]

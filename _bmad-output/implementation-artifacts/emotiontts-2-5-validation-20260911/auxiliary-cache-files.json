@@ -1,0 +1,122 @@
+[
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\campplus_cn_common.bin",
+    "Length": 28036335,
+    "LastWriteTimeUtc": "2026-09-10T23:12:33.9055231Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\semantic_codec_model.safetensors",
+    "Length": 177183712,
+    "LastWriteTimeUtc": "2026-09-10T23:12:33.6687309Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\.cache\\huggingface\\.gitignore",
+    "Length": 1,
+    "LastWriteTimeUtc": "2026-09-10T23:12:33.4027178Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\.cache\\huggingface\\download\\campplus_cn_common.bin.metadata",
+    "Length": 128,
+    "LastWriteTimeUtc": "2026-09-10T23:12:33.9075236Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\.cache\\huggingface\\download\\semantic_codec\\model.safetensors.metadata",
+    "Length": 128,
+    "LastWriteTimeUtc": "2026-09-10T23:12:33.6712334Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\bigvgan\\bigvgan_generator.pt",
+    "Length": 449228171,
+    "LastWriteTimeUtc": "2026-09-10T23:12:34.4433038Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\bigvgan\\config.json",
+    "Length": 1405,
+    "LastWriteTimeUtc": "2026-09-10T23:12:34.0649477Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\bigvgan\\.cache\\huggingface\\.gitignore",
+    "Length": 1,
+    "LastWriteTimeUtc": "2026-09-10T23:12:33.9105225Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\bigvgan\\.cache\\huggingface\\download\\bigvgan_generator.pt.metadata",
+    "Length": 128,
+    "LastWriteTimeUtc": "2026-09-10T23:12:34.4458196Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\bigvgan\\.cache\\huggingface\\download\\config.json.metadata",
+    "Length": 103,
+    "LastWriteTimeUtc": "2026-09-10T23:12:34.0669472Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\semantic_codec\\model.safetensors",
+    "Length": 177183712,
+    "LastWriteTimeUtc": "2026-09-10T23:12:33.6687309Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\w2v-bert-2.0\\.gitattributes",
+    "Length": 1519,
+    "LastWriteTimeUtc": "2026-09-10T23:11:54.5300362Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\w2v-bert-2.0\\config.json",
+    "Length": 1874,
+    "LastWriteTimeUtc": "2026-09-10T23:11:54.2204891Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\w2v-bert-2.0\\conformer_shaw.pt",
+    "Length": 2329131983,
+    "LastWriteTimeUtc": "2026-09-10T23:12:33.3952139Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\w2v-bert-2.0\\model.safetensors",
+    "Length": 2322063736,
+    "LastWriteTimeUtc": "2026-09-10T23:11:55.4451515Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\w2v-bert-2.0\\preprocessor_config.json",
+    "Length": 275,
+    "LastWriteTimeUtc": "2026-09-10T23:11:54.2134801Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\w2v-bert-2.0\\README.md",
+    "Length": 4792,
+    "LastWriteTimeUtc": "2026-09-10T23:11:54.340677Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\w2v-bert-2.0\\.cache\\huggingface\\.gitignore",
+    "Length": 1,
+    "LastWriteTimeUtc": "2026-09-10T23:11:53.7791764Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\w2v-bert-2.0\\.cache\\huggingface\\download\\.gitattributes.metadata",
+    "Length": 104,
+    "LastWriteTimeUtc": "2026-09-10T23:11:54.53405Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\w2v-bert-2.0\\.cache\\huggingface\\download\\config.json.metadata",
+    "Length": 104,
+    "LastWriteTimeUtc": "2026-09-10T23:11:54.2214877Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\w2v-bert-2.0\\.cache\\huggingface\\download\\conformer_shaw.pt.metadata",
+    "Length": 128,
+    "LastWriteTimeUtc": "2026-09-10T23:12:33.3992108Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\w2v-bert-2.0\\.cache\\huggingface\\download\\model.safetensors.metadata",
+    "Length": 128,
+    "LastWriteTimeUtc": "2026-09-10T23:11:55.4832245Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\w2v-bert-2.0\\.cache\\huggingface\\download\\preprocessor_config.json.metadata",
+    "Length": 104,
+    "LastWriteTimeUtc": "2026-09-10T23:11:54.2149868Z"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\hf_cache\\w2v-bert-2.0\\.cache\\huggingface\\download\\README.md.metadata",
+    "Length": 104,
+    "LastWriteTimeUtc": "2026-09-10T23:11:54.3451843Z"
+  }
+]

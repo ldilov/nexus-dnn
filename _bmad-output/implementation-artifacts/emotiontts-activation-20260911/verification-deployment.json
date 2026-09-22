@@ -1,0 +1,13 @@
+{
+  "backendRuntimePreference": null,
+  "createdAt": 1789078591,
+  "defaultGenerationOverridesJson": "{}",
+  "defaultOutputFormat": "wav",
+  "defaultSpeedFactor": 1.0,
+  "deploymentId": "01M26P9PCYPFR9VBW3W11Y7FNM",
+  "displayName": "Verification — phrase rendering 2026-09-11",
+  "hostExtensionInstanceRef": "default",
+  "mostRecentRunId": null,
+  "partialRunId": null,
+  "updatedAt": 1789078591
+}

@@ -1,0 +1,107 @@
+/* ─────────────────────────────────────────────────────────────────────
+   NexuDNN — Spectral Graphite color tokens
+   Source of truth: web/src/tokens/primitives.ts (production codebase).
+   Dark-only by design. Accent duty rules:
+     --primary   (violet)  → selection, focus, navigation, "the app's hand"
+     --secondary (indigo)  → AI / LLM affordances ONLY
+     --tertiary  (magma)   → user write-actions & manual inputs ONLY
+     --acid-green          → live/healthy status (chips + dots only)
+     --error               → failure status (chips + dots only)
+   Never decorate card edges or backgrounds with status colors.
+   ───────────────────────────────────────────────────────────────────── */
+
+:root {
+  /* ── Spectral triad ── */
+  --primary: #ba9eff;
+  --primary-dim: #8455ef;
+  --primary-container: #6d28d9;
+  --on-primary: #39008c;
+
+  --secondary: #9093ff;
+  --secondary-dim: #6063ee;
+  --secondary-container: #2f2ebe;
+  --on-secondary: #080079;
+  --on-secondary-container: #ccccff;
+
+  --tertiary: #ff8439;
+  --tertiary-dim: #fd761a;
+  --tertiary-container: #7c2d12;
+  --on-tertiary: #471a00;
+  --on-tertiary-container: #ffd6b8;
+
+  /* ── Status ── */
+  --acid-green: #22c55e;
+  --success-text: #bbf7d0;
+  --warning: #f59e0b;
+  --warning-text: #fef3c7;
+  --error: #ff6e84;
+  --error-dim: #d73357;
+  --error-container: #7f1d1d;
+  --error-text: #fecaca;
+
+  /* ── Graphite surface tiers (darkest → brightest) ── */
+  --surface-floor: #000000;     /* deep wells: terminals, recessed inputs */
+  --surface: #0c0e10;           /* app base */
+  --surface-low: #111416;       /* cards, panels, sidebar */
+  --surface-default: #171a1c;   /* nested objects */
+  --surface-high: #1d2023;      /* elevated, hover targets */
+  --surface-highest: #232629;   /* active / pressed */
+  --surface-bright: #292c30;    /* highest legal tier */
+
+  /* ── Ink ── */
+  --on-surface: #f0f0f3;
+  --on-surface-variant: #aaabae;
+  --on-surface-muted: #8c8e92;
+  --outline: #747578;
+  --outline-variant: #46484a;
+
+  /* ── Modality hues (node graphs, model registry, chips) ── */
+  --mod-image: #a78bfa;
+  --mod-video: #21c7d9;
+  --mod-audio: #34d399;
+  --mod-text: #f59e0b;
+  --mod-model: #ba9eff;
+  --mod-system: #94a3b8;
+
+  /* ── Neon decorative palette (sparingly: graph edges, pulses) ── */
+  --neon-cyan: #22d3ee;
+  --neon-cyan-dim: #0891b2;
+  --neon-pink: #f472b6;
+  --neon-pink-dim: #db2777;
+  --neon-magenta: #e879f9;
+  --neon-lime: #a3e635;
+
+  /* ── Run-state map ── */
+  --state-created: var(--outline);
+  --state-running: var(--primary);
+  --state-cache-hit: #06b6d4;
+  --state-completed: var(--acid-green);
+  --state-paused: var(--warning);
+  --state-cancelled: var(--outline);
+  --state-failed: var(--error);
+
+  /* ── Accent — resolved live by [data-accent] on <body> ── */
+  --accent: var(--primary);
+  --accent-dim: var(--primary-dim);
+  --accent-glow: rgba(132, 85, 239, 0.27);
+
+  /* ── Overlay ── */
+  --scrim: rgba(0, 0, 0, 0.55);
+}
+
+/* ─── Accent cycle — set data-accent on <body> ─────────────────────── */
+[data-accent="primary"] {
+  --accent: #ba9eff;
+  --accent-dim: #8455ef;
+  --accent-glow: rgba(132, 85, 239, 0.27);
+}
+[data-accent="secondary"] {
+  --accent: #9093ff;
+  --accent-dim: #6063ee;
+  --accent-glow: rgba(96, 99, 238, 0.32);
+}
+[data-accent="tertiary"] {
+  --accent: #ff8439;
+  --accent-dim: #fd761a;
+  --accent-glow: rgba(253, 118, 26, 0.28);
+}

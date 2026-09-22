@@ -1,0 +1,181 @@
+/* ═════════════════════════════════════════════════════════════════════
+   NexuDNN UI kit — screen-level compositions.
+   Consumes ../../styles.css (tokens + components). Only layout glue and
+   screen-specific atoms live here.
+   ═════════════════════════════════════════════════════════════════════ */
+
+.screen { display: flex; flex-direction: column; gap: var(--d-7); position: relative; min-width: 0; }
+
+.back-link {
+  display: inline-flex; align-items: center; gap: var(--d-2);
+  background: transparent; border: none; padding: 0;
+  color: var(--on-surface-variant);
+  font-size: 12.5px; font-family: var(--font-ui);
+  cursor: pointer;
+  align-self: flex-start;
+}
+.back-link .material-symbols-outlined { font-size: 16px; }
+.back-link:hover { color: var(--on-surface); }
+
+.stat-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--gap-card); }
+.stat-row--3 { grid-template-columns: repeat(3, 1fr); }
+
+.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--gap-card); }
+.card-grid--4 { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+
+/* ─── Home ────────────────────────────────────────────────────────── */
+.home-controls { display: grid; grid-template-columns: 1fr 200px; gap: var(--d-3); }
+
+.recipe-group-head {
+  display: flex; align-items: baseline; gap: var(--d-3);
+}
+.recipe-group-head__title { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+.recipe-group-head__meta { font-family: var(--font-mono); font-size: 11px; color: var(--on-surface-variant); }
+.recipe-group-head .btn { margin-left: auto; }
+
+.recipe-open-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--gap-card); }
+.recipe-open-card {
+  display: flex; flex-direction: column; gap: var(--d-3);
+  padding: var(--pad-card);
+  background: var(--card-bg);
+  border: var(--card-border);
+  border-radius: var(--r-lg);
+  cursor: pointer;
+  transition: background var(--dur-fast);
+}
+.recipe-open-card:hover { background: var(--surface-default); }
+.recipe-open-card__top { display: flex; align-items: flex-start; justify-content: space-between; }
+.recipe-open-card__title { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+.recipe-open-card__desc { font-size: 13px; color: var(--on-surface-variant); line-height: 1.5; flex: 1; }
+.recipe-open-card__foot {
+  display: flex; align-items: center; justify-content: space-between;
+  padding-top: var(--d-2);
+  font-family: var(--font-mono); font-size: 11px; color: var(--on-surface-variant);
+}
+.recipe-open-card__open { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-family: var(--font-ui); font-size: 12.5px; }
+.recipe-open-card__open .material-symbols-outlined { font-size: 15px; }
+
+/* ─── Model Foundry ───────────────────────────────────────────────── */
+.f-controls { display: grid; grid-template-columns: 1fr 1fr; gap: var(--d-3); max-width: 880px; }
+.f-filter-rows { display: flex; flex-direction: column; gap: var(--d-2); }
+.f-filter-row { display: flex; align-items: center; gap: var(--d-2); flex-wrap: wrap; }
+.f-filter-row__label {
+  font-family: var(--font-mono); font-size: 10px; font-weight: 600;
+  letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--on-surface-variant);
+  width: 76px; flex-shrink: 0;
+}
+.f-filter-row .meta-sep { margin: 0 var(--d-2); }
+
+.f-toolbar { display: flex; align-items: center; gap: var(--d-3); }
+
+.f-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: var(--gap-card); }
+.f-card {
+  display: flex; flex-direction: column; gap: var(--d-3);
+  padding: var(--pad-card);
+  background: var(--card-bg);
+  border: var(--card-border);
+  border-radius: var(--r-lg);
+}
+.f-card__eyebrow {
+  display: flex; align-items: center; justify-content: space-between;
+  font-family: var(--font-mono); font-size: 10px; font-weight: 600;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--on-surface-variant);
+}
+.f-card__size { display: inline-flex; align-items: center; gap: 4px; text-transform: none; letter-spacing: 0; font-size: 11px; }
+.f-card__size .material-symbols-outlined { font-size: 13px; }
+.f-card__name { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; margin-top: -6px; }
+.f-card__tags { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.f-files-label {
+  font-family: var(--font-mono); font-size: 10px; font-weight: 600;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--on-surface-variant);
+}
+.f-files { display: flex; flex-direction: column; gap: 4px; max-height: 168px; overflow: hidden; }
+.f-file {
+  display: flex; align-items: center; gap: var(--d-2);
+  height: 36px; padding: 0 var(--d-3);
+  background: var(--surface-floor);
+  border-radius: var(--r-sm);
+}
+.f-file__name { font-family: var(--font-mono); font-size: 12px; font-weight: 600; color: var(--on-surface); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.f-file__meta { font-family: var(--font-mono); font-size: 10px; color: var(--on-surface-muted); flex: 1; white-space: nowrap; overflow: hidden; }
+.f-file .icon-btn { width: 26px; height: 26px; flex-shrink: 0; }
+.f-file .icon-btn .material-symbols-outlined { font-size: 16px; }
+
+.f-warns { display: flex; gap: 6px; flex-wrap: wrap; }
+.f-warn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 22px; padding: 0 8px;
+  background: var(--surface-highest);
+  border-radius: var(--r-xs);
+  font-family: var(--font-mono); font-size: 9.5px; font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--on-surface-variant);
+}
+.f-warn::before { content: ""; width: 5px; height: 5px; border-radius: 999px; background: var(--warning); }
+
+.f-card__actions { display: flex; gap: var(--d-2); margin-top: auto; padding-top: var(--d-2); }
+.btn-download {
+  flex: 1.4;
+  background: var(--warning);
+  color: #3b2502;
+  font-weight: 600;
+  border: none;
+}
+.btn-download:hover { box-shadow: 0 0 16px rgba(245, 158, 11, 0.35); }
+.f-card__actions .btn-secondary { flex: 1; }
+
+/* ─── Blueprint ───────────────────────────────────────────────────── */
+.overview { font-size: 15px; line-height: 1.55; color: var(--on-surface); max-width: 64ch; margin: 0; text-wrap: pretty; }
+
+.step-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; }
+.step { display: grid; grid-template-columns: 60px 1fr; gap: var(--d-4); padding: var(--d-2) 0; position: relative; }
+.step__rail { display: flex; flex-direction: column; align-items: center; padding-top: 2px; }
+.step__num {
+  width: 40px; height: 40px;
+  display: grid; place-items: center;
+  background: var(--surface-floor);
+  color: var(--on-surface-variant);
+  font-size: 12.5px; font-weight: 500;
+  border-radius: var(--r-md);
+  border: 1px solid rgba(70, 72, 74, 0.25);
+  flex-shrink: 0;
+}
+.step:hover .step__num { color: var(--accent); border-color: var(--accent); }
+.step__num--ai { border-color: rgba(144, 147, 255, 0.5); color: var(--secondary); box-shadow: 0 0 12px rgba(96, 99, 238, 0.25); }
+.step__line { flex: 1; width: 1px; background: rgba(70, 72, 74, 0.3); margin-top: 4px; }
+.step:last-child .step__line { display: none; }
+.step__body { display: flex; flex-direction: column; gap: var(--d-1); padding-bottom: var(--d-3); }
+.step__head { display: flex; align-items: center; gap: var(--d-2); flex-wrap: wrap; }
+.step__title { font-size: 15px; font-weight: 500; color: var(--on-surface); }
+.op-chip {
+  font-size: 11px; padding: 3px 8px;
+  background: var(--surface-low);
+  border: 1px solid rgba(70, 72, 74, 0.3);
+  border-radius: var(--r-sm);
+  color: var(--on-surface-variant);
+  font-family: var(--font-mono);
+}
+.step__desc { font-size: 12.5px; color: var(--on-surface-variant); }
+
+.bp-instances {
+  padding: var(--d-5) var(--d-6);
+  background: var(--card-bg);
+  border: var(--card-border);
+  border-radius: var(--r-lg);
+  display: flex; flex-direction: column; gap: var(--d-2);
+}
+.bp-instances__label {
+  font-family: var(--font-mono); font-size: 10.5px; font-weight: 600;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--on-surface-variant);
+}
+.bp-instances__copy { font-size: 13.5px; color: var(--on-surface-variant); font-style: italic; }
+.bp-instances__copy b { color: var(--on-surface); font-style: normal; }
+
+/* ─── Deployments filter row ──────────────────────────────────────── */
+.deploy-filters { display: flex; align-items: center; gap: var(--d-4); }
+.deploy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--gap-card); align-items: start; }

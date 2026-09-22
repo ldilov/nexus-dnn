@@ -1,0 +1,17 @@
+[
+  {
+    "Algorithm": "SHA256",
+    "Hash": "292E6B8F7A869337F703130C9F7DBC6407350AA7D54FC3AC3C539A6C270D490F",
+    "Path": "D:\\Workspace\\repos\\nexus-dnn\\extensions\\builtin\\emotion-tts\\web\\dist\\emotion-tts.js"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "66E6F430086E911E842FC2A6AB78C1302275238911C6246DA10802D8E22CF52C",
+    "Path": "D:\\Workspace\\repos\\nexus-dnn\\extensions\\builtin\\emotion-tts\\web\\dist\\emotion-tts.css"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "E995839742DCFA2A954F3723AEAF908B3E2805497AA4FF8F47AE86DC25BBD6CE",
+    "Path": "D:\\Workspace\\repos\\nexus-dnn\\target\\debug\\nexus-dnn.exe"
+  }
+]

@@ -1,0 +1,57 @@
+<!-- @dsCard group="Components" viewport="700x400" subtitle="Banners, toasts, glass menu, tooltip, empty state" name="Feedback" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../../tokens/fonts.css"><link rel="stylesheet" href="../../styles.css">
+<style>
+  body { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+  .cols { display: grid; grid-template-columns: 1fr 240px; gap: 16px; align-items: start; }
+  .stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+</style></head><body>
+
+<div class="banner banner--warn">
+  <span class="material-symbols-outlined">warning</span>
+  <span>Install paused — resume to continue from 3.2 GB already downloaded.</span>
+  <span class="banner__spacer"></span>
+  <button class="btn btn-secondary btn--sm">Resume install</button>
+</div>
+
+<div class="banner banner--error">
+  <span class="material-symbols-outlined">error</span>
+  <span><b>pkgs</b> failed — pip subprocess exited with code 1.</span>
+  <span class="banner__spacer"></span>
+  <button class="btn btn-secondary btn--sm">Retry</button>
+</div>
+
+<div class="banner banner--ai">
+  <span class="material-symbols-outlined">auto_awesome</span>
+  <span>Qwen suggests dropping k → 5 to halve latency at 0.7-pt coherence cost.</span>
+  <span class="banner__spacer"></span>
+  <button class="btn btn-ghost btn--sm">Apply</button>
+</div>
+
+<div class="cols">
+  <div class="stack">
+    <div class="toast toast--ok"><span class="material-symbols-outlined">check_circle</span><span>Deployment saved as <span class="mono" style="font-size:12px">ltx-2-3—image-to-long-video</span>.</span><span class="toast__action"><button class="btn btn-ghost btn--sm">Open</button></span></div>
+    <div class="toast toast--error"><span class="material-symbols-outlined">error</span><span>Validation failed — worker handshake timed out.</span><span class="toast__action"><button class="btn btn-ghost btn--sm">Logs</button></span></div>
+    <div style="display:flex;gap:10px;align-items:center;margin-top:4px">
+      <span class="tooltip">Open extension folder</span>
+      <span class="tooltip">Search <span class="kbd">⌘K</span></span>
+    </div>
+    <div class="surface-card" style="margin-top:4px">
+      <div class="empty-state" style="padding:24px">
+        <span class="empty-state__zero">0</span>
+        <span class="empty-state__copy">No deployments yet. Clone a blueprint to spin one up.</span>
+        <button class="btn btn-primary btn--md">Deploy Instance</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="menu" style="min-width:0">
+    <div class="menu__label">Model</div>
+    <button class="menu__item is-selected"><span class="material-symbols-outlined">memory</span><span style="flex:1">llama-3.3-70b-q4</span><span class="material-symbols-outlined">check</span></button>
+    <button class="menu__item"><span class="material-symbols-outlined">memory</span><span style="flex:1">qwen-2.5-32b</span></button>
+    <button class="menu__item"><span class="material-symbols-outlined">memory</span><span style="flex:1">mistral-nemo-12b</span></button>
+    <div class="menu__divider"></div>
+    <button class="menu__item"><span class="material-symbols-outlined">open_in_new</span><span style="flex:1">Open Model Foundry…</span></button>
+  </div>
+</div>
+
+</body></html>

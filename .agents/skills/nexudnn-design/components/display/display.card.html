@@ -1,0 +1,68 @@
+<!-- @dsCard group="Components" viewport="700x400" subtitle="Chips, badges, tiles, identity icons, progress, plan strips" name="Display" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../../tokens/fonts.css"><link rel="stylesheet" href="../../styles.css">
+<style>
+  body { padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .lbl { width: 70px; flex-shrink: 0; font-family: var(--font-mono); font-size: 9.5px; color: var(--on-surface-muted); text-transform: uppercase; letter-spacing: 0.08em; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+</style></head><body>
+
+<div class="row"><span class="lbl">chips</span>
+  <span class="chip live"><span class="chip-dot"></span>Host online</span>
+  <span class="chip accent"><span class="chip-dot pulse"></span>Running</span>
+  <span class="chip warn"><span class="chip-dot"></span>3 missing</span>
+  <span class="chip error"><span class="chip-dot"></span>Failed</span>
+  <span class="chip ai">AI suggested</span>
+  <span class="cat-badge">LLM</span>
+  <span class="cat-badge cat-badge--core">Core</span>
+  <span class="cat-badge cat-badge--manual">Manual</span>
+</div>
+
+<div class="row"><span class="lbl">caps</span>
+  <span class="cap-chip">FILESYSTEM.READ</span>
+  <span class="cap-chip">GPU.COMPUTE</span>
+  <span class="cap-chip cap-chip--accent">PYTORCH_BIN</span>
+  <span class="cap-chip cap-chip--ghost">UNAVAILABLE IN THIS BUILD</span>
+  <span class="dep-status dep-status--running"><span class="dep-status__dot"></span>Installing</span>
+  <span class="dep-status dep-status--ok"><span class="dep-status__dot"></span>Installed</span>
+  <span class="dep-status dep-status--paused"><span class="dep-status__dot"></span>Paused</span>
+</div>
+
+<div class="row"><span class="lbl">pills</span>
+  <button class="pill is-active">GGUF<span class="pill__count mono">12</span></button>
+  <button class="pill">SAFETENSORS</button>
+  <button class="pill">LLM</button>
+  <button class="pill">VIDEO</button>
+  <span style="flex:1"></span>
+  <span class="avatar">JK</span>
+  <span class="avatar avatar--sm">N</span>
+  <span class="kbd">⌘K</span>
+</div>
+
+<div class="row"><span class="lbl">identity</span>
+  <span class="module-icon module-icon--mono">LL</span>
+  <span class="module-icon module-icon--mono">SP</span>
+  <span class="module-icon"><span class="material-symbols-outlined">graph_3</span></span>
+  <span class="module-icon module-icon--secondary"><span class="material-symbols-outlined">forum</span></span>
+  <span class="module-icon module-icon--tertiary"><span class="material-symbols-outlined">animated_images</span></span>
+  <span class="module-icon module-icon--mono module-icon--lg">E</span>
+</div>
+
+<div class="stats">
+  <div class="stat"><span class="stat__k">Recipes</span><span class="stat__v mono">5</span><span class="stat__hint">available to run</span></div>
+  <div class="stat"><span class="stat__k">Extensions</span><span class="stat__v mono">5</span><span class="stat__hint">5 active</span></div>
+  <div class="stat stat--warn"><span class="stat__k">Setup required</span><span class="stat__v mono">3</span><span class="stat__hint">dependencies missing</span></div>
+  <div class="stat"><span class="stat__k">Runs</span><span class="stat__v mono">—</span><span class="stat__hint">last 24h</span></div>
+</div>
+
+<div class="row"><span class="lbl">progress</span>
+  <div style="flex:1;display:flex;flex-direction:column;gap:10px">
+    <div class="bar-row"><span>VRAM</span><div class="bar"><div class="bar__fill" style="width:72%"></div></div><span class="mono" style="text-align:right">28.8G</span></div>
+    <div class="bar-row"><span>Download</span><div class="bar"><div class="bar__fill bar__fill--ok" style="width:100%"></div></div><span class="mono" style="text-align:right">100%</span></div>
+    <div class="dep-strip">
+      <span class="dep-strip__seg is-ok"></span><span class="dep-strip__seg is-ok"></span><span class="dep-strip__seg is-run"></span><span class="dep-strip__seg is-part"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg is-fail"></span><span class="dep-strip__seg"></span>
+    </div>
+  </div>
+</div>
+
+</body></html>

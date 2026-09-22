@@ -1,0 +1,20 @@
+<!-- @dsCard group="Colors" viewport="700x150" subtitle="Violet selects, indigo is AI, magma writes" name="Spectral triad" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../tokens/fonts.css"><link rel="stylesheet" href="../styles.css">
+<style>
+  body { padding: 16px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+  .sw { border-radius: var(--r-md); padding: 12px 14px; display: flex; flex-direction: column; gap: 22px; background: var(--surface-low); }
+  .dot { width: 36px; height: 36px; border-radius: var(--r-sm); }
+  .nm { font-size: 12px; font-weight: 600; color: var(--on-surface); }
+  .hx { font-family: var(--font-mono); font-size: 10.5px; color: var(--on-surface-variant); }
+  .duty { font-size: 10px; letter-spacing: var(--tracking-wide); text-transform: uppercase; font-weight: 600; }
+</style></head><body>
+<div class="row">
+  <div class="sw"><div class="dot" style="background: var(--primary); box-shadow: 0 0 18px rgba(132,85,239,0.4)"></div>
+    <div><div class="nm">--primary <span class="hx">#BA9EFF</span></div><div class="duty" style="color: var(--primary)">Selection · focus · navigation</div></div></div>
+  <div class="sw"><div class="dot" style="background: var(--secondary); box-shadow: 0 0 18px rgba(96,99,238,0.4)"></div>
+    <div><div class="nm">--secondary <span class="hx">#9093FF</span></div><div class="duty" style="color: var(--secondary)">AI / LLM affordances only</div></div></div>
+  <div class="sw"><div class="dot" style="background: var(--tertiary); box-shadow: 0 0 18px rgba(253,118,26,0.35)"></div>
+    <div><div class="nm">--tertiary <span class="hx">#FF8439</span></div><div class="duty" style="color: var(--tertiary)">Write actions · manual input</div></div></div>
+</div>
+</body></html>

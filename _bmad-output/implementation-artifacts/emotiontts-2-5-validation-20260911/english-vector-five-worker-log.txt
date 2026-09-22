@@ -1,0 +1,36 @@
+02:11:35.727 ● INFO  emotion_tts::dispatch: run dispatched run_id=01M26SEGS285MPCFZX3T86QTT7 deployment_id=01M26S5SAEPXJPN73E6FKZVQXM lifecycle="dispatched"
+02:11:35.853 ● INFO  worker.stderr: [startup] ninja found at C:\Users\lazar\.nexus\extensions\nexus.audio.emotiontts\runtime\packages\.venv\Scripts\ninja.exe lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:35.861 ● INFO  worker.stderr: [main] worker.__main__ entered lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:35.861 ● INFO  worker.stderr: [warm] starting heavy imports (single-threaded, sequential)… lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:37.672 ● INFO  worker.stderr: [warm] imported torch in 1.8s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:37.688 ● INFO  worker.stderr: [warm] imported scipy in 0.0s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:37.988 ● INFO  worker.stderr: [warm] imported scipy.special in 0.3s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:38.895 ● INFO  worker.stderr: [warm] imported sklearn in 0.9s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:39.906 ● INFO  worker.stderr: [warm] imported transformers in 1.0s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.446 ● INFO  worker.stderr: [warm] imported indextts.infer_v2 in 4.5s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.454 ● INFO  worker.stderr: [warm] heavy imports done in 8.6s — handshake will respond next lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.549 ● INFO  worker.stderr: [main] adapter constructed, model_dir=C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.549 ● INFO  worker.stderr: [main] handlers registered, entering asyncio.run(worker.run()) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.550 ● INFO  worker.stderr: 2026-09-11 02:11:44,550 INFO emotion_tts_worker worker.start {'version': '0.2.0'} lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.550 ● INFO  worker.stderr: 2026-09-11 02:11:44,550 INFO emotion_tts_worker worker.start {'version': '0.2.0'} lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.578 ● INFO  worker.stderr: [ensure_model] entered (acquired lock) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.578 ● INFO  worker.progress: checking lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=model.load.progress
+02:11:44.578 ● INFO  worker.stderr: [ensure_model] emitted on_stage(loading_gpt) — about to import _indextts_compat lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.579 ● INFO  worker.progress: loading_gpt lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=model.load.progress
+02:11:44.579 ● INFO  worker.stderr: [ensure_model] imported _indextts_compat — patching text normalizer lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.579 ● INFO  worker.stderr: [ensure_model] text normalizer patched — about to import indextts.infer_v2_5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.587 ● INFO  worker.stderr: [ensure_model] imported indextts.infer_v2_5.IndexTTS2 — about to construct lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.664 ● INFO  worker.stderr: [ensure_model] cfg_path='C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\config.yaml', model_dir='C:/Users/lazar/.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31', device=None, use_fp16=True, use_cuda_kernel=False (requested=None), use_deepspeed=False, use_accel=False, use_torch_compile=False lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.664 ● INFO  worker.stderr: [ensure_model] BigVGAN custom CUDA kernel SKIPPED — build toolchain incomplete or arch-incompatible (kernel targets sm_70/sm_80 only; CUDA 13 dropped compute_70). Synthesis still works on torch fallback. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.665 ● INFO  worker.stderr: [ensure_model] calling IndexTTS2(...) — heavy work begins here lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.674 ● INFO  worker.stderr: >> QwenEmotion not loaded (use_qwen_emo=False) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.098 ● INFO  worker.stderr: >> GPT weights restored from: C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\gpt.pth lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.106 ⚠ WARN  worker.stderr: 2026-09-11 02:11:53,098 WARNING indextts.gpt.transformers_modeling_utils GPT2InferenceModel has generative capabilities, as `prepare_inputs_for_generation` is explicitly overwritten. However, it doesn't directly inherit from `GenerationMixin`. From 👉v4.50👈 onwards, `PreTrainedModel` will NOT inherit from `GenerationMixin`, and this model will lose the ability to call `generate` and other related functions. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.106 ● INFO  worker.stderr:   - If you're using `trust_remote_code=True`, you can get rid of this warning by loading the model with an auto class. See https://huggingface.co/docs/transformers/en/model_doc/auto#auto-classes lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.107 ● INFO  worker.stderr:   - If you are the owner of the model architecture code, please modify your model class such that it inherits from `GenerationMixin` (after `PreTrainedModel`, otherwise you'll get an exception). lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.107 ● INFO  worker.stderr:   - If you are not the owner of the model architecture class, please contact the model code owner to update it. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.107 ● INFO  worker.stderr: >> Downloading w2v-bert-2.0 to C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\hf_cache\w2v-bert-2.0... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.239 ● INFO  worker.stderr: 2026-09-11 02:11:53,239 INFO indextts.utils.network_detection Network detection: huggingface.co is accessible, direct mode lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.247 ● INFO  worker.stderr: 2026-09-11 02:11:53,239 INFO indextts.utils.model_download Downloading repo from HuggingFace: facebook/w2v-bert-2.0 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:54.346 ● INFO  worker.stderr: Xet Storage is enabled for this repo, but the 'hf_xet' package is not installed. Falling back to regular HTTP download. For better performance, install the package with: `pip install huggingface_hub[hf_xet]` or `pip install hf_xet` lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:54.354 ⚠ WARN  worker.stderr: 2026-09-11 02:11:54,346 WARNING huggingface_hub.file_download Xet Storage is enabled for this repo, but the 'hf_xet' package is not installed. Falling back to regular HTTP download. For better performance, install the package with: `pip install huggingface_hub[hf_xet]` or `pip install hf_xet` lease_id=01M26SEGSSB5W0KYRYB8BR9J3F

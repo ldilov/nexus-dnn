@@ -1,0 +1,25 @@
+<!-- @dsCard group="Spacing" viewport="700x140" subtitle="100–600ms · decisive default, springy entrances, pulsing status" name="Motion" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../tokens/fonts.css"><link rel="stylesheet" href="../styles.css">
+<style>
+  body { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+  .durs { display: flex; gap: 8px; }
+  .d { flex: 1; background: var(--surface-low); border-radius: var(--r-sm); padding: 8px 10px; }
+  .d b { display: block; font-size: 12px; font-weight: 500; }
+  .d span { font-family: var(--font-mono); font-size: 9.5px; color: var(--on-surface-muted); }
+  .eases { display: flex; gap: 16px; align-items: center; font-family: var(--font-mono); font-size: 10px; color: var(--on-surface-variant); flex-wrap: wrap; }
+  .eases .pulse-demo { width: 8px; height: 8px; border-radius: 999px; background: var(--acid-green); box-shadow: 0 0 8px rgba(34,197,94,0.7); }
+</style></head><body>
+<div class="durs">
+  <div class="d"><b>instant</b><span>100ms · hovers</span></div>
+  <div class="d"><b>fast</b><span>150ms · color/border</span></div>
+  <div class="d"><b>normal</b><span>250ms · transforms</span></div>
+  <div class="d"><b>slow</b><span>400ms · progress</span></div>
+  <div class="d"><b>slower</b><span>600ms · page enters</span></div>
+</div>
+<div class="eases">
+  <span>default cubic-bezier(0.2,0,0,1)</span>
+  <span>spring (0.34,1.56,0.64,1)</span>
+  <span>exit (0.4,0,1,1)</span>
+  <span style="display:flex;align-items:center;gap:8px"><i class="pulse-demo pulse"></i>pulseDot 1.5s — only legal infinite loop</span>
+</div>
+</body></html>

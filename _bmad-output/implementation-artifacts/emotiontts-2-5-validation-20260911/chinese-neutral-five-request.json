@@ -1,0 +1,27 @@
+{
+  "outputFormat": "wav",
+  "seedStrategy": "fixed",
+  "baseSeed": 42,
+  "speedFactor": 1.0,
+  "prebuiltSegments": [
+    {
+      "speaker_label": "chinese-neutral-five",
+      "emotion": {
+        "mode": "none"
+      },
+      "voice_asset_id": "01M26S5SFH3GR8G02Q95N0AJPG",
+      "text": "你好，很高兴见到你，祝你今天一切顺利。"
+    }
+  ],
+  "script": "你好，很高兴见到你，祝你今天一切顺利。",
+  "generation": {
+    "temperature": 0.8,
+    "num_beams": 5,
+    "lang": "ZH",
+    "top_p": 0.8,
+    "speech_render_policy": "phrases-v1",
+    "max_text_tokens_per_segment": 80
+  },
+  "cachePolicy": "force_regenerate",
+  "parserMode": "raw_text"
+}

@@ -1,0 +1,8 @@
+{
+  "checkedUtc": "2026-09-10T22:39:16.2049263Z",
+  "runId": "01M26QHN0A519FW8ZK6B3QCVAR",
+  "outputDirectory": "C:/Users/lazar/.nexus/extensions/nexus.audio.emotiontts/runs/01M26P9PCYPFR9VBW3W11Y7FNM/01M26QHN0A519FW8ZK6B3QCVAR",
+  "files": null,
+  "fileCount": 0,
+  "cooperativeCancellationLog": "01:38:38.459 ✗ ERROR worker.stderr: [synth req=01M26QHN0A519FW8ZK6B3QCVAR-batch seg=01M26QHN1X9EE722N12CM5QDEH] FAILED (cancelled): CancelledError: cancelled by client lease_id=01M26QF77PHF50QBBN8QWJ3M2Y"
+}

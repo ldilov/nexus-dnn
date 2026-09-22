@@ -1,0 +1,14 @@
+/* ═══════════════════════════════════════════════════════════════════
+   NexuDNN — Spectral Graphite design system
+   Global CSS entry point. @import lines only — see tokens/ for values.
+   ═══════════════════════════════════════════════════════════════════ */
+@import "./tokens/fonts.css";
+@import "./tokens/colors.css";
+@import "./tokens/typography.css";
+@import "./tokens/spacing.css";
+@import "./tokens/radii-shadows.css";
+@import "./tokens/motion.css";
+@import "./tokens/base.css";
+@import "./components/components.css";
+@import "./components/navigation/navigation.css";
+@import "./components/composite/composite.css";

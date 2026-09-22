@@ -1,0 +1,29 @@
+/* ─────────────────────────────────────────────────────────────────────
+   NexuDNN — motion tokens
+   Fast, decisive, slightly springy on entrances. Status pulses are the
+   only infinite animations allowed.
+   ───────────────────────────────────────────────────────────────────── */
+
+:root {
+  --dur-instant: 100ms; /* @kind other */
+  --dur-fast: 150ms; /* @kind other */
+  --dur-normal: 250ms; /* @kind other */
+  --dur-slow: 400ms; /* @kind other */
+  --dur-slower: 600ms; /* @kind other */
+
+  --ease-default: cubic-bezier(0.2, 0, 0, 1); /* @kind other */
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1); /* @kind other */
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1); /* @kind other */
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1); /* @kind other */
+}
+
+/* Status pulse — live dots, streaming cursors */
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(0.92); }
+}
+.pulse { animation: pulseDot 1.5s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse { animation: none; }
+}

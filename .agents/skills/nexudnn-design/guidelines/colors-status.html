@@ -1,0 +1,26 @@
+<!-- @dsCard group="Colors" viewport="700x170" subtitle="Status lives on chips and 6px dots — never card edges" name="Status & ink" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../tokens/fonts.css"><link rel="stylesheet" href="../styles.css">
+<style>
+  body { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+  .line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .ink { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  .i { background: var(--surface-low); border-radius: var(--r-sm); padding: 8px 10px; }
+  .i b { display: block; font-size: 12px; font-weight: 500; }
+  .i span { font-family: var(--font-mono); font-size: 9.5px; color: var(--on-surface-muted); }
+</style></head><body>
+<div class="line">
+  <span class="chip live"><span class="chip-dot"></span>Host online</span>
+  <span class="chip idle"><span class="chip-dot"></span>Idle</span>
+  <span class="chip warn"><span class="chip-dot"></span>1 missing</span>
+  <span class="chip error"><span class="chip-dot"></span>Failed</span>
+  <span class="chip accent"><span class="chip-dot pulse"></span>Running</span>
+  <span class="chip ai">AI suggested</span>
+</div>
+<div class="ink">
+  <div class="i"><b style="color: var(--on-surface)">Aa on-surface</b><span>#F0F0F3</span></div>
+  <div class="i"><b style="color: var(--on-surface-variant)">Aa variant</b><span>#AAABAE</span></div>
+  <div class="i"><b style="color: var(--on-surface-muted)">Aa muted</b><span>#8C8E92</span></div>
+  <div class="i"><b style="color: var(--outline)">Aa outline</b><span>#747578</span></div>
+  <div class="i"><b style="color: var(--outline-variant)">Aa outline-var</b><span>#46484A</span></div>
+</div>
+</body></html>

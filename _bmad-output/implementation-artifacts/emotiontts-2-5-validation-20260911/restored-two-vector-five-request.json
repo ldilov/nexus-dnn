@@ -1,0 +1,38 @@
+{
+  "prebuiltSegments": [
+    {
+      "text": "Back on the familiar path, the voice remains calm and clear.",
+      "emotion": {
+        "vector": [
+          0.0,
+          0.0,
+          0.2,
+          0.0,
+          0.0,
+          0.3,
+          0.0,
+          0.5
+        ],
+        "emotionAlpha": 0.65,
+        "mode": "emotion_vector"
+      },
+      "voice_asset_id": "01M26P9Q9VHZ7ZQSFJB1SD8VFS",
+      "speaker_label": "restored-two-vector-five"
+    }
+  ],
+  "speedFactor": 1.0,
+  "outputFormat": "wav",
+  "script": "Back on the familiar path, the voice remains calm and clear.",
+  "seedStrategy": "fixed",
+  "cachePolicy": "force_regenerate",
+  "generation": {
+    "top_p": 0.8,
+    "num_beams": 5,
+    "speech_render_policy": "phrases-v1",
+    "temperature": 0.8,
+    "lang": "EN",
+    "max_text_tokens_per_segment": 80
+  },
+  "parserMode": "raw_text",
+  "baseSeed": 42
+}

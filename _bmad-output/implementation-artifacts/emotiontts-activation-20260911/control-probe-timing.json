@@ -1,0 +1,10 @@
+{
+  "runId": "01M26QHN0A519FW8ZK6B3QCVAR",
+  "workerPid": 4756,
+  "healthMilliseconds": 5.7779,
+  "cancelHttpMilliseconds": 14.3951,
+  "cancelHttpResponse": {
+    "status": "cancelling"
+  },
+  "cancelSentUtc": "2026-09-10T22:38:31.5190836Z"
+}

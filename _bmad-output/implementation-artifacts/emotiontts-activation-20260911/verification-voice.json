@@ -1,0 +1,18 @@
+{
+  "audioArtifactRef": "blobs/fe/fecb3f539a5e3ac5e2330fdc884586a0ff659789a33ff1f807f7174ddba2b90a",
+  "contentSha256": "fecb3f539a5e3ac5e2330fdc884586a0ff659789a33ff1f807f7174ddba2b90a",
+  "createdAt": 1789078592,
+  "deploymentId": "01M26P9PCYPFR9VBW3W11Y7FNM",
+  "derivedArtifactRef": null,
+  "displayName": "Verification reference — Danielle copy",
+  "durationMs": 9038,
+  "isActive": true,
+  "kind": "speaker",
+  "preprocessedArtifactRef": null,
+  "preprocessingReport": null,
+  "referenceText": null,
+  "sampleRate": 44100,
+  "sourceType": "upload",
+  "updatedAt": 1789078592,
+  "voiceAssetId": "01M26P9Q9VHZ7ZQSFJB1SD8VFS"
+}

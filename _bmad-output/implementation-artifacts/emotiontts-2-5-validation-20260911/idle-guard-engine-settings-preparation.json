@@ -1,0 +1,12 @@
+{
+  "compileAvailable": null,
+  "compileGptEnabled": false,
+  "deploymentId": "01M26S5SAEPXJPN73E6FKZVQXM",
+  "lastCompileFailureReason": null,
+  "modelFamily": "indextts-2",
+  "oasEnabled": false,
+  "oasSamplesSeen": 0,
+  "oasThresholdSource": "literature_default",
+  "oasThresholdUsed": 0.45,
+  "referencePreprocessEnabled": false
+}

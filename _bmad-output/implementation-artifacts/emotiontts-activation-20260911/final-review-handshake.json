@@ -1,0 +1,21 @@
+{
+  "capabilities": [
+    "tts.synthesis",
+    "tts.emotion.audio_ref",
+    "tts.emotion.vector",
+    "tts.emotion.text_qwen",
+    "audio.export.wav",
+    "audio.export.mp3",
+    "audio.export.flac",
+    "streaming.unsupported_v1"
+  ],
+  "cudaAvailable": true,
+  "device": "cuda:0",
+  "modelFamilyId": "indextts-2",
+  "modelPresent": true,
+  "protocolVersion": "1.0",
+  "pythonVersion": "3.11.13",
+  "runtimeId": "indextts.python",
+  "torchVersion": "2.11.0+cu130",
+  "workerVersion": "0.2.0"
+}

@@ -1,0 +1,11 @@
+{
+  "checkedUtc": "2026-09-10T22:58:40.0070037Z",
+  "outputDirectory": "C:/Users/lazar/.nexus/extensions/nexus.audio.emotiontts/runs/01M26P9PCYPFR9VBW3W11Y7FNM/01M26RK04Y6BSCFPSAXC5SXDJ0",
+  "fileCount": 0,
+  "files": null,
+  "planningSeconds": 17.229,
+  "cancelRequestUtc": "2026-09-10T22:56:55.1294749Z",
+  "workerCancellationObservedLocal": "2026-09-11T01:56:55.512+03:00",
+  "successorWorkerEnteredLocal": "2026-09-11T01:56:55.517+03:00",
+  "workerBusyMatches": 0
+}

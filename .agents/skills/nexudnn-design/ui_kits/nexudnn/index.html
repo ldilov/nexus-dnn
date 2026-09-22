@@ -1,0 +1,78 @@
+<!-- @dsCard group="NexuDNN App" viewport="1440x900" subtitle="Click-through: Home · Modules · Deployments · Backends · Model Foundry · Extensions (reworked) · Dependencies · Blueprint" name="NexuDNN app" -->
+<!-- @startingPoint section="Screens" subtitle="Full NexuDNN app shell with all 8 surfaces" viewport="1440x900" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>NexuDNN — UI kit</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="stylesheet" href="../../tokens/fonts.css" />
+<link rel="stylesheet" href="../../styles.css" />
+<link rel="stylesheet" href="kit.css" />
+<style>
+  /* Ambient observatory glow on the app frame */
+  .shell::before {
+    content: "";
+    position: fixed;
+    inset: -120px auto auto -120px;
+    width: 480px; height: 480px;
+    background: radial-gradient(circle, var(--accent-glow) 0%, transparent 60%);
+    filter: blur(60px);
+    pointer-events: none;
+    opacity: 0.55;
+    z-index: 0;
+  }
+</style>
+</head>
+<body data-accent="primary" data-density="cozy" data-card="flat">
+
+<div id="root"></div>
+
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+<script type="text/babel" src="shell.jsx"></script>
+<script type="text/babel" src="screens-a.jsx"></script>
+<script type="text/babel" src="screens-b.jsx"></script>
+<script type="text/babel" src="extensions.jsx"></script>
+
+<script type="text/babel">
+const SCREENS = {
+  home:        { nav: "home",        crumbs: ["Home"],                                              render: (go) => <ScreenHome go={go} /> },
+  modules:     { nav: "modules",     crumbs: ["Home", "Modules"],                                   render: (go) => <ScreenModules go={go} /> },
+  blueprint:   { nav: "modules",     crumbs: ["Home", "Modules", "ext:nexus.video.svi2-pro", "Blueprint"], render: (go) => <ScreenBlueprint go={go} /> },
+  deployments: { nav: "deployments", crumbs: ["Home", "Deployments"],                               render: (go) => <ScreenDeployments go={go} /> },
+  backends:    { nav: "backends",    crumbs: ["Home", "Backends"],                                  render: (go) => <ScreenBackends go={go} /> },
+  models:      { nav: "models",      crumbs: ["Home", "Models"],                                    render: (go) => <ScreenFoundry go={go} /> },
+  extensions:  { nav: "extensions",  crumbs: ["Home", "Extensions"],                                render: (go) => <ScreenExtensions go={go} /> },
+  deps:        { nav: "extensions",  crumbs: ["Home", "Extensions", "ext:nexus.video.svi2-pro", "Dependencies"], render: (go) => <ScreenDeps go={go} /> },
+};
+
+function App() {
+  const [screen, setScreen] = React.useState(() => {
+    const saved = localStorage.getItem("nexudnn-kit-screen");
+    return SCREENS[saved] ? saved : "home";
+  });
+  const go = (id) => {
+    const target = SCREENS[id] ? id : "home";
+    setScreen(target);
+    localStorage.setItem("nexudnn-kit-screen", target);
+    window.scrollTo(0, 0);
+  };
+  const s = SCREENS[screen];
+  return (
+    <div className="shell shell--expanded">
+      <KitSidebar activeId={s.nav} onNav={go} />
+      <div className="shell-stage">
+        <KitTopBar crumbs={s.crumbs} />
+        <main className="shell-content">{s.render(go)}</main>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>

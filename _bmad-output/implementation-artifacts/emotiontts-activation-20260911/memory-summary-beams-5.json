@@ -1,0 +1,66 @@
+[
+  {
+    "path": "\\\\lazar\\gpu adapter memory(luid_0x00000000_0x000144b8_phys_0)\\dedicated usage",
+    "samples": 310,
+    "firstUtc": "2026-09-10T22:18:37.2892099Z",
+    "lastUtc": "2026-09-10T22:25:21.9757893Z",
+    "minMiB": 5386.78515625,
+    "maxMiB": 13234.265625
+  },
+  {
+    "path": "\\\\lazar\\gpu adapter memory(luid_0x00000000_0x000144b8_phys_0)\\shared usage",
+    "samples": 310,
+    "firstUtc": "2026-09-10T22:18:37.2981687Z",
+    "lastUtc": "2026-09-10T22:25:21.9769149Z",
+    "minMiB": 345.92578125,
+    "maxMiB": 431.99609375
+  },
+  {
+    "path": "\\\\lazar\\gpu adapter memory(luid_0x00000000_0x000164ee_phys_0)\\dedicated usage",
+    "samples": 310,
+    "firstUtc": "2026-09-10T22:18:37.2967367Z",
+    "lastUtc": "2026-09-10T22:25:21.9763481Z",
+    "minMiB": 0.0,
+    "maxMiB": 0.0
+  },
+  {
+    "path": "\\\\lazar\\gpu adapter memory(luid_0x00000000_0x000164ee_phys_0)\\shared usage",
+    "samples": 310,
+    "firstUtc": "2026-09-10T22:18:37.2988931Z",
+    "lastUtc": "2026-09-10T22:25:21.9774953Z",
+    "minMiB": 0.0078125,
+    "maxMiB": 0.0078125
+  },
+  {
+    "path": "\\\\lazar\\gpu process memory(pid_25076_luid_0x00000000_0x000144b8_phys_0)\\dedicated usage",
+    "samples": 145,
+    "firstUtc": "2026-09-10T22:22:19.7169502Z",
+    "lastUtc": "2026-09-10T22:25:21.9744852Z",
+    "minMiB": 7609.58203125,
+    "maxMiB": 7871.5859375
+  },
+  {
+    "path": "\\\\lazar\\gpu process memory(pid_25076_luid_0x00000000_0x000144b8_phys_0)\\shared usage",
+    "samples": 145,
+    "firstUtc": "2026-09-10T22:22:19.7263457Z",
+    "lastUtc": "2026-09-10T22:25:21.9752158Z",
+    "minMiB": 82.0,
+    "maxMiB": 82.0
+  },
+  {
+    "path": "\\\\lazar\\gpu process memory(pid_54332_luid_0x00000000_0x000144b8_phys_0)\\dedicated usage",
+    "samples": 164,
+    "firstUtc": "2026-09-10T22:18:38.3311127Z",
+    "lastUtc": "2026-09-10T22:21:23.4780790Z",
+    "minMiB": 0.2578125,
+    "maxMiB": 6295.57421875
+  },
+  {
+    "path": "\\\\lazar\\gpu process memory(pid_54332_luid_0x00000000_0x000144b8_phys_0)\\shared usage",
+    "samples": 164,
+    "firstUtc": "2026-09-10T22:18:38.3417641Z",
+    "lastUtc": "2026-09-10T22:21:23.4788784Z",
+    "minMiB": 0.0,
+    "maxMiB": 82.0
+  }
+]

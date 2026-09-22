@@ -1,0 +1,38 @@
+{
+  "generation": {
+    "max_text_tokens_per_segment": 80,
+    "lang": "EN",
+    "num_beams": 5,
+    "temperature": 0.8,
+    "speech_render_policy": "phrases-v1",
+    "top_p": 0.8
+  },
+  "speedFactor": 1.0,
+  "prebuiltSegments": [
+    {
+      "emotion": {
+        "emotionAlpha": 0.65,
+        "mode": "emotion_vector",
+        "vector": [
+          0.0,
+          0.0,
+          0.2,
+          0.0,
+          0.0,
+          0.3,
+          0.0,
+          0.5
+        ]
+      },
+      "speaker_label": "english-vector-five",
+      "voice_asset_id": "01M26S5SFH3GR8G02Q95N0AJPG",
+      "text": "At last, we are ready to begin. The room feels quiet, and my voice carries a gentle hope. Let us take the next step together."
+    }
+  ],
+  "baseSeed": 42,
+  "outputFormat": "wav",
+  "script": "At last, we are ready to begin. The room feels quiet, and my voice carries a gentle hope. Let us take the next step together.",
+  "cachePolicy": "force_regenerate",
+  "parserMode": "raw_text",
+  "seedStrategy": "fixed"
+}

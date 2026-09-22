@@ -1,0 +1,16 @@
+[
+  {
+    "ProcessId": 64580,
+    "ParentProcessId": 64068,
+    "ExecutablePath": "C:\\Users\\lazar\\.nexus\\extensions\\nexus.audio.emotiontts\\runtime\\packages\\.venv\\Scripts\\python.exe",
+    "CommandLine": "\"C:/Users/lazar/.nexus\\extensions\\nexus.audio.emotiontts\\runtime\\packages\\.venv\\Scripts\\python.exe\" -u -m emotion_tts_worker",
+    "CreationDate": "2026-09-11T01:54:16.244487+03:00"
+  },
+  {
+    "ProcessId": 64420,
+    "ParentProcessId": 64580,
+    "ExecutablePath": "C:\\Users\\lazar\\.nexus\\extensions\\nexus.audio.emotiontts\\runtime\\python\\python\\python.exe",
+    "CommandLine": "\"C:\\Users\\lazar\\.nexus\\extensions\\nexus.audio.emotiontts\\runtime\\python\\python\\python.exe\" -u -m emotion_tts_worker",
+    "CreationDate": "2026-09-11T01:54:16.259334+03:00"
+  }
+]

@@ -1,0 +1,296 @@
+02:11:35.853 ● INFO  worker.stderr: [startup] ninja found at C:\Users\lazar\.nexus\extensions\nexus.audio.emotiontts\runtime\packages\.venv\Scripts\ninja.exe lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:35.861 ● INFO  worker.stderr: [main] worker.__main__ entered lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:35.861 ● INFO  worker.stderr: [warm] starting heavy imports (single-threaded, sequential)… lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:37.672 ● INFO  worker.stderr: [warm] imported torch in 1.8s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:37.688 ● INFO  worker.stderr: [warm] imported scipy in 0.0s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:37.988 ● INFO  worker.stderr: [warm] imported scipy.special in 0.3s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:38.895 ● INFO  worker.stderr: [warm] imported sklearn in 0.9s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:39.906 ● INFO  worker.stderr: [warm] imported transformers in 1.0s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.446 ● INFO  worker.stderr: [warm] imported indextts.infer_v2 in 4.5s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.454 ● INFO  worker.stderr: [warm] heavy imports done in 8.6s — handshake will respond next lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.549 ● INFO  worker.stderr: [main] adapter constructed, model_dir=C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.549 ● INFO  worker.stderr: [main] handlers registered, entering asyncio.run(worker.run()) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.550 ● INFO  worker.stderr: 2026-09-11 02:11:44,550 INFO emotion_tts_worker worker.start {'version': '0.2.0'} lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.550 ● INFO  worker.stderr: 2026-09-11 02:11:44,550 INFO emotion_tts_worker worker.start {'version': '0.2.0'} lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.578 ● INFO  worker.stderr: [ensure_model] entered (acquired lock) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.578 ● INFO  worker.progress: checking lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=model.load.progress
+02:11:44.578 ● INFO  worker.stderr: [ensure_model] emitted on_stage(loading_gpt) — about to import _indextts_compat lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.579 ● INFO  worker.progress: loading_gpt lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=model.load.progress
+02:11:44.579 ● INFO  worker.stderr: [ensure_model] imported _indextts_compat — patching text normalizer lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.579 ● INFO  worker.stderr: [ensure_model] text normalizer patched — about to import indextts.infer_v2_5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.587 ● INFO  worker.stderr: [ensure_model] imported indextts.infer_v2_5.IndexTTS2 — about to construct lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.664 ● INFO  worker.stderr: [ensure_model] cfg_path='C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31\\config.yaml', model_dir='C:/Users/lazar/.nexus\\host-models\\blobs\\model-store-downloads\\01a08d91-0978-71f0-a6f7-06663d557d31', device=None, use_fp16=True, use_cuda_kernel=False (requested=None), use_deepspeed=False, use_accel=False, use_torch_compile=False lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.664 ● INFO  worker.stderr: [ensure_model] BigVGAN custom CUDA kernel SKIPPED — build toolchain incomplete or arch-incompatible (kernel targets sm_70/sm_80 only; CUDA 13 dropped compute_70). Synthesis still works on torch fallback. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.665 ● INFO  worker.stderr: [ensure_model] calling IndexTTS2(...) — heavy work begins here lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:44.674 ● INFO  worker.stderr: >> QwenEmotion not loaded (use_qwen_emo=False) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.098 ● INFO  worker.stderr: >> GPT weights restored from: C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\gpt.pth lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.106 ⚠ WARN  worker.stderr: 2026-09-11 02:11:53,098 WARNING indextts.gpt.transformers_modeling_utils GPT2InferenceModel has generative capabilities, as `prepare_inputs_for_generation` is explicitly overwritten. However, it doesn't directly inherit from `GenerationMixin`. From 👉v4.50👈 onwards, `PreTrainedModel` will NOT inherit from `GenerationMixin`, and this model will lose the ability to call `generate` and other related functions. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.106 ● INFO  worker.stderr:   - If you're using `trust_remote_code=True`, you can get rid of this warning by loading the model with an auto class. See https://huggingface.co/docs/transformers/en/model_doc/auto#auto-classes lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.107 ● INFO  worker.stderr:   - If you are the owner of the model architecture code, please modify your model class such that it inherits from `GenerationMixin` (after `PreTrainedModel`, otherwise you'll get an exception). lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.107 ● INFO  worker.stderr:   - If you are not the owner of the model architecture class, please contact the model code owner to update it. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.107 ● INFO  worker.stderr: >> Downloading w2v-bert-2.0 to C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\hf_cache\w2v-bert-2.0... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.239 ● INFO  worker.stderr: 2026-09-11 02:11:53,239 INFO indextts.utils.network_detection Network detection: huggingface.co is accessible, direct mode lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:53.247 ● INFO  worker.stderr: 2026-09-11 02:11:53,239 INFO indextts.utils.model_download Downloading repo from HuggingFace: facebook/w2v-bert-2.0 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:54.346 ● INFO  worker.stderr: Xet Storage is enabled for this repo, but the 'hf_xet' package is not installed. Falling back to regular HTTP download. For better performance, install the package with: `pip install huggingface_hub[hf_xet]` or `pip install hf_xet` lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:11:54.354 ⚠ WARN  worker.stderr: 2026-09-11 02:11:54,346 WARNING huggingface_hub.file_download Xet Storage is enabled for this repo, but the 'hf_xet' package is not installed. Falling back to regular HTTP download. For better performance, install the package with: `pip install huggingface_hub[hf_xet]` or `pip install hf_xet` lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:33.400 ● INFO  worker.stderr: >> Downloading MaskGCT semantic codec to C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\hf_cache\semantic_codec_model.safetensors... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:33.408 ● INFO  worker.stderr: 2026-09-11 02:12:33,400 INFO indextts.utils.model_download Downloading amphion/MaskGCT/semantic_codec/model.safetensors -> C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\hf_cache\semantic_codec_model.safetensors lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:33.739 ● INFO  worker.stderr: >> Downloading CAMPPlus to C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\hf_cache\campplus_cn_common.bin... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:33.746 ● INFO  worker.stderr: 2026-09-11 02:12:33,739 INFO indextts.utils.model_download Downloading funasr/campplus/campplus_cn_common.bin -> C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\hf_cache\campplus_cn_common.bin lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:33.909 ● INFO  worker.stderr: >> Downloading BigVGAN to C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\hf_cache\bigvgan... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:33.916 ● INFO  worker.stderr: 2026-09-11 02:12:33,909 INFO indextts.utils.model_download Downloading nvidia/bigvgan_v2_22khz_80band_256x/config.json -> C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\hf_cache\bigvgan\config.json lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:34.068 ● INFO  worker.stderr: 2026-09-11 02:12:34,067 INFO indextts.utils.model_download Downloading nvidia/bigvgan_v2_22khz_80band_256x/bigvgan_generator.pt -> C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\hf_cache\bigvgan\bigvgan_generator.pt lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:34.446 ● INFO  worker.stderr: >> All auxiliary models ready. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:37.170 ● INFO  worker.stderr: 2026-09-11 02:12:37,169 INFO indextts.codec.models Loaded codec checkpoint 'C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\codec.pth' lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:37.177 ● INFO  worker.stderr: >> semantic_codec weights restored from: C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\codec.pth lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:37.300 ● INFO  worker.stderr: >> semantic_codec weights restored cost:  0.8460661999997683 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:38.124 ● INFO  worker.stderr: cfm loaded lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:38.159 ● INFO  worker.stderr: length_regulator loaded lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:38.366 ● INFO  worker.stderr: >> s2mel weights restored from: C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\s2mel.pth lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:38.932 ● INFO  worker.stderr: >> campplus_model weights restored from: C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\hf_cache\campplus_cn_common.bin lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:38.940 ● INFO  worker.stderr: Loading config.json from local directory lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:39.760 ● INFO  worker.stderr: Loading weights from local directory lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:40.435 ● INFO  worker.stderr: Removing weight norm... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:40.468 ● INFO  worker.stderr: >> bigvgan weights restored from: C:/Users/lazar/.nexus\host-models\blobs\model-store-downloads\01a08d91-0978-71f0-a6f7-06663d557d31\hf_cache\bigvgan lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:41.271 ● INFO  worker.stderr: [ensure_model] IndexTTS2 construction COMPLETED in 56.7s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:41.271 ● INFO  worker.progress: loading_s2mel lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=model.load.progress
+02:12:41.278 ● INFO  worker.stderr: [ensure_model] emitted on_stage(loading_s2mel) — ensure_model done (total 56.7s, ctor share 0.0s) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:41.278 ● INFO  worker.progress: ready lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=model.load.progress
+02:12:41.291 ● INFO  worker.progress: seg 1 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=segment_started
+02:12:41.291 ● INFO  worker.stderr: [synth req=01M26SEGS285MPCFZX3T86QTT7-batch seg=01M26SGGT65B6V37GCGEW0SHGM] entered — text='At last, we are ready to begin. The room feels quiet, and my voice carries a ge, speaker_audio='C:/Users/lazar/.nexus\\artifacts\\blobs\\fe\\fecb3f539a5e3ac5e2330fdc884586a0ff659789a33ff1f807f7174ddba2b90a', emotion_mode='emotion_vector' lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:41.441 ● INFO  worker.stderr: [synth req=01M26SEGS285MPCFZX3T86QTT7-batch seg=01M26SGGT65B6V37GCGEW0SHGM] phrase 1/3 tokens=11 beams=5 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:41.449 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:41.449 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.0, 0.0, 0.13, 0.0, 0.0, 0.195, 0.0, 0.325] lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:44.000 ● INFO  worker.stderr: text after normalization: At last, we are ready to begin. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:12:45.204 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:04.705 ● INFO  worker.stderr: torch.Size([1, 58112]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:04.712 ● INFO  worker.stderr: >> gpt_gen_time: 8.48 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:04.713 ● INFO  worker.stderr: >> s2mel_time: 10.92 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:04.713 ● INFO  worker.stderr: >> bigvgan_time: 1.01 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:04.713 ● INFO  worker.stderr: >> Total inference time: 23.27 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:04.714 ● INFO  worker.stderr: >> Generated audio length: 2.64 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:04.714 ● INFO  worker.stderr: >> RTF: 8.8285 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:04.714 ● INFO  worker.stderr: [synth req=01M26SEGS285MPCFZX3T86QTT7-batch seg=01M26SGGT65B6V37GCGEW0SHGM] phrase 2/3 tokens=15 beams=5 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:04.714 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:04.714 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.0, 0.0, 0.13, 0.0, 0.0, 0.195, 0.0, 0.325] lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:04.781 ● INFO  worker.stderr: text after normalization: The room feels quiet, and my voice carries a gentle hope. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:05.003 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:35.337 ● INFO  worker.stderr: torch.Size([1, 81664]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:35.553 ● INFO  worker.stderr: >> gpt_gen_time: 12.59 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:35.560 ● INFO  worker.stderr: >> s2mel_time: 16.04 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:35.560 ● INFO  worker.stderr: >> bigvgan_time: 1.92 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:35.561 ● INFO  worker.stderr: >> Total inference time: 30.84 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:35.561 ● INFO  worker.stderr: >> Generated audio length: 3.70 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:35.561 ● INFO  worker.stderr: >> RTF: 8.3280 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:35.561 ● INFO  worker.stderr: [synth req=01M26SEGS285MPCFZX3T86QTT7-batch seg=01M26SGGT65B6V37GCGEW0SHGM] phrase 3/3 tokens=10 beams=5 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:35.562 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:35.562 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.0, 0.0, 0.13, 0.0, 0.0, 0.195, 0.0, 0.325] lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:35.613 ● INFO  worker.stderr: text after normalization: Let us take the next step together. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:13:35.868 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:14:04.098 ● INFO  worker.stderr: torch.Size([1, 60672]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:14:04.310 ● INFO  worker.stderr: >> gpt_gen_time: 12.00 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:14:04.310 ● INFO  worker.stderr: >> s2mel_time: 15.24 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:14:04.311 ● INFO  worker.stderr: >> bigvgan_time: 1.25 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:14:04.311 ● INFO  worker.stderr: >> Total inference time: 28.76 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:14:04.311 ● INFO  worker.stderr: >> Generated audio length: 2.75 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:14:04.311 ● INFO  worker.stderr: >> RTF: 10.4510 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:14:04.315 ● INFO  worker.stderr: [synth req=01M26SEGS285MPCFZX3T86QTT7-batch seg=01M26SGGT65B6V37GCGEW0SHGM] assembled 3 phrases in 83.0s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:14:04.315 ● INFO  worker.progress: seg 1 9571ms lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=segment_completed
+02:14:29.686 ● INFO  worker.progress: seg 1 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=segment_started
+02:14:29.686 ● INFO  worker.stderr: [synth req=01M26SKTKHDMT90V71XVKX7DVS-batch seg=01M26SKTNJYMWDCXYGAQESHYDR] entered — text='At dawn, the station was almost empty. A thin ribbon of sunlight crossed the wo, speaker_audio='C:/Users/lazar/.nexus\\artifacts\\blobs\\fe\\fecb3f539a5e3ac5e2330fdc884586a0ff659789a33ff1f807f7174ddba2b90a', emotion_mode='emotion_vector' lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:14:30.748 ● INFO  worker.stderr: [synth req=01M26SKTKHDMT90V71XVKX7DVS-batch seg=01M26SKTNJYMWDCXYGAQESHYDR] phrase 1/11 tokens=11 beams=10 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:14:30.756 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:14:30.756 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.0, 0.0, 0.13, 0.0, 0.0, 0.195, 0.0, 0.325] lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:14:30.816 ● INFO  worker.stderr: text after normalization: At dawn, the station was almost empty. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:14:31.246 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:15:02.361 ● INFO  worker.stderr: torch.Size([1, 66816]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:15:02.583 ● INFO  worker.stderr: >> gpt_gen_time: 14.20 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:15:02.584 ● INFO  worker.stderr: >> s2mel_time: 16.14 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:15:02.584 ● INFO  worker.stderr: >> bigvgan_time: 1.18 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:15:02.584 ● INFO  worker.stderr: >> Total inference time: 31.84 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:15:02.585 ● INFO  worker.stderr: >> Generated audio length: 3.03 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:15:02.585 ● INFO  worker.stderr: >> RTF: 10.5059 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:15:02.585 ● INFO  worker.stderr: [synth req=01M26SKTKHDMT90V71XVKX7DVS-batch seg=01M26SKTNJYMWDCXYGAQESHYDR] phrase 2/11 tokens=24 beams=10 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:15:02.586 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:15:02.586 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.0, 0.0, 0.13, 0.0, 0.0, 0.195, 0.0, 0.325] lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:15:02.730 ● INFO  worker.stderr: text after normalization: A thin ribbon of sunlight crossed the wooden floor, and the clock above the ticket window counted the quiet minutes. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:15:03.153 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:05.062 ● INFO  worker.stderr: torch.Size([1, 142592]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:05.987 ● INFO  worker.stderr: >> gpt_gen_time: 27.99 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:05.995 ● INFO  worker.stderr: >> s2mel_time: 31.07 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:05.995 ● INFO  worker.stderr: >> bigvgan_time: 3.25 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:05.995 ● INFO  worker.stderr: >> Total inference time: 63.40 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:05.996 ● INFO  worker.stderr: >> Generated audio length: 6.47 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:05.996 ● INFO  worker.stderr: >> RTF: 9.8044 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:05.996 ● INFO  worker.stderr: [synth req=01M26SKTKHDMT90V71XVKX7DVS-batch seg=01M26SKTNJYMWDCXYGAQESHYDR] phrase 3/11 tokens=14 beams=10 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:05.997 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:05.997 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.0, 0.0, 0.13, 0.0, 0.0, 0.195, 0.0, 0.325] lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:06.106 ● INFO  worker.stderr: text after normalization: I had arrived early because waiting felt easier than saying goodbye. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:06.513 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:54.288 ● INFO  worker.stderr: torch.Size([1, 97536]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:54.640 ● INFO  worker.stderr: >> gpt_gen_time: 20.36 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:54.648 ● INFO  worker.stderr: >> s2mel_time: 24.80 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:54.648 ● INFO  worker.stderr: >> bigvgan_time: 3.00 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:54.648 ● INFO  worker.stderr: >> Total inference time: 48.65 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:54.649 ● INFO  worker.stderr: >> Generated audio length: 4.42 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:54.649 ● INFO  worker.stderr: >> RTF: 10.9989 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:54.649 ● INFO  worker.stderr: [synth req=01M26SKTKHDMT90V71XVKX7DVS-batch seg=01M26SKTNJYMWDCXYGAQESHYDR] phrase 4/11 tokens=13 beams=10 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:54.649 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:54.650 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.0, 0.0, 0.13, 0.0, 0.0, 0.195, 0.0, 0.325] lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:54.727 ● INFO  worker.stderr: text after normalization: Beyond the glass, the hills were pale and distant. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:16:55.372 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:17:29.879 ● INFO  worker.stderr: torch.Size([1, 78336]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:17:30.093 ● INFO  worker.stderr: >> gpt_gen_time: 17.33 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:17:30.101 ● INFO  worker.stderr: >> s2mel_time: 16.22 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:17:30.101 ● INFO  worker.stderr: >> bigvgan_time: 1.57 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:17:30.101 ● INFO  worker.stderr: >> Total inference time: 35.45 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:17:30.101 ● INFO  worker.stderr: >> Generated audio length: 3.55 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:17:30.102 ● INFO  worker.stderr: >> RTF: 9.9790 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:17:30.102 ● INFO  worker.stderr: [synth req=01M26SKTKHDMT90V71XVKX7DVS-batch seg=01M26SKTNJYMWDCXYGAQESHYDR] phrase 5/11 tokens=25 beams=10 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:17:30.102 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:17:30.102 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.0, 0.0, 0.13, 0.0, 0.0, 0.195, 0.0, 0.325] lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:17:30.253 ● INFO  worker.stderr: text after normalization: Somewhere on the platform, a porter moved an old trolley, its wheels tapping over the gaps between the stones. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:17:30.574 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:18:36.556 ● INFO  worker.stderr: torch.Size([1, 139008]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:18:37.252 ● INFO  worker.stderr: >> gpt_gen_time: 30.36 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:18:37.252 ● INFO  worker.stderr: >> s2mel_time: 32.45 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:18:37.253 ● INFO  worker.stderr: >> bigvgan_time: 3.46 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:18:37.253 ● INFO  worker.stderr: >> Total inference time: 67.16 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:18:37.253 ● INFO  worker.stderr: >> Generated audio length: 6.30 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:18:37.253 ● INFO  worker.stderr: >> RTF: 10.6529 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:18:37.254 ● INFO  worker.stderr: [synth req=01M26SKTKHDMT90V71XVKX7DVS-batch seg=01M26SKTNJYMWDCXYGAQESHYDR] phrase 6/11 tokens=12 beams=10 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:18:37.254 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:18:37.254 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.0, 0.0, 0.13, 0.0, 0.0, 0.195, 0.0, 0.325] lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:18:37.356 ● INFO  worker.stderr: text after normalization: I listened until the sound disappeared around the corner. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:18:37.903 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:13.320 ● INFO  worker.stderr: torch.Size([1, 92416]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:13.662 ● INFO  worker.stderr: >> gpt_gen_time: 13.22 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:13.669 ● INFO  worker.stderr: >> s2mel_time: 20.31 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:13.670 ● INFO  worker.stderr: >> bigvgan_time: 2.41 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:13.670 ● INFO  worker.stderr: >> Total inference time: 36.41 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:13.670 ● INFO  worker.stderr: >> Generated audio length: 4.19 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:13.671 ● INFO  worker.stderr: >> RTF: 8.6870 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:13.671 ● INFO  worker.stderr: [synth req=01M26SKTKHDMT90V71XVKX7DVS-batch seg=01M26SKTNJYMWDCXYGAQESHYDR] phrase 7/11 tokens=17 beams=10 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:13.671 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:13.671 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.0, 0.0, 0.13, 0.0, 0.0, 0.195, 0.0, 0.325] lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:13.781 ● INFO  worker.stderr: text after normalization: My sister stood beside the doorway with a blue scarf folded over her arm. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:14.000 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:42.503 ● INFO  worker.stderr: torch.Size([1, 110848]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:42.772 ● INFO  worker.stderr: >> gpt_gen_time: 19.61 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:42.780 ● INFO  worker.stderr: >> s2mel_time: 8.41 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:42.780 ● INFO  worker.stderr: >> bigvgan_time: 0.69 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:42.780 ● INFO  worker.stderr: >> Total inference time: 29.11 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:42.780 ● INFO  worker.stderr: >> Generated audio length: 5.03 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:42.781 ● INFO  worker.stderr: >> RTF: 5.7905 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:42.781 ● INFO  worker.stderr: [synth req=01M26SKTKHDMT90V71XVKX7DVS-batch seg=01M26SKTNJYMWDCXYGAQESHYDR] phrase 8/11 tokens=22 beams=10 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:42.781 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:42.781 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.0, 0.0, 0.13, 0.0, 0.0, 0.195, 0.0, 0.325] lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:42.935 ● INFO  worker.stderr: text after normalization: She had promised that this journey would be simple, but neither of us believed that simple meant easy. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:19:43.046 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:20:19.785 ● INFO  worker.stderr: torch.Size([1, 130304]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:20:20.023 ● INFO  worker.stderr: >> gpt_gen_time: 24.67 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:20:20.031 ● INFO  worker.stderr: >> s2mel_time: 11.34 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:20:20.031 ● INFO  worker.stderr: >> bigvgan_time: 0.83 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:20:20.031 ● INFO  worker.stderr: >> Total inference time: 37.25 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:20:20.032 ● INFO  worker.stderr: >> Generated audio length: 5.91 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:20:20.032 ● INFO  worker.stderr: >> RTF: 6.3035 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:20:20.032 ● INFO  worker.stderr: [synth req=01M26SKTKHDMT90V71XVKX7DVS-batch seg=01M26SKTNJYMWDCXYGAQESHYDR] phrase 9/11 tokens=30 beams=10 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:20:20.032 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:20:20.033 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.0, 0.0, 0.13, 0.0, 0.0, 0.195, 0.0, 0.325] lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:20:20.230 ● INFO  worker.stderr: text after normalization: We had spent the previous evening sorting photographs, leaving the blurred ones in their envelopes and placing the clear ones carefully inside a small box. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:20:20.287 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:21:41.575 ● INFO  worker.stderr: torch.Size([1, 182272]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:21:42.654 ● INFO  worker.stderr: >> gpt_gen_time: 34.85 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:21:42.655 ● INFO  worker.stderr: >> s2mel_time: 40.35 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:21:42.655 ● INFO  worker.stderr: >> bigvgan_time: 6.12 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:21:42.655 ● INFO  worker.stderr: >> Total inference time: 82.63 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:21:42.656 ● INFO  worker.stderr: >> Generated audio length: 8.27 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:21:42.656 ● INFO  worker.stderr: >> RTF: 9.9960 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:21:42.656 ● INFO  worker.stderr: [synth req=01M26SKTKHDMT90V71XVKX7DVS-batch seg=01M26SKTNJYMWDCXYGAQESHYDR] phrase 10/11 tokens=24 beams=10 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:21:42.656 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:21:42.657 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.0, 0.0, 0.13, 0.0, 0.0, 0.195, 0.0, 0.325] lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:21:42.811 ● INFO  worker.stderr: text after normalization: There were pictures of summer gardens, unfinished birthday cakes, and a dog that always looked away from the camera. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:21:43.008 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:14.398 ● INFO  worker.stderr: torch.Size([1, 142592]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:14.913 ● INFO  worker.stderr: >> gpt_gen_time: 20.50 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:14.921 ● INFO  worker.stderr: >> s2mel_time: 9.34 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:14.921 ● INFO  worker.stderr: >> bigvgan_time: 1.74 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:14.922 ● INFO  worker.stderr: >> Total inference time: 32.26 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:14.922 ● INFO  worker.stderr: >> Generated audio length: 6.47 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:14.922 ● INFO  worker.stderr: >> RTF: 4.9883 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:14.923 ● INFO  worker.stderr: [synth req=01M26SKTKHDMT90V71XVKX7DVS-batch seg=01M26SKTNJYMWDCXYGAQESHYDR] phrase 11/11 tokens=11 beams=10 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:14.923 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:14.923 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.0, 0.0, 0.13, 0.0, 0.0, 0.195, 0.0, 0.325] lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:14.995 ● INFO  worker.stderr: text after normalization: Ordinary things had become difficult to put down. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:15.425 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:47.139 ● INFO  worker.stderr: torch.Size([1, 87040]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:47.374 ● INFO  worker.stderr: >> gpt_gen_time: 16.17 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:47.379 ● INFO  worker.stderr: >> s2mel_time: 14.90 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:47.379 ● INFO  worker.stderr: >> bigvgan_time: 1.06 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:47.379 ● INFO  worker.stderr: >> Total inference time: 32.46 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:47.380 ● INFO  worker.stderr: >> Generated audio length: 3.95 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:47.380 ● INFO  worker.stderr: >> RTF: 8.2231 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:47.385 ● INFO  worker.stderr: [synth req=01M26SKTKHDMT90V71XVKX7DVS-batch seg=01M26SKTNJYMWDCXYGAQESHYDR] assembled 11 phrases in 497.7s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:22:47.386 ● INFO  worker.progress: seg 1 60065ms lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=segment_completed
+02:23:11.731 ● INFO  worker.progress: seg 1 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=segment_started
+02:23:11.731 ● INFO  worker.stderr: [synth req=01M26T3RE41SB7EMKCBD74DDPA-batch seg=01M26T3RFF3K94QCXM0KX15S9Q] entered — text='The morning is quiet, and we are ready to begin.', speaker_audio='C:/Users/lazar/.nexus\\artifacts\\blobs\\fe\\fecb3f539a5e3ac5e2330fdc884586a0ff659789a33ff1f807f7174ddba2b90a', emotion_mode='none' lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:11.784 ● INFO  worker.stderr: [synth req=01M26T3RE41SB7EMKCBD74DDPA-batch seg=01M26T3RFF3K94QCXM0KX15S9Q] phrase 1/1 tokens=14 beams=5 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:11.784 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:11.829 ● INFO  worker.stderr: text after normalization: The morning is quiet, and we are ready to begin. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:11.889 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:16.205 ● INFO  worker.stderr: torch.Size([1, 77312]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:16.230 ● INFO  worker.stderr: >> gpt_gen_time: 2.69 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:16.230 ● INFO  worker.stderr: >> s2mel_time: 1.60 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:16.230 ● INFO  worker.stderr: >> bigvgan_time: 0.08 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:16.231 ● INFO  worker.stderr: >> Total inference time: 4.45 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:16.231 ● INFO  worker.stderr: >> Generated audio length: 3.51 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:16.231 ● INFO  worker.stderr: >> RTF: 1.2680 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:16.233 ● INFO  worker.stderr: [synth req=01M26T3RE41SB7EMKCBD74DDPA-batch seg=01M26T3RFF3K94QCXM0KX15S9Q] assembled 1 phrases in 4.5s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:16.233 ● INFO  worker.progress: seg 1 3506ms lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=segment_completed
+02:23:18.430 ● INFO  worker.progress: seg 1 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=segment_started
+02:23:18.430 ● INFO  worker.stderr: [synth req=01M26T3YZWRGZRMDJNDVXKZSM6-batch seg=01M26T3Z0TXHMKBG4H2XEGZT92] entered — text='I am glad you are here, and tomorrow feels full of promise.', speaker_audio='C:/Users/lazar/.nexus\\artifacts\\blobs\\fe\\fecb3f539a5e3ac5e2330fdc884586a0ff659789a33ff1f807f7174ddba2b90a', emotion_mode='qwen_template' lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:19.504 ● INFO  worker.stderr: 2026-09-11 02:23:19,504 INFO accelerate.utils.modeling We will use 90% of the memory on device 0 for storing the model, and 10% for the buffer to avoid OOM. You can set `max_memory` in to a higher value to use more memory (at your own risk). lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:23.309 ● INFO  worker.stderr: [synth req=01M26T3YZWRGZRMDJNDVXKZSM6-batch seg=01M26T3Z0TXHMKBG4H2XEGZT92] phrase 1/1 tokens=16 beams=5 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:23.310 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:23.310 ● INFO  worker.stderr: scaled emotion vectors to 0.65x: [0.585, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0325, 0.0325] lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:23.367 ● INFO  worker.stderr: text after normalization: I am glad you are here, and tomorrow feels full of promise. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:23.390 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:27.000 ● INFO  worker.stderr: torch.Size([1, 85248]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:27.020 ● INFO  worker.stderr: >> gpt_gen_time: 2.73 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:27.021 ● INFO  worker.stderr: >> s2mel_time: 0.81 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:27.021 ● INFO  worker.stderr: >> bigvgan_time: 0.09 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:27.021 ● INFO  worker.stderr: >> Total inference time: 3.71 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:27.021 ● INFO  worker.stderr: >> Generated audio length: 3.87 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:27.022 ● INFO  worker.stderr: >> RTF: 0.9598 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:27.024 ● INFO  worker.stderr: [synth req=01M26T3YZWRGZRMDJNDVXKZSM6-batch seg=01M26T3Z0TXHMKBG4H2XEGZT92] assembled 1 phrases in 8.6s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:27.024 ● INFO  worker.progress: seg 1 3866ms lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=segment_completed
+02:23:29.016 ● INFO  worker.progress: seg 1 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=segment_started
+02:23:29.016 ● INFO  worker.stderr: [synth req=01M26T49A8HPPKEXFH9BNG4TGW-batch seg=01M26T49BMVX9AXS64HHVTQPYC] entered — text='你好，很高兴见到你，祝你今天一切顺利。', speaker_audio='C:/Users/lazar/.nexus\\artifacts\\blobs\\fe\\fecb3f539a5e3ac5e2330fdc884586a0ff659789a33ff1f807f7174ddba2b90a', emotion_mode='none' lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:29.022 ● INFO  worker.stderr: [synth req=01M26T49A8HPPKEXFH9BNG4TGW-batch seg=01M26T49BMVX9AXS64HHVTQPYC] phrase 1/1 tokens=22 beams=5 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:29.022 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:29.022 ● INFO  worker.stderr: text after normalization: 你好,很高兴见到你,祝你今天一切顺利. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:29.043 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:32.792 ● INFO  worker.stderr: torch.Size([1, 92416]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:32.813 ● INFO  worker.stderr: >> gpt_gen_time: 2.80 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:32.813 ● INFO  worker.stderr: >> s2mel_time: 0.86 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:32.813 ● INFO  worker.stderr: >> bigvgan_time: 0.10 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:32.814 ● INFO  worker.stderr: >> Total inference time: 3.79 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:32.814 ● INFO  worker.stderr: >> Generated audio length: 4.19 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:32.814 ● INFO  worker.stderr: >> RTF: 0.9044 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:32.817 ● INFO  worker.stderr: [synth req=01M26T49A8HPPKEXFH9BNG4TGW-batch seg=01M26T49BMVX9AXS64HHVTQPYC] assembled 1 phrases in 3.8s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:32.817 ● INFO  worker.progress: seg 1 4191ms lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=segment_completed
+02:23:51.896 ● INFO  worker.progress: seg 1 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=segment_started
+02:23:51.896 ● INFO  worker.stderr: [synth req=01M26T4ZN9DPX49Q9DX1SZTGA7-batch seg=01M26T4ZPKFE7PRSWJ9W5BWC1K] entered — text='Your familiar voice brings a little comfort to this quiet afternoon.', speaker_audio='C:/Users/lazar/.nexus\\artifacts\\blobs\\fe\\fecb3f539a5e3ac5e2330fdc884586a0ff659789a33ff1f807f7174ddba2b90a', emotion_mode='audio_ref' lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:51.969 ● INFO  worker.stderr: [synth req=01M26T4ZN9DPX49Q9DX1SZTGA7-batch seg=01M26T4ZPKFE7PRSWJ9W5BWC1K] phrase 1/1 tokens=14 beams=5 family=indextts-2-5 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:51.970 ● INFO  worker.stderr: >> starting inference... lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:52.047 ● INFO  worker.stderr: text after normalization: Your familiar voice brings a little comfort to this quiet afternoon. lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:52.067 ● INFO  worker.stderr: Use the specified emotion vector lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:56.193 ● INFO  worker.stderr: torch.Size([1, 105472]) lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:56.218 ● INFO  worker.stderr: >> gpt_gen_time: 3.15 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:56.218 ● INFO  worker.stderr: >> s2mel_time: 0.89 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:56.218 ● INFO  worker.stderr: >> bigvgan_time: 0.11 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:56.218 ● INFO  worker.stderr: >> Total inference time: 4.25 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:56.219 ● INFO  worker.stderr: >> Generated audio length: 4.78 seconds lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:56.219 ● INFO  worker.stderr: >> RTF: 0.8881 lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:56.221 ● INFO  worker.stderr: [synth req=01M26T4ZN9DPX49Q9DX1SZTGA7-batch seg=01M26T4ZPKFE7PRSWJ9W5BWC1K] assembled 1 phrases in 4.3s lease_id=01M26SEGSSB5W0KYRYB8BR9J3F
+02:23:56.221 ● INFO  worker.progress: seg 1 4783ms lease_id=01M26SEGSSB5W0KYRYB8BR9J3F method=segment_completed

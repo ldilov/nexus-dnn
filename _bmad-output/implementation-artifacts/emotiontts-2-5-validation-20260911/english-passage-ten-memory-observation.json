@@ -1,0 +1,14 @@
+[
+  {
+    "Timestamp": "2026-09-11T02:18:13.5543592+03:00",
+    "InstanceName": "pid_13040_luid_0x00000000_0x000144b8_phys_0",
+    "Path": "\\\\lazar\\gpu process memory(pid_13040_luid_0x00000000_0x000144b8_phys_0)\\dedicated usage",
+    "CookedValue": 6473912320.0
+  },
+  {
+    "Timestamp": "2026-09-11T02:18:13.5543592+03:00",
+    "InstanceName": "pid_13040_luid_0x00000000_0x000144b8_phys_0",
+    "Path": "\\\\lazar\\gpu process memory(pid_13040_luid_0x00000000_0x000144b8_phys_0)\\shared usage",
+    "CookedValue": 316669952.0
+  }
+]

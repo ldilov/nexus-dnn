@@ -1,0 +1,97 @@
+{
+  "data": {
+    "steps": [
+      {
+        "id": "python",
+        "type": "runtime",
+        "requires": [],
+        "status": "ok",
+        "satisfied": true,
+        "artifact": {
+          "path": "C:/Users/lazar/.nexus\\extensions\\nexus.audio.emotiontts\\runtime\\python",
+          "bytes_placed": 91648,
+          "summary": "python 3.11.13 (cpu)"
+        },
+        "last_error": null,
+        "progress": null,
+        "estimated_remaining_bytes": 0
+      },
+      {
+        "id": "ffmpeg",
+        "type": "system_binary",
+        "requires": [],
+        "status": "ok",
+        "satisfied": true,
+        "artifact": {
+          "path": "c:\\programdata\\chocolatey\\bin\\ffmpeg.exe",
+          "bytes_placed": 0,
+          "summary": "ffmpeg >=4.0 (system path)"
+        },
+        "last_error": null,
+        "progress": null,
+        "estimated_remaining_bytes": 0
+      },
+      {
+        "id": "pkgs",
+        "type": "package_set",
+        "requires": [
+          "python"
+        ],
+        "status": "ok",
+        "satisfied": true,
+        "artifact": {
+          "path": "C:/Users/lazar/.nexus\\extensions\\nexus.audio.emotiontts\\runtime\\packages\\.venv",
+          "bytes_placed": 4059255383,
+          "summary": "uv venv synced from worker/pyproject.toml"
+        },
+        "last_error": null,
+        "progress": null,
+        "estimated_remaining_bytes": 0
+      },
+      {
+        "id": "models",
+        "type": "model_artifact",
+        "requires": [
+          "python"
+        ],
+        "status": "ok",
+        "satisfied": true,
+        "artifact": {
+          "path": "C:/Users/lazar/.nexus\\host-models\\blobs\\model-store-downloads\\01a05980-de07-7831-b2cc-08bc87c4c65c\\wav2vec2bert_stats.pt",
+          "bytes_placed": 0,
+          "summary": "model huggingface:IndexTeam/IndexTTS-2 (default)"
+        },
+        "last_error": null,
+        "progress": null,
+        "estimated_remaining_bytes": 0
+      },
+      {
+        "id": "validate",
+        "type": "validation",
+        "requires": [
+          "python",
+          "pkgs",
+          "ffmpeg",
+          "models"
+        ],
+        "status": "ok",
+        "satisfied": true,
+        "artifact": {
+          "path": "C:/Users/lazar/.nexus\\extensions\\nexus.audio.emotiontts\\.dep-installer/validation.ok",
+          "bytes_placed": 0,
+          "summary": "previous handshake validated"
+        },
+        "last_error": null,
+        "progress": null,
+        "estimated_remaining_bytes": 0
+      }
+    ],
+    "all_satisfied": true,
+    "total_remaining_bytes": 0,
+    "install_active": false,
+    "install_resumable": false
+  },
+  "meta": {
+    "timestamp": "2026-09-10T22:23:01.838715400+00:00"
+  }
+}

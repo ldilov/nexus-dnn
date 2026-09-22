@@ -1,0 +1,840 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>NexuDNN — Design System</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="stylesheet" href="tokens/fonts.css" />
+<link rel="stylesheet" href="styles.css" />
+<style>
+  /* ─── Docs chrome ─────────────────────────────────────────────── */
+  body { min-height: 100vh; }
+  .ds {
+    max-width: 1180px; margin: 0 auto;
+    padding: var(--d-7) var(--d-6) var(--d-9);
+    position: relative;
+  }
+  .ds::before {
+    content: ""; position: fixed; inset: -120px auto auto -120px;
+    width: 480px; height: 480px;
+    background: radial-gradient(circle, var(--accent-glow) 0%, transparent 60%);
+    filter: blur(60px); pointer-events: none; opacity: 0.5;
+  }
+  .ds-head { display: flex; align-items: center; gap: var(--d-4); margin-bottom: var(--d-5); position: relative; }
+  .ds-mark {
+    width: 40px; height: 40px; display: grid; place-items: center;
+    background: var(--surface-floor); border-radius: var(--r-md); flex-shrink: 0;
+  }
+  .ds-head__text { flex: 1; }
+  .ds-head__title { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+  .ds-head__sub { font-family: var(--font-mono); font-size: 11px; color: var(--on-surface-variant); margin-top: 2px; }
+
+  /* tab bar */
+  .ds-tabs {
+    position: sticky; top: 0; z-index: 50;
+    display: flex; gap: 2px; flex-wrap: wrap;
+    padding: var(--d-2) 0;
+    margin-bottom: var(--d-7);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgba(70, 72, 74, 0.25);
+  }
+  .ds-tab {
+    height: 34px; padding: 0 14px;
+    background: transparent; border: none; border-radius: var(--r-sm);
+    color: var(--on-surface-variant);
+    font-family: var(--font-ui); font-size: 12.5px; font-weight: 500;
+    cursor: pointer; transition: color var(--dur-fast), background var(--dur-fast);
+  }
+  .ds-tab:hover { color: var(--on-surface); background: rgba(255,255,255,0.04); }
+  .ds-tab.is-active { color: var(--accent); background: rgba(186, 158, 255, 0.1); }
+
+  .ds-panel { display: none; flex-direction: column; gap: var(--d-7); position: relative; }
+  .ds-panel.is-active { display: flex; }
+
+  /* spec rows: label rail + demo area + code hint */
+  .spec { display: grid; grid-template-columns: 180px 1fr; gap: var(--d-5); align-items: start; padding: var(--d-4) 0; border-top: 1px solid rgba(70,72,74,0.16); }
+  .spec:first-of-type { border-top: none; }
+  .spec__label { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }
+  .spec__name { font-size: 13px; font-weight: 600; color: var(--on-surface); }
+  .spec__code { font-family: var(--font-mono); font-size: 10px; color: var(--on-surface-muted); word-break: break-word; line-height: 1.6; }
+  .spec__demo { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; min-width: 0; }
+  .spec__demo--col { flex-direction: column; align-items: stretch; }
+  .spec__note { width: 100%; font-size: 11.5px; color: var(--on-surface-muted); }
+
+  .ds-intro { font-size: 14px; line-height: 1.65; color: var(--on-surface-variant); max-width: 70ch; margin: 0; text-wrap: pretty; }
+  .ds-intro b { color: var(--on-surface); font-weight: 600; }
+
+  /* swatches */
+  .sw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; width: 100%; }
+  .sw { border-radius: var(--r-md); padding: 10px 12px; background: var(--surface-low); display: flex; flex-direction: column; gap: 14px; }
+  .sw__chip { width: 100%; height: 36px; border-radius: var(--r-sm); }
+  .sw__name { font-size: 11.5px; font-weight: 600; }
+  .sw__hex { font-family: var(--font-mono); font-size: 9.5px; color: var(--on-surface-muted); }
+  .sw__duty { font-size: 9.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+
+  .tier-row { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; width: 100%; }
+  .tier { height: 68px; border-radius: var(--r-sm); border: 1px solid rgba(70,72,74,0.25); padding: 8px; display: flex; flex-direction: column; justify-content: flex-end; }
+  .tier b { font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--on-surface-variant); font-weight: 600; }
+  .tier span { font-family: var(--font-mono); font-size: 9px; color: var(--on-surface-muted); }
+
+  .rule-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: var(--gap-card); }
+  .rule {
+    display: flex; gap: var(--d-3); padding: var(--d-4);
+    background: var(--surface-low); border-radius: var(--r-md);
+    font-size: 12.5px; line-height: 1.55; color: var(--on-surface-variant);
+  }
+  .rule b { color: var(--on-surface); display: block; margin-bottom: 2px; }
+  .rule__num { font-family: var(--font-mono); font-size: 11px; color: var(--accent); flex-shrink: 0; padding-top: 1px; }
+
+  .type-spec { display: flex; flex-direction: column; gap: 2px; width: 100%; }
+  .icon-cell { width: 40px; height: 40px; display: grid; place-items: center; background: var(--surface-low); border-radius: var(--r-md); color: var(--on-surface-variant); }
+  .well { background: var(--surface-floor); border-radius: var(--r-md); padding: 12px 14px; width: 100%; display: flex; flex-direction: column; gap: 6px; }
+
+  .density-bars { display: flex; align-items: flex-end; gap: 10px; }
+  .density-bars .b { background: rgba(186,158,255,0.35); border-radius: 2px; height: 14px; position: relative; }
+  .density-bars .b i { position: absolute; top: -13px; left: 0; font-style: normal; font-family: var(--font-mono); font-size: 8.5px; color: var(--on-surface-muted); }
+
+  .radius-demo { background: var(--surface-high); border: 1px solid rgba(186,158,255,0.25); width: 86px; height: 60px; display: grid; place-items: center; }
+  .radius-demo span { font-family: var(--font-mono); font-size: 9px; color: var(--on-surface-variant); text-align: center; line-height: 1.5; }
+
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap-card); width: 100%; align-items: start; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--gap-card); width: 100%; align-items: stretch; }
+
+  .ds-foot {
+    margin-top: var(--d-8); padding-top: var(--d-4);
+    border-top: 1px solid rgba(70,72,74,0.2);
+    font-family: var(--font-mono); font-size: 10.5px; color: var(--on-surface-muted);
+    display: flex; gap: var(--d-4); flex-wrap: wrap;
+  }
+  .ds-foot a { color: var(--accent); text-decoration: none; }
+</style>
+</head>
+<body data-accent="primary" data-density="cozy" data-card="flat">
+
+<div class="ds">
+  <div class="ds-head">
+    <div class="ds-mark">
+      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 20 L4 4 L8 4 L20 16 L20 4" fill="none" stroke="#ba9eff" stroke-width="2.4" stroke-linecap="square"></path><circle cx="20" cy="20" r="2.4" fill="#ff8439"></circle></svg>
+    </div>
+    <div class="ds-head__text">
+      <div class="ds-head__title">NexuDNN Design System</div>
+      <div class="ds-head__sub">SPECTRAL GRAPHITE · DARK-ONLY · v1.0</div>
+    </div>
+    <a class="btn btn-primary btn--md" href="ui_kits/nexudnn/index.html"><span class="material-symbols-outlined">play_arrow</span>Open app click-through</a>
+  </div>
+
+  <nav class="ds-tabs" id="tabs">
+    <button class="ds-tab" data-tab="overview">Overview</button>
+    <button class="ds-tab" data-tab="colors">Colors</button>
+    <button class="ds-tab" data-tab="type">Typography</button>
+    <button class="ds-tab" data-tab="layout">Layout &amp; Motion</button>
+    <button class="ds-tab" data-tab="core">Core components</button>
+    <button class="ds-tab" data-tab="forms">Forms</button>
+    <button class="ds-tab" data-tab="feedback">Feedback</button>
+    <button class="ds-tab" data-tab="composite">Composite</button>
+    <button class="ds-tab" data-tab="shell">Shell</button>
+  </nav>
+
+  <!-- ════════════════════ OVERVIEW ════════════════════ -->
+  <section class="ds-panel" data-panel="overview">
+    <div class="section">
+      <div class="section__head"><span class="section__num mono">01</span><h2 class="section__title">Spectral Graphite</h2></div>
+      <p class="ds-intro"><b>NexuDNN</b> is a local-first AI runtime. Its design language is a near-black graphite stage where <b>one violet accent does all the talking</b>: regions separate by tonal shift instead of borders, machine text is sacred mono, and page titles are oversized and editorial. Dark only, by design.</p>
+      <p class="ds-intro">Every value on this page is a CSS custom property from <span class="mono" style="font-size:12px">styles.css</span>. Never hard-code a hex or a px — consume the token.</p>
+    </div>
+    <div class="section">
+      <div class="section__head"><span class="section__num mono">02</span><h2 class="section__title">Hard rules</h2></div>
+      <div class="rule-grid">
+        <div class="rule"><span class="rule__num">G1</span><div><b>No borders for sectioning</b>Tonal surfaces (--surface-low on --surface) do the work. 1px hairlines only divide rows inside a card.</div></div>
+        <div class="rule"><span class="rule__num">G2</span><div><b>Accent through --accent</b>The body carries data-accent; never hard-code #ba9eff.</div></div>
+        <div class="rule"><span class="rule__num">G3</span><div><b>Spacing through --d-*</b>The density scale retunes under data-density="compact | cozy | spacious".</div></div>
+        <div class="rule"><span class="rule__num">G5</span><div><b>Machine text is mono</b>IDs, hashes, versions, counts, timestamps → JetBrains Mono, tabular figures.</div></div>
+        <div class="rule"><span class="rule__num">G8</span><div><b>Glass floats only</b>Blur + translucency for dropdowns, inspectors, toasts — never page chrome.</div></div>
+        <div class="rule"><span class="rule__num">G9</span><div><b>Palette duties</b>Violet = selection &amp; navigation. Indigo = AI affordances only. Magma = user write-actions only.</div></div>
+        <div class="rule"><span class="rule__num">G10</span><div><b>Status on chips &amp; dots</b>Green/red live on 6px dots and chips — never card edges or backgrounds.</div></div>
+        <div class="rule"><span class="rule__num">G7</span><div><b>Keep the asymmetry</b>The sidebar starts below the viewport top; inspectors overlap content. Don't tidy it.</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════════════════════ COLORS ════════════════════ -->
+  <section class="ds-panel" data-panel="colors">
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Spectral triad</span><span class="spec__code">--primary · --secondary · --tertiary</span></div>
+      <div class="spec__demo">
+        <div class="sw-grid">
+          <div class="sw"><div class="sw__chip" style="background:var(--primary);box-shadow:0 0 18px rgba(132,85,239,0.4)"></div><div><div class="sw__name">primary <span class="sw__hex">#BA9EFF</span></div><div class="sw__duty" style="color:var(--primary)">Selection · focus · nav</div></div></div>
+          <div class="sw"><div class="sw__chip" style="background:var(--secondary);box-shadow:0 0 18px rgba(96,99,238,0.4)"></div><div><div class="sw__name">secondary <span class="sw__hex">#9093FF</span></div><div class="sw__duty" style="color:var(--secondary)">AI / LLM only</div></div></div>
+          <div class="sw"><div class="sw__chip" style="background:var(--tertiary);box-shadow:0 0 18px rgba(253,118,26,0.35)"></div><div><div class="sw__name">tertiary <span class="sw__hex">#FF8439</span></div><div class="sw__duty" style="color:var(--tertiary)">Write · manual input</div></div></div>
+          <div class="sw"><div class="sw__chip" style="background:var(--acid-green)"></div><div><div class="sw__name">acid-green <span class="sw__hex">#22C55E</span></div><div class="sw__duty" style="color:var(--acid-green)">Live / healthy</div></div></div>
+          <div class="sw"><div class="sw__chip" style="background:var(--warning)"></div><div><div class="sw__name">warning <span class="sw__hex">#F59E0B</span></div><div class="sw__duty" style="color:var(--warning)">Paused · downloads</div></div></div>
+          <div class="sw"><div class="sw__chip" style="background:var(--error)"></div><div><div class="sw__name">error <span class="sw__hex">#FF6E84</span></div><div class="sw__duty" style="color:var(--error)">Failed</div></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Surface tiers</span><span class="spec__code">--surface-floor … --surface-bright</span></div>
+      <div class="spec__demo spec__demo--col">
+        <div class="tier-row">
+          <div class="tier" style="background:var(--surface-floor)"><b>floor</b><span>#000000</span></div>
+          <div class="tier" style="background:var(--surface)"><b>surface</b><span>#0C0E10</span></div>
+          <div class="tier" style="background:var(--surface-low)"><b>low</b><span>#111416</span></div>
+          <div class="tier" style="background:var(--surface-default)"><b>default</b><span>#171A1C</span></div>
+          <div class="tier" style="background:var(--surface-high)"><b>high</b><span>#1D2023</span></div>
+          <div class="tier" style="background:var(--surface-highest)"><b>highest</b><span>#232629</span></div>
+          <div class="tier" style="background:var(--surface-bright)"><b>bright</b><span>#292C30</span></div>
+        </div>
+        <span class="spec__note">Wells (terminals, recessed inputs) on <span class="mono">floor</span> · cards on <span class="mono">low</span> · hover <span class="mono">high</span> · active <span class="mono">highest</span></span>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Ink</span><span class="spec__code">--on-surface(-variant/-muted) · --outline(-variant)</span></div>
+      <div class="spec__demo">
+        <span style="color:var(--on-surface);font-weight:500">Aa on-surface</span>
+        <span style="color:var(--on-surface-variant)">Aa variant</span>
+        <span style="color:var(--on-surface-muted)">Aa muted</span>
+        <span style="color:var(--outline)">Aa outline</span>
+        <span style="color:var(--outline-variant)">Aa outline-variant</span>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Modality hues</span><span class="spec__code">--mod-image … --mod-system</span></div>
+      <div class="spec__demo">
+        <span class="cap-chip" style="color:var(--mod-image)">image</span>
+        <span class="cap-chip" style="color:var(--mod-video)">video</span>
+        <span class="cap-chip" style="color:var(--mod-audio)">audio</span>
+        <span class="cap-chip" style="color:var(--mod-text)">text</span>
+        <span class="cap-chip" style="color:var(--mod-model)">model</span>
+        <span class="cap-chip" style="color:var(--mod-system)">system</span>
+        <span class="spec__note">Node graphs, registry chips, run states. Neon palette (--neon-*) is decorative-only: graph edges, pulses.</span>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Accent modes</span><span class="spec__code">body[data-accent="primary | secondary | tertiary"]</span></div>
+      <div class="spec__demo">
+        <div class="grid-3">
+          <div data-accent="primary" style="background:var(--surface-low);border-radius:var(--r-md);padding:12px;display:flex;gap:8px;align-items:center"><button class="btn btn-primary btn--sm">Deploy</button><span class="chip accent"><span class="chip-dot"></span>active</span><span class="spec__code" style="margin-left:auto">primary</span></div>
+          <div data-accent="secondary" style="background:var(--surface-low);border-radius:var(--r-md);padding:12px;display:flex;gap:8px;align-items:center"><button class="btn btn-primary btn--sm" style="color:#080079">Suggest</button><span class="chip accent"><span class="chip-dot"></span>active</span><span class="spec__code" style="margin-left:auto">secondary</span></div>
+          <div data-accent="tertiary" style="background:var(--surface-low);border-radius:var(--r-md);padding:12px;display:flex;gap:8px;align-items:center"><button class="btn btn-primary btn--sm" style="color:#471a00">Commit</button><span class="chip accent"><span class="chip-dot"></span>active</span><span class="spec__code" style="margin-left:auto">tertiary</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════════════════════ TYPOGRAPHY ════════════════════ -->
+  <section class="ds-panel" data-panel="type">
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Hero display</span><span class="spec__code">.hero__title · Inter 600 · clamp(34→58px) · −0.02em</span></div>
+      <div class="spec__demo spec__demo--col">
+        <span class="eyebrow mono">OPERATOR SURFACE · CAPABILITY REGISTRY</span>
+        <h1 class="hero__title" style="font-size:44px">Extensions <span class="hero__accent">5 active</span></h1>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Body scale</span><span class="spec__code">--text-caption … --text-heading-lg</span></div>
+      <div class="spec__demo spec__demo--col" style="gap:6px">
+        <div class="type-spec"><span style="font-size:24px;font-weight:600;letter-spacing:-0.01em">Section heading large — 24</span></div>
+        <div class="type-spec"><span style="font-size:20px;font-weight:500">Section heading — 20</span></div>
+        <div class="type-spec"><span style="font-size:16px;font-weight:500">Card title — 16</span></div>
+        <div class="type-spec"><span style="font-size:14px">Primary body, descriptions and prose — 14</span></div>
+        <div class="type-spec"><span style="font-size:13px;color:var(--on-surface-variant)">Default UI body, secondary ink — 13</span></div>
+        <div class="type-spec"><span style="font-size:11px;color:var(--on-surface-variant)">Captions, hints, footnotes — 11</span></div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Machine text</span><span class="spec__code">.mono · JetBrains Mono · tabular-nums</span></div>
+      <div class="spec__demo spec__demo--col">
+        <div class="well mono" style="font-size:12px">
+          <span><span style="color:var(--on-surface)">nexus.video.svi2-pro</span> <span class="muted">v0.2.0</span> <span class="accent-text">2 blueprints</span></span>
+          <span class="muted">local-chat-683179968513448c92ffb10096974235</span>
+          <span><span style="color:var(--on-surface)">RUNS 0 · UPDATED 5/6/2026, 10:39:24 PM</span> <span style="color:var(--acid-green)">READY</span></span>
+        </div>
+        <span class="spec__note">IDs, hashes, versions, counts, timestamps, file names, capability strings — always mono. Empty values are an em-dash —, never "N/A".</span>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Eyebrows</span><span class="spec__code">.eyebrow · .eyebrow-mini · .label-eyebrow · 0.18em tracking</span></div>
+      <div class="spec__demo spec__demo--col" style="gap:8px">
+        <span class="eyebrow mono">AUTHORING SURFACE · MODULE CATALOG</span>
+        <span class="eyebrow-mini">PEAK MEMORY</span>
+        <span class="label-eyebrow">SETUP REQUIRED</span>
+        <span style="display:flex;align-items:baseline;gap:14px"><span class="section__num mono">01</span><span class="section__title">Featured recipes</span></span>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Iconography</span><span class="spec__code">.material-symbols-outlined · ligature font · FILL 0, wght 400</span></div>
+      <div class="spec__demo">
+        <span class="icon-cell"><span class="material-symbols-outlined">home</span></span>
+        <span class="icon-cell"><span class="material-symbols-outlined">apps</span></span>
+        <span class="icon-cell"><span class="material-symbols-outlined">rocket_launch</span></span>
+        <span class="icon-cell"><span class="material-symbols-outlined">memory</span></span>
+        <span class="icon-cell"><span class="material-symbols-outlined">extension</span></span>
+        <span class="icon-cell"><span class="material-symbols-outlined">settings</span></span>
+        <span class="icon-cell"><span class="material-symbols-outlined">search</span></span>
+        <span class="icon-cell"><span class="material-symbols-outlined">download</span></span>
+        <span class="icon-cell"><span class="material-symbols-outlined">folder_open</span></span>
+        <span class="spec__note">Material Symbols Outlined exclusively — no SVG icons, no emoji. Mono monogram tiles ("LL", "SP") identify modules.</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════════════════════ LAYOUT & MOTION ════════════════════ -->
+  <section class="ds-panel" data-panel="layout">
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Density scale</span><span class="spec__code">--d-1 … --d-9 · body[data-density]</span></div>
+      <div class="spec__demo spec__demo--col" style="gap:18px">
+        <div class="density-bars" data-density="compact"><span class="spec__code" style="width:90px">compact</span><span class="b" style="width:var(--d-2)"><i>d2</i></span><span class="b" style="width:var(--d-4)"><i>d4</i></span><span class="b" style="width:var(--d-6)"><i>d6</i></span><span class="b" style="width:var(--d-7)"><i>d7</i></span><span class="b" style="width:var(--d-8)"><i>d8</i></span><span class="b" style="width:var(--d-9)"><i>d9</i></span></div>
+        <div class="density-bars" data-density="cozy"><span class="spec__code" style="width:90px">cozy ·default</span><span class="b" style="width:var(--d-2)"><i>d2</i></span><span class="b" style="width:var(--d-4)"><i>d4</i></span><span class="b" style="width:var(--d-6)"><i>d6</i></span><span class="b" style="width:var(--d-7)"><i>d7</i></span><span class="b" style="width:var(--d-8)"><i>d8</i></span><span class="b" style="width:var(--d-9)"><i>d9</i></span></div>
+        <div class="density-bars" data-density="spacious"><span class="spec__code" style="width:90px">spacious</span><span class="b" style="width:var(--d-2)"><i>d2</i></span><span class="b" style="width:var(--d-4)"><i>d4</i></span><span class="b" style="width:var(--d-6)"><i>d6</i></span><span class="b" style="width:var(--d-7)"><i>d7</i></span><span class="b" style="width:var(--d-8)"><i>d8</i></span><span class="b" style="width:var(--d-9)"><i>d9</i></span></div>
+        <span class="spec__note">pad-card 16/22/32 · pad-section 22/28/44 · row-h 44/52/64 · gap-card 10/14/20</span>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Radii</span><span class="spec__code">--r-xs 4 · --r-sm 6 · --r-md 10 · --r-lg 14 · --r-xl 20 · --r-pill</span></div>
+      <div class="spec__demo">
+        <div class="radius-demo" style="border-radius:var(--r-xs)"><span>xs<br>4</span></div>
+        <div class="radius-demo" style="border-radius:var(--r-sm)"><span>sm<br>controls</span></div>
+        <div class="radius-demo" style="border-radius:var(--r-md)"><span>md<br>tiles</span></div>
+        <div class="radius-demo" style="border-radius:var(--r-lg)"><span>lg<br>cards</span></div>
+        <div class="radius-demo" style="border-radius:var(--r-xl)"><span>xl<br>panels</span></div>
+        <div class="radius-demo" style="border-radius:var(--r-pill);width:110px;height:34px"><span>pill</span></div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Cards &amp; elevation</span><span class="spec__code">.surface-card · body[data-card="flat | glass | elevated"]</span></div>
+      <div class="spec__demo">
+        <div class="grid-3">
+          <div style="padding:14px;border-radius:var(--r-lg);background:var(--surface-low)"><b style="font-size:13px">Flat</b><div class="spec__code">default — tonal lift only</div></div>
+          <div style="padding:14px;border-radius:var(--r-lg);background:rgba(29,32,35,0.62);border:1px solid rgba(186,158,255,0.08);box-shadow:var(--shadow-sm);backdrop-filter:blur(20px) saturate(1.2)"><b style="font-size:13px">Glass</b><div class="spec__code">floating over content only</div></div>
+          <div style="padding:14px;border-radius:var(--r-lg);background:var(--surface-high);border:1px solid rgba(70,72,74,0.22);box-shadow:var(--shadow-md)"><b style="font-size:13px">Elevated</b><div class="spec__code">shadow-sm / md / lg</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Motion</span><span class="spec__code">--dur-instant 100 → --dur-slower 600 · --ease-default / spring / exit</span></div>
+      <div class="spec__demo">
+        <span class="cap-chip">instant · hovers</span>
+        <span class="cap-chip">fast · color</span>
+        <span class="cap-chip">normal · transforms</span>
+        <span class="cap-chip">slow · progress</span>
+        <span class="cap-chip">slower · page enters</span>
+        <span style="display:inline-flex;align-items:center;gap:8px;font-family:var(--font-mono);font-size:10.5px;color:var(--on-surface-variant)"><i class="pulse" style="width:8px;height:8px;border-radius:999px;background:var(--acid-green);box-shadow:0 0 8px rgba(34,197,94,0.7);display:inline-block"></i>pulseDot 1.5s — the only legal infinite loop</span>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Atmosphere</span><span class="spec__code">fixed radial --accent-glow blob · blur(60px) · upper-left</span></div>
+      <div class="spec__demo spec__demo--col">
+        <div style="position:relative;height:120px;border-radius:var(--r-lg);background:var(--surface);overflow:hidden;border:1px solid rgba(70,72,74,0.2)">
+          <div style="position:absolute;inset:-70px auto auto -70px;width:260px;height:260px;background:radial-gradient(circle,var(--accent-glow) 0%,transparent 60%);filter:blur(40px);opacity:0.7"></div>
+          <div style="position:relative;padding:18px;font-size:12px;color:var(--on-surface-variant);max-width:46ch">One glow makes the dark feel powered-on. No other page-level gradients, textures, or images.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════════════════════ CORE COMPONENTS ════════════════════ -->
+  <section class="ds-panel" data-panel="core">
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Button</span><span class="spec__code">.btn .btn-primary | -secondary | -ghost | -tertiary | -danger</span></div>
+      <div class="spec__demo">
+        <button class="btn btn-primary"><span class="material-symbols-outlined">rocket_launch</span>Deploy Instance</button>
+        <button class="btn btn-secondary">View Blueprint</button>
+        <button class="btn btn-ghost">Cancel</button>
+        <button class="btn btn-tertiary"><span class="material-symbols-outlined">download</span>Install all</button>
+        <button class="btn btn-danger">Uninstall</button>
+        <span class="spec__note">One primary per view. Magma (tertiary) strictly for user write-actions. Danger is a ghost that warms to error on hover.</span>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Button sizes &amp; states</span><span class="spec__code">.btn--sm 28 · .btn--md 32 · lg 40 · :disabled · .is-loading</span></div>
+      <div class="spec__demo">
+        <button class="btn btn-primary">Large</button>
+        <button class="btn btn-primary btn--md">Medium</button>
+        <button class="btn btn-primary btn--sm">Small</button>
+        <button class="btn btn-primary btn--md" disabled>Disabled</button>
+        <button class="btn btn-secondary btn--md is-loading"><span class="material-symbols-outlined">progress_activity</span>Validating</button>
+        <button class="btn btn-primary btn--sm">Open<span class="material-symbols-outlined">arrow_forward</span></button>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Icon button</span><span class="spec__code">.icon-btn · .icon-btn--outlined · .is-active</span></div>
+      <div class="spec__demo">
+        <button class="icon-btn" title="Settings"><span class="material-symbols-outlined">settings</span></button>
+        <button class="icon-btn" title="Folder"><span class="material-symbols-outlined">folder_open</span></button>
+        <button class="icon-btn icon-btn--outlined" title="Tweaks"><span class="material-symbols-outlined">tune</span></button>
+        <button class="icon-btn icon-btn--outlined" title="Notifications" style="position:relative"><span class="material-symbols-outlined">notifications</span><span style="position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:999px;background:var(--tertiary);box-shadow:0 0 6px rgba(255,132,57,0.6)"></span></button>
+        <button class="icon-btn is-active" title="Grid"><span class="material-symbols-outlined">grid_view</span></button>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Segmented control</span><span class="spec__code">.seg › .seg__btn.is-active · .seg--mini</span></div>
+      <div class="spec__demo">
+        <div class="seg"><button class="seg__btn is-active">All</button><button class="seg__btn">Extensions</button><button class="seg__btn">User</button></div>
+        <div class="seg seg--mini"><button class="seg__btn is-active"><span class="material-symbols-outlined">grid_view</span></button><button class="seg__btn"><span class="material-symbols-outlined">view_list</span></button></div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Toggle &amp; checkbox</span><span class="spec__code">.switch · .check · .xg-toggle (card footer)</span></div>
+      <div class="spec__demo">
+        <label class="switch"><input type="checkbox" checked><span class="switch__track"></span><span class="switch__label">Show unsupported</span></label>
+        <label class="switch"><input type="checkbox"><span class="switch__track"></span><span class="switch__label">Off</span></label>
+        <label class="check"><input type="checkbox" checked><span class="check__box"><span class="material-symbols-outlined">check</span></span><span class="check__label">Quick mode</span></label>
+        <button class="xg-toggle is-on"><span class="xg-toggle__knob"></span></button>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Status chips</span><span class="spec__code">.chip.live | .idle | .warn | .error | .accent | .ai</span></div>
+      <div class="spec__demo">
+        <span class="chip live"><span class="chip-dot"></span>Host online</span>
+        <span class="chip idle"><span class="chip-dot"></span>saved</span>
+        <span class="chip warn"><span class="chip-dot"></span>3 missing</span>
+        <span class="chip error"><span class="chip-dot"></span>Failed</span>
+        <span class="chip accent"><span class="chip-dot pulse"></span>Running</span>
+        <span class="chip ai">AI suggested</span>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Tags &amp; badges</span><span class="spec__code">.cap-chip(--accent/--ghost) · .cat-badge(--core/--manual/--ai) · .ready-tag · .kbd</span></div>
+      <div class="spec__demo">
+        <span class="cap-chip">FILESYSTEM.READ</span>
+        <span class="cap-chip cap-chip--accent">PYTORCH_BIN</span>
+        <span class="cap-chip cap-chip--ghost">UNAVAILABLE IN THIS BUILD</span>
+        <span class="cat-badge">LLM</span>
+        <span class="cat-badge cat-badge--core">Core</span>
+        <span class="cat-badge cat-badge--manual">Manual</span>
+        <span class="cat-badge cat-badge--ai">Qwen prompt</span>
+        <span class="ready-tag">Ready</span>
+        <span class="kbd">⌘K</span>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Filter pills</span><span class="spec__code">.pill.is-active › .pill__count</span></div>
+      <div class="spec__demo">
+        <button class="pill is-active">GGUF<span class="pill__count mono">12</span></button>
+        <button class="pill">SAFETENSORS</button>
+        <button class="pill">LLM</button>
+        <button class="pill">VIDEO</button>
+        <span class="spec__note">Multi-select; apply on click — never add an "Apply" button.</span>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Identity</span><span class="spec__code">.module-icon(--mono/--secondary/--tertiary/--lg) · .avatar · .xg-tile</span></div>
+      <div class="spec__demo">
+        <span class="module-icon module-icon--mono">LL</span>
+        <span class="module-icon module-icon--mono">SP</span>
+        <span class="module-icon"><span class="material-symbols-outlined">graph_3</span></span>
+        <span class="module-icon module-icon--secondary"><span class="material-symbols-outlined">forum</span></span>
+        <span class="module-icon module-icon--tertiary"><span class="material-symbols-outlined">animated_images</span></span>
+        <span class="xg-tile">E</span>
+        <span class="avatar">JK</span>
+        <span class="avatar avatar--sm">N</span>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Stat tiles</span><span class="spec__code">.stat › .stat__k / __v / __hint · .xg-stats strip</span></div>
+      <div class="spec__demo spec__demo--col">
+        <div class="grid-3" style="grid-template-columns:repeat(4,1fr)">
+          <div class="stat"><span class="stat__k">Recipes</span><span class="stat__v mono">5</span><span class="stat__hint">available to run</span></div>
+          <div class="stat"><span class="stat__k">Extensions</span><span class="stat__v mono">5</span><span class="stat__hint">5 active</span></div>
+          <div class="stat stat--warn"><span class="stat__k">Setup required</span><span class="stat__v mono">3</span><span class="stat__hint">dependencies missing</span></div>
+          <div class="stat"><span class="stat__k">Runs</span><span class="stat__v mono">—</span><span class="stat__hint">last 24h</span></div>
+        </div>
+        <div class="xg-stats">
+          <div class="xg-stat"><span class="xg-stat__value">5</span><span class="xg-stat__label">Total</span></div>
+          <div class="xg-stat"><span class="xg-stat__value">5</span><span class="xg-stat__label">Active</span></div>
+          <div class="xg-stat"><span class="xg-stat__value xg-stat__value--warn">4</span><span class="xg-stat__label">Setup required</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Progress</span><span class="spec__code">.bar › .bar__fill(--alt/--ok/--err) · .bar-row · .dep-strip · .dep-progress</span></div>
+      <div class="spec__demo spec__demo--col" style="gap:12px">
+        <div class="bar-row"><span>VRAM</span><div class="bar"><div class="bar__fill" style="width:72%"></div></div><span class="mono" style="text-align:right">28.8G</span></div>
+        <div class="bar-row"><span>Download</span><div class="bar"><div class="bar__fill bar__fill--ok" style="width:100%"></div></div><span class="mono" style="text-align:right">100%</span></div>
+        <div class="dep-progress" style="margin:0"><span class="dep-progress__fill" style="width:59%"></span></div>
+        <div class="dep-strip"><span class="dep-strip__seg is-ok"></span><span class="dep-strip__seg is-ok"></span><span class="dep-strip__seg is-run"></span><span class="dep-strip__seg is-part"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg is-fail"></span><span class="dep-strip__seg"></span></div>
+        <div style="display:flex;gap:16px;flex-wrap:wrap">
+          <span class="dep-status"><span class="dep-status__dot"></span>Pending</span>
+          <span class="dep-status dep-status--running"><span class="dep-status__dot"></span>Installing</span>
+          <span class="dep-status dep-status--ok"><span class="dep-status__dot"></span>Installed</span>
+          <span class="dep-status dep-status--paused"><span class="dep-status__dot"></span>Paused</span>
+          <span class="dep-status dep-status--failed"><span class="dep-status__dot"></span>Failed</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════════════════════ FORMS ════════════════════ -->
+  <section class="ds-panel" data-panel="forms">
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Text input</span><span class="spec__code">.input-recess · well on --surface-floor · accent underline focus</span></div>
+      <div class="spec__demo spec__demo--col">
+        <div class="grid-2">
+          <div class="form-row"><label class="form-label">Module name</label><input class="input-recess" value="ltx-2-3-image-to-long-video"><span class="form-help">Lowercase, dashes only</span></div>
+          <div class="form-row" data-role="manual"><label class="form-label">Motion prompt — manual (magma focus)</label><input class="input-recess" placeholder="Slow dolly-in, golden hour…"></div>
+          <div class="form-row"><label class="form-label">Invalid</label><input class="input-recess" data-invalid value="nexus video!!"><span class="form-error">Invalid characters in module id</span></div>
+          <div class="form-row"><label class="form-label">Disabled</label><input class="input-recess" disabled placeholder="Locked while installing"></div>
+        </div>
+        <span class="spec__note">data-role="manual" on the wrapper flips the focus ring to magma — the user-input duty.</span>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Select &amp; search</span><span class="spec__code">select.input-recess · .search-field</span></div>
+      <div class="spec__demo">
+        <div class="grid-2" style="width:100%">
+          <select class="input-recess"><option>All extensions</option><option>llama.cpp</option></select>
+          <div class="search-field"><span class="material-symbols-outlined">search</span><input class="input-recess" placeholder="Search modules, tags, extensions…"></div>
+          <div class="search-field"><span class="material-symbols-outlined">search</span><input class="input-recess" style="font-family:var(--font-mono);font-size:12.5px" placeholder="search neural registry…"></div>
+          <textarea class="input-recess input-recess--multi" rows="2" placeholder="Describe the workflow…"></textarea>
+        </div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Slider</span><span class="spec__code">.slider › __track / __fill / __thumb · data-role="manual" = magma</span></div>
+      <div class="spec__demo">
+        <div class="grid-2" style="width:100%">
+          <div class="form-row">
+            <div class="slider-row"><label class="form-label">Temperature</label><span class="mono" style="font-size:12px">0.42</span></div>
+            <div class="slider"><div class="slider__track"><div class="slider__fill" style="width:42%"></div></div><div class="slider__thumb" style="left:42%"></div></div>
+          </div>
+          <div class="form-row" data-role="manual">
+            <div class="slider-row"><label class="form-label">Emotion intensity — manual</label><span class="mono" style="font-size:12px">0.71</span></div>
+            <div class="slider"><div class="slider__track"><div class="slider__fill" style="width:71%"></div></div><div class="slider__thumb" style="left:71%"></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Key-value facts</span><span class="spec__code">.kv-row › .kv › .kv__k / .kv__v</span></div>
+      <div class="spec__demo spec__demo--col">
+        <div class="kv-row">
+          <div class="kv"><span class="kv__k">Input</span><span class="kv__v mono" style="font-size:13px">image_dir, vector_store</span></div>
+          <div class="kv"><span class="kv__k">Output</span><span class="kv__v mono" style="font-size:13px">artifact[caption.json]</span></div>
+          <div class="kv"><span class="kv__k">Runtime</span><span class="kv__v mono" style="font-size:13px">GPU · A100 · 40GB</span></div>
+          <div class="kv"><span class="kv__k">P95 latency</span><span class="kv__v mono" style="font-size:13px">2.4s / image</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════════════════════ FEEDBACK ════════════════════ -->
+  <section class="ds-panel" data-panel="feedback">
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Banners</span><span class="spec__code">.banner(--warn/--error/--ai)</span></div>
+      <div class="spec__demo spec__demo--col" style="gap:10px">
+        <div class="banner banner--warn"><span class="material-symbols-outlined">warning</span><span>Install paused — resume to continue from 3.2 GB already downloaded.</span><span class="banner__spacer"></span><button class="btn btn-secondary btn--sm">Resume install</button></div>
+        <div class="banner banner--error"><span class="material-symbols-outlined">error</span><span><b>pkgs</b> failed — pip subprocess exited with code 1.</span><span class="banner__spacer"></span><button class="btn btn-secondary btn--sm">Retry</button></div>
+        <div class="banner banner--ai"><span class="material-symbols-outlined">auto_awesome</span><span>Qwen suggests dropping k → 5 to halve latency at 0.7-pt coherence cost.</span><span class="banner__spacer"></span><button class="btn btn-ghost btn--sm">Apply</button></div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Toasts</span><span class="spec__code">.toast(--ok/--error) · glass, bottom-right, ~5s</span></div>
+      <div class="spec__demo spec__demo--col" style="gap:10px">
+        <div class="toast toast--ok"><span class="material-symbols-outlined">check_circle</span><span>Deployment saved as <span class="mono" style="font-size:12px">ltx-2-3-image…</span>.</span><span class="toast__action"><button class="btn btn-ghost btn--sm">Open</button></span></div>
+        <div class="toast toast--error"><span class="material-symbols-outlined">error</span><span>Validation failed — worker handshake timed out.</span><span class="toast__action"><button class="btn btn-ghost btn--sm">Logs</button></span></div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Glass menu &amp; tooltip</span><span class="spec__code">.menu › .menu__item.is-selected · .tooltip</span></div>
+      <div class="spec__demo" style="align-items:flex-start">
+        <div class="menu" style="position:static">
+          <div class="menu__label">Model</div>
+          <button class="menu__item is-selected"><span class="material-symbols-outlined">memory</span><span style="flex:1">llama-3.3-70b-q4</span><span class="material-symbols-outlined">check</span></button>
+          <button class="menu__item"><span class="material-symbols-outlined">memory</span><span style="flex:1">qwen-2.5-32b</span></button>
+          <div class="menu__divider"></div>
+          <button class="menu__item"><span class="material-symbols-outlined">open_in_new</span><span style="flex:1">Open Model Foundry…</span></button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <span class="tooltip">Open extension folder</span>
+          <span class="tooltip">Search <span class="kbd">⌘K</span></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Empty state</span><span class="spec__code">.empty-state › __zero / __copy · big mono 0, one line, one CTA</span></div>
+      <div class="spec__demo spec__demo--col">
+        <div class="surface-card">
+          <div class="empty-state" style="padding:28px">
+            <span class="empty-state__zero">0</span>
+            <span class="empty-state__copy">No deployments yet. Clone a blueprint to spin one up.</span>
+            <button class="btn btn-primary btn--md">Deploy Instance</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Error panel</span><span class="spec__code">.dep-error › __line / __hint / __log · .dep-retry</span></div>
+      <div class="spec__demo spec__demo--col">
+        <div class="dep-error" style="margin:0">
+          <span class="dep-error__line">pip: subprocess exited with code 1</span>
+          <span class="dep-error__hint">A wheel failed to build. Retry usually resolves transient network errors.</span>
+          <pre class="dep-error__log">ERROR: Failed building wheel for xformers
+error: command '/usr/bin/gcc' failed with exit code 1</pre>
+        </div>
+        <div><button class="dep-retry">Retry</button></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════════════════════ COMPOSITE ════════════════════ -->
+  <section class="ds-panel" data-panel="composite">
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Extension card</span><span class="spec__code">.xg-card · one chip, mono caps line, ONE orange signal max</span></div>
+      <div class="spec__demo">
+        <div class="grid-2" style="width:100%">
+          <article class="xg-card">
+            <div class="xg-head">
+              <span class="xg-tile">SP</span>
+              <div class="xg-headtext">
+                <div class="xg-name-row"><a class="xg-name">SVI 2.0 Pro Video Generator</a><span class="xg-core">Core</span></div>
+                <span class="xg-version">v0.1.0 · nexus</span>
+              </div>
+              <span class="chip live"><span class="chip-dot pulse"></span>Active</span>
+            </div>
+            <div class="xg-caps"><span>FILESYSTEM.READ</span><span class="sep"> · </span><span>PROCESS.SPAWN</span><span class="sep"> · </span><span>GPU.COMPUTE</span></div>
+            <div class="xg-footer">
+              <div class="xg-footer__icons">
+                <button class="icon-btn"><span class="material-symbols-outlined">settings</span></button>
+                <button class="icon-btn"><span class="material-symbols-outlined">folder_open</span></button>
+              </div>
+              <button class="xg-setup"><span class="xg-setup__pulse"></span>Set up<span class="xg-setup__count">10 missing</span></button>
+            </div>
+          </article>
+          <article class="xg-card">
+            <div class="xg-head">
+              <span class="xg-tile">E</span>
+              <div class="xg-headtext">
+                <div class="xg-name-row"><a class="xg-name">EmotionTTS</a><span class="xg-core">Core</span></div>
+                <span class="xg-version">v0.2.0 · nexus<span class="ready"> · ✓ ready</span></span>
+              </div>
+              <span class="chip live"><span class="chip-dot pulse"></span>Active</span>
+            </div>
+            <div class="xg-caps"><span>FILESYSTEM.READ</span><span class="sep"> · </span><span>GPU.COMPUTE</span></div>
+            <div class="xg-metrics">
+              <div class="xg-metric"><span class="xg-metric__label">Peak memory</span><span class="xg-metric__value">1.9 GB</span></div>
+              <div class="xg-metric"><span class="xg-metric__label">Avg latency</span><span class="xg-metric__value">412 ms</span></div>
+            </div>
+            <div class="xg-footer">
+              <div class="xg-footer__icons">
+                <button class="icon-btn"><span class="material-symbols-outlined">settings</span></button>
+                <button class="icon-btn"><span class="material-symbols-outlined">folder_open</span></button>
+              </div>
+              <button class="xg-toggle is-on"><span class="xg-toggle__knob"></span></button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Module &amp; runtime cards</span><span class="spec__code">.module-card(--blank) · .runtime-card › .ready-tag</span></div>
+      <div class="spec__demo">
+        <div class="grid-2" style="width:100%">
+          <article class="module-card">
+            <div class="module-card__head">
+              <span class="module-icon module-icon--mono">LL</span>
+              <div class="module-card__text">
+                <span class="module-card__name">Local LLM Chat &amp; RAG</span>
+                <span class="module-card__id">0.2.0 · nexus.local-llm</span>
+              </div>
+            </div>
+            <div class="module-card__meta"><span class="material-symbols-outlined">rocket_launch</span><span>0</span><span class="material-symbols-outlined">menu_book</span><span>2 blueprints</span></div>
+            <div class="module-card__actions">
+              <button class="btn btn-secondary btn--md">View Blueprint</button>
+              <button class="btn btn-primary btn--md">Deploy Instance</button>
+            </div>
+          </article>
+          <article class="runtime-card">
+            <div class="runtime-card__head"><span class="runtime-card__name">llama.cpp</span><span class="ready-tag">Ready</span></div>
+            <div class="runtime-card__build"><span>b8827</span><span class="meta-sep">·</span><span>windows-x64</span><span class="meta-sep">·</span><span>cuda13</span></div>
+            <p class="runtime-card__desc" style="margin:0">GGUF-first local runtime using the upstream llama-server executable.</p>
+            <div class="runtime-card__actions">
+              <button class="btn btn-primary btn--md">Settings</button>
+              <button class="btn btn-secondary btn--md">Validate</button>
+            </div>
+            <div class="runtime-card__note">Use this runtime from Deployments to load GGUF models.</div>
+          </article>
+        </div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Deployment card</span><span class="spec__code">.deploy-card › __slug / __meta · .module-chip</span></div>
+      <div class="spec__demo">
+        <article class="deploy-card" style="max-width:420px;width:100%">
+          <div class="deploy-card__head"><span class="deploy-card__title">LTX 2.3 — Image to Long Video</span><span class="chip idle"><span class="chip-dot"></span>saved</span></div>
+          <span class="deploy-card__slug">ltx-2-3---image-to-long-video-427b3d5433e74de08acc02efa368d209</span>
+          <div class="deploy-card__meta"><span>FROM <b>modules</b></span><span>RUNS <b>0</b></span><span>UPDATED <b>5/15/2026, 5:53:41 PM</b></span></div>
+          <div class="deploy-card__from"><span class="module-chip"><span class="module-icon module-icon--mono">LV</span>LTX 2.3 Video Generator</span></div>
+        </article>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Installer rows</span><span class="spec__code">.dep-banner · .dep-group › .dep-row · one status signal per row</span></div>
+      <div class="spec__demo spec__demo--col">
+        <header class="dep-banner">
+          <div class="dep-banner__row">
+            <span class="dep-banner__fraction">1<span class="den">/13</span></span>
+            <div class="dep-banner__text">
+              <span class="dep-banner__eyebrow">Dependency plan · 13 steps</span>
+              <span class="dep-banner__headline">27.3 GB remaining · ↓ 8.4 MB/s</span>
+            </div>
+            <div class="dep-banner__actions"><button class="btn btn-secondary">Cancel</button></div>
+          </div>
+          <div class="dep-strip"><span class="dep-strip__seg is-run"></span><span class="dep-strip__seg is-ok"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span></div>
+        </header>
+        <div class="dep-group">
+          <article class="dep-row dep-row--running">
+            <span class="dep-tile">λ</span>
+            <div class="dep-body">
+              <div class="dep-title-row"><span class="dep-id">python</span><span class="dep-type">Runtime</span></div>
+              <span class="dep-sub">language runtime</span>
+              <div class="dep-progress"><span class="dep-progress__fill" style="width:59%"></span></div>
+              <div class="dep-live"><b>Installing</b><span class="sep">·</span><span>124 MB / 210 MB · 59% · 8.4 MB/s · ETA 12s</span></div>
+            </div>
+            <div class="dep-trail"><span class="dep-status dep-status--running"><span class="dep-status__dot"></span>Installing</span></div>
+          </article>
+          <article class="dep-row">
+            <span class="dep-tile dep-tile--dim" style="width:26px;height:26px;font-size:11px;border-radius:var(--r-sm)">✦</span>
+            <div class="dep-body">
+              <div class="dep-title-row"><span class="dep-id">model_wan_base</span></div>
+              <div class="dep-meta-row"><span>0/2 files</span><span class="sep">·</span><span>8.4 GB</span><span class="sep">·</span><span class="dep-req">requires <b>python</b></span></div>
+            </div>
+            <div class="dep-trail"><span class="dep-status"><span class="dep-status__dot"></span>Pending</span><button class="dep-act" data-disabled>Install only this</button></div>
+          </article>
+        </div>
+        <span class="spec__note">All four installer states (Installing / Failed / Paused / All set) are interactive in the app click-through → Extensions → Set up.</span>
+      </div>
+    </div>
+
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">Page hero &amp; section</span><span class="spec__code">.hero › .eyebrow / __title / __meta · .section › __num / __title</span></div>
+      <div class="spec__demo spec__demo--col">
+        <div class="hero">
+          <span class="eyebrow mono">OPERATOR SURFACE · MODEL REGISTRY</span>
+          <div class="hero__row">
+            <h1 class="hero__title" style="font-size:38px">Model Foundry</h1>
+            <div class="hero__actions"><button class="btn btn-secondary btn--md"><span class="material-symbols-outlined">sync</span>Revalidate</button></div>
+          </div>
+          <div class="hero__meta">Discover and quantize state-of-the-art architectures<span class="meta-sep">·</span>Showing <span class="mono accent-text" style="font-size:12px">29 models</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════════════════════ SHELL ════════════════════ -->
+  <section class="ds-panel" data-panel="shell">
+    <div class="spec">
+      <div class="spec__label"><span class="spec__name">App shell</span><span class="spec__code">.shell › .shell-sidebar(--expanded/--rail/--float) · .shell-topbar</span></div>
+      <div class="spec__demo spec__demo--col">
+        <div style="display:grid;grid-template-columns:232px 1fr;height:360px;overflow:hidden;background:var(--surface);border-radius:var(--r-lg);border:1px solid rgba(70,72,74,0.2)">
+          <aside class="shell-sidebar shell-sidebar--expanded" style="min-height:0;margin:24px 0 12px">
+            <div class="shell-sidebar__head">
+              <div class="shell-sidebar__brand-mark"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 20 L4 4 L8 4 L20 16 L20 4" fill="none" stroke="#ba9eff" stroke-width="2.4"></path><circle cx="20" cy="20" r="2.4" fill="#ff8439"></circle></svg></div>
+              <div class="shell-sidebar__brand-name">NexuDNN</div>
+              <button class="shell-sidebar__toggle"><span class="material-symbols-outlined">menu_open</span></button>
+            </div>
+            <nav class="shell-sidebar__nav">
+              <button class="shell-sidebar__item"><span class="material-symbols-outlined">home</span><span class="shell-sidebar__item-label">Home</span></button>
+              <button class="shell-sidebar__item is-active"><span class="material-symbols-outlined">apps</span><span class="shell-sidebar__item-label">Modules</span></button>
+              <button class="shell-sidebar__item"><span class="material-symbols-outlined">rocket_launch</span><span class="shell-sidebar__item-label">Deployments</span></button>
+              <button class="shell-sidebar__item"><span class="material-symbols-outlined">memory</span><span class="shell-sidebar__item-label">Backends</span></button>
+              <button class="shell-sidebar__item"><span class="material-symbols-outlined">extension</span><span class="shell-sidebar__item-label">Extensions</span></button>
+            </nav>
+            <div class="shell-sidebar__divider"></div>
+            <div class="shell-sidebar__system">
+              <button class="shell-sidebar__item"><span class="material-symbols-outlined">settings</span><span class="shell-sidebar__item-label">Settings</span></button>
+            </div>
+          </aside>
+          <div style="display:flex;flex-direction:column;min-width:0">
+            <header class="shell-topbar">
+              <div class="shell-topbar__crumbs">
+                <span class="shell-topbar__crumb">Home</span><span class="shell-topbar__sep">›</span><span class="shell-topbar__crumb is-leaf">Modules</span>
+              </div>
+              <div class="shell-topbar__spacer"></div>
+              <span class="chip live"><span class="chip-dot"></span>Host online</span>
+              <button class="shell-topbar__icon"><span class="material-symbols-outlined">search</span><span class="shell-topbar__kbd mono">⌘K</span></button>
+              <button class="shell-topbar__icon"><span class="material-symbols-outlined">notifications</span><span class="shell-topbar__dot"></span></button>
+              <button class="shell-topbar__avatar">·</button>
+            </header>
+            <div style="padding:24px 28px;font-size:12.5px;color:var(--on-surface-variant);line-height:1.6">
+              The sidebar never reaches the top of the viewport — the asymmetry is intentional (G7). Breadcrumbs are mono uppercase with › separators; the logo lives only in the sidebar.
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center">
+          <a class="btn btn-primary btn--md" href="ui_kits/nexudnn/index.html"><span class="material-symbols-outlined">play_arrow</span>Open the full app click-through</a>
+          <span class="spec__note" style="width:auto">Home · Modules · Deployments · Backends · Model Foundry · Extensions (reworked) · Dependencies · Blueprint</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="ds-foot">
+    <span>TOKENS: styles.css → tokens/*</span>
+    <span>COMPONENTS: components/*</span>
+    <span>UI KIT: <a href="ui_kits/nexudnn/index.html">ui_kits/nexudnn/</a></span>
+    <span>GUIDE: readme.md · SKILL.md</span>
+  </div>
+</div>
+
+<script>
+(function () {
+  var tabs = document.querySelectorAll(".ds-tab");
+  var panels = document.querySelectorAll(".ds-panel");
+  function activate(id, push) {
+    var found = false;
+    panels.forEach(function (p) {
+      var on = p.getAttribute("data-panel") === id;
+      p.classList.toggle("is-active", on);
+      if (on) found = true;
+    });
+    if (!found) { id = "overview"; return activate(id, push); }
+    tabs.forEach(function (t) { t.classList.toggle("is-active", t.getAttribute("data-tab") === id); });
+    try { localStorage.setItem("nexudnn-ds-tab", id); } catch (e) {}
+    if (push) { history.replaceState(null, "", "#" + id); }
+  }
+  tabs.forEach(function (t) {
+    t.addEventListener("click", function () {
+      activate(t.getAttribute("data-tab"), true);
+      window.scrollTo(0, 0);
+    });
+  });
+  var initial = (location.hash || "").slice(1);
+  if (!initial) { try { initial = localStorage.getItem("nexudnn-ds-tab") || "overview"; } catch (e) { initial = "overview"; } }
+  activate(initial, false);
+})();
+</script>
+</body>
+</html>

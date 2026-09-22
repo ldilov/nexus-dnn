@@ -1,0 +1,9 @@
+{
+  "runId": "01M26SEGS285MPCFZX3T86QTT7",
+  "status": "completed",
+  "beams": 5,
+  "wordCount": 25,
+  "queueSeconds": 66,
+  "synthesisSeconds": 83,
+  "elapsedSeconds": 149.4201715
+}

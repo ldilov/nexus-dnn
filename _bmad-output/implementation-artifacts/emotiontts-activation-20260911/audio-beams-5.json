@@ -1,0 +1,19 @@
+{
+    "programs": [
+
+    ],
+    "stream_groups": [
+
+    ],
+    "streams": [
+        {
+            "codec_name": "pcm_f32le",
+            "sample_rate": "22050",
+            "channels": 1
+        }
+    ],
+    "format": {
+        "duration": "142.137687",
+        "size": "12536624"
+    }
+}

@@ -1,0 +1,47 @@
+<!-- @dsCard group="Components" viewport="700x290" subtitle="Buttons, icon buttons, segments, toggles" name="Actions" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../../tokens/fonts.css"><link rel="stylesheet" href="../../styles.css">
+<style>
+  body { padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .lbl { width: 64px; flex-shrink: 0; font-family: var(--font-mono); font-size: 9.5px; color: var(--on-surface-muted); text-transform: uppercase; letter-spacing: 0.08em; }
+</style></head><body>
+
+<div class="row"><span class="lbl">intent</span>
+  <button class="btn btn-primary"><span class="material-symbols-outlined">rocket_launch</span>Deploy Instance</button>
+  <button class="btn btn-secondary">View Blueprint</button>
+  <button class="btn btn-ghost">Cancel</button>
+  <button class="btn btn-tertiary"><span class="material-symbols-outlined">download</span>Install all</button>
+  <button class="btn btn-danger">Uninstall</button>
+</div>
+
+<div class="row"><span class="lbl">states</span>
+  <button class="btn btn-primary btn--md" disabled>Disabled</button>
+  <button class="btn btn-secondary btn--md is-loading"><span class="material-symbols-outlined">progress_activity</span>Validating</button>
+  <button class="btn btn-secondary btn--md"><span class="material-symbols-outlined">play_arrow</span>Dry Run</button>
+  <button class="btn btn-secondary btn--sm">Settings</button>
+  <button class="btn btn-primary btn--sm">Open<span class="material-symbols-outlined">arrow_forward</span></button>
+</div>
+
+<div class="row"><span class="lbl">icon</span>
+  <button class="icon-btn" title="Settings"><span class="material-symbols-outlined">settings</span></button>
+  <button class="icon-btn" title="Open folder"><span class="material-symbols-outlined">folder_open</span></button>
+  <button class="icon-btn icon-btn--outlined" title="Tweaks"><span class="material-symbols-outlined">tune</span></button>
+  <button class="icon-btn icon-btn--outlined" title="Notifications" style="position:relative"><span class="material-symbols-outlined">notifications</span><span style="position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:999px;background:var(--tertiary);box-shadow:0 0 6px rgba(255,132,57,0.6)"></span></button>
+  <button class="icon-btn is-active" title="Grid"><span class="material-symbols-outlined">grid_view</span></button>
+</div>
+
+<div class="row"><span class="lbl">seg</span>
+  <div class="seg">
+    <button class="seg__btn is-active">All</button>
+    <button class="seg__btn">Extensions</button>
+    <button class="seg__btn">User</button>
+  </div>
+  <div class="seg seg--mini">
+    <button class="seg__btn is-active"><span class="material-symbols-outlined">grid_view</span></button>
+    <button class="seg__btn"><span class="material-symbols-outlined">view_list</span></button>
+  </div>
+  <label class="switch"><input type="checkbox" checked><span class="switch__track"></span><span class="switch__label">Show unsupported</span></label>
+  <label class="switch is-disabled"><input type="checkbox" disabled><span class="switch__track"></span><span class="switch__label">Disabled</span></label>
+</div>
+
+</body></html>

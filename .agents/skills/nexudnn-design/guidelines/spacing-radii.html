@@ -1,0 +1,15 @@
+<!-- @dsCard group="Spacing" viewport="700x150" subtitle="Soft, not bubbly — controls 6, cards 10–14, containers 16–20" name="Radii" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../tokens/fonts.css"><link rel="stylesheet" href="../styles.css">
+<style>
+  body { padding: 16px 20px; display: flex; gap: 12px; align-items: flex-end; }
+  .r { background: var(--surface-high); border: 1px solid rgba(186,158,255,0.25); width: 88px; height: 64px; display: grid; place-items: center; }
+  .r span { font-family: var(--font-mono); font-size: 9.5px; color: var(--on-surface-variant); text-align: center; line-height: 1.5; }
+  .pill-d { height: 32px; width: 110px; }
+</style></head><body>
+<div class="r" style="border-radius: var(--r-xs)"><span>--r-xs<br>4px</span></div>
+<div class="r" style="border-radius: var(--r-sm)"><span>--r-sm<br>6 · controls</span></div>
+<div class="r" style="border-radius: var(--r-md)"><span>--r-md<br>10 · tiles</span></div>
+<div class="r" style="border-radius: var(--r-lg)"><span>--r-lg<br>14 · cards</span></div>
+<div class="r" style="border-radius: var(--r-xl)"><span>--r-xl<br>20 · panels</span></div>
+<div class="r pill-d" style="border-radius: var(--r-pill)"><span>--r-pill</span></div>
+</body></html>

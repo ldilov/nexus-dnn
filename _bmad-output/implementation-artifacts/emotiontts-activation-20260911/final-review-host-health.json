@@ -1,0 +1,33 @@
+{
+  "data": {
+    "status": "healthy",
+    "details": {
+      "subsystems": [
+        {
+          "name": "database",
+          "status": "ok"
+        },
+        {
+          "name": "artifact_store",
+          "status": "ok"
+        },
+        {
+          "name": "extension_registry",
+          "status": "ok"
+        },
+        {
+          "name": "worker_manager",
+          "status": "ok"
+        },
+        {
+          "name": "event_bus",
+          "status": "ok"
+        }
+      ],
+      "version": "0.1.0"
+    }
+  },
+  "meta": {
+    "timestamp": "2026-09-11T01:54:16.201974+03:00"
+  }
+}

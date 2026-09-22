@@ -1,0 +1,12 @@
+{
+  "beams": 10,
+  "runId": "01M26Q0TTG7NK8EG9A4SJP0B8X",
+  "status": "completed",
+  "observationSeconds": 221.9345666,
+  "totalSeconds": 221,
+  "queueSeconds": 0,
+  "synthesisSeconds": 221,
+  "workerPid": 25076,
+  "words": 403,
+  "resumedObservation": false
+}

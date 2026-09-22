@@ -1,0 +1,14 @@
+[
+  {
+    "asset": "emotion-tts.js",
+    "httpStatus": 200,
+    "bytes": 998131,
+    "matchesLocal": true
+  },
+  {
+    "asset": "emotion-tts.css",
+    "httpStatus": 200,
+    "bytes": 154601,
+    "matchesLocal": true
+  }
+]

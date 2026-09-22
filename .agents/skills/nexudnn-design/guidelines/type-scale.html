@@ -1,0 +1,20 @@
+<!-- @dsCard group="Type" viewport="700x330" subtitle="9-step size scale, 10→32px + fluid hero" name="Size scale" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../tokens/fonts.css"><link rel="stylesheet" href="../styles.css">
+<style>
+  body { padding: 14px 20px; display: flex; flex-direction: column; }
+  .r { display: flex; align-items: baseline; gap: 14px; padding: 4px 0; }
+  .r + .r { border-top: 1px solid rgba(70, 72, 74, 0.14); }
+  .s { color: var(--on-surface); font-weight: 500; letter-spacing: var(--tracking-tight); white-space: nowrap; }
+  .k { margin-left: auto; font-family: var(--font-mono); font-size: 9.5px; color: var(--on-surface-muted); white-space: nowrap; }
+</style></head><body>
+<div class="r"><span class="s" style="font-size: var(--text-kbd)">Aa — kbd hints, axis ticks</span><span class="k">--text-kbd · 10px</span></div>
+<div class="r"><span class="s" style="font-size: var(--text-caption)">Aa — captions, helper text</span><span class="k">--text-caption · 11px</span></div>
+<div class="r"><span class="s" style="font-size: var(--text-body-sm)">Aa — dense table rows, meta</span><span class="k">--text-body-sm · 12px</span></div>
+<div class="r"><span class="s" style="font-size: var(--text-body)">Aa — default body</span><span class="k">--text-body · 13px</span></div>
+<div class="r"><span class="s" style="font-size: var(--text-body-lg)">Aa — comfortable prose</span><span class="k">--text-body-lg · 14px</span></div>
+<div class="r"><span class="s" style="font-size: var(--text-heading-sm)">Aa — card titles</span><span class="k">--text-heading-sm · 16px</span></div>
+<div class="r"><span class="s" style="font-size: var(--text-heading)">Aa — section headings</span><span class="k">--text-heading · 20px</span></div>
+<div class="r"><span class="s" style="font-size: var(--text-heading-lg)">Aa — panel titles</span><span class="k">--text-heading-lg · 24px</span></div>
+<div class="r"><span class="s" style="font-size: var(--text-display); font-weight: 600">Aa — stat displays</span><span class="k">--text-display · 32px</span></div>
+<div class="r"><span class="k" style="margin-left: 0">--text-hero · clamp(34px, 2.2rem + 1.4vw, 58px) — page titles only, see "Display &amp; hero"</span></div>
+</body></html>

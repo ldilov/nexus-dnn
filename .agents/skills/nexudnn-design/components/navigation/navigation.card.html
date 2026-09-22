@@ -1,0 +1,60 @@
+<!-- @dsCard group="Components" viewport="900x380" subtitle="Shell chrome — sidebar (expanded/rail) + top bar" name="Navigation" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../../tokens/fonts.css"><link rel="stylesheet" href="../../styles.css">
+<style>
+  body { padding: 0; overflow: hidden; }
+  .demo { display: grid; grid-template-columns: 232px 64px 1fr; gap: 0; height: 380px; overflow: hidden; background: var(--surface); }
+  .demo .shell-sidebar { min-height: 0; margin: 24px 0 12px; }
+  .stage { display: flex; flex-direction: column; min-width: 0; }
+</style></head><body>
+<div class="demo">
+  <aside class="shell-sidebar shell-sidebar--expanded">
+    <div class="shell-sidebar__head">
+      <div class="shell-sidebar__brand-mark"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 20 L4 4 L8 4 L20 16 L20 4" fill="none" stroke="#ba9eff" stroke-width="2.4"/><circle cx="20" cy="20" r="2.4" fill="#ff8439"/></svg></div>
+      <div class="shell-sidebar__brand-name">NexuDNN</div>
+      <button class="shell-sidebar__toggle"><span class="material-symbols-outlined">menu_open</span></button>
+    </div>
+    <nav class="shell-sidebar__nav">
+      <button class="shell-sidebar__item"><span class="material-symbols-outlined">home</span><span class="shell-sidebar__item-label">Home</span></button>
+      <button class="shell-sidebar__item is-active"><span class="material-symbols-outlined">apps</span><span class="shell-sidebar__item-label">Modules</span></button>
+      <button class="shell-sidebar__item"><span class="material-symbols-outlined">rocket_launch</span><span class="shell-sidebar__item-label">Deployments</span></button>
+      <button class="shell-sidebar__item"><span class="material-symbols-outlined">memory</span><span class="shell-sidebar__item-label">Backends</span></button>
+      <button class="shell-sidebar__item"><span class="material-symbols-outlined">track_changes</span><span class="shell-sidebar__item-label">Models</span></button>
+      <button class="shell-sidebar__item"><span class="material-symbols-outlined">extension</span><span class="shell-sidebar__item-label">Extensions</span></button>
+    </nav>
+    <div class="shell-sidebar__divider"></div>
+    <div class="shell-sidebar__system">
+      <button class="shell-sidebar__item"><span class="material-symbols-outlined">settings</span><span class="shell-sidebar__item-label">Settings</span></button>
+    </div>
+  </aside>
+
+  <aside class="shell-sidebar shell-sidebar--rail" style="margin-left:8px">
+    <nav class="shell-sidebar__nav" style="margin-top:4px">
+      <button class="shell-sidebar__item"><span class="material-symbols-outlined">home</span></button>
+      <button class="shell-sidebar__item is-active"><span class="material-symbols-outlined">apps</span></button>
+      <button class="shell-sidebar__item"><span class="material-symbols-outlined">rocket_launch</span></button>
+      <button class="shell-sidebar__item"><span class="material-symbols-outlined">memory</span></button>
+      <button class="shell-sidebar__item"><span class="material-symbols-outlined">extension</span></button>
+    </nav>
+  </aside>
+
+  <div class="stage">
+    <header class="shell-topbar">
+      <div class="shell-topbar__crumbs">
+        <span class="shell-topbar__crumb">Home</span>
+        <span class="shell-topbar__sep">›</span>
+        <span class="shell-topbar__crumb is-leaf">Modules</span>
+      </div>
+      <div class="shell-topbar__spacer"></div>
+      <span class="chip live"><span class="chip-dot"></span>Host online</span>
+      <span class="chip live"><span class="chip-dot"></span>5 leased</span>
+      <button class="shell-topbar__icon"><span class="material-symbols-outlined">search</span><span class="shell-topbar__kbd mono">⌘K</span></button>
+      <button class="shell-topbar__icon"><span class="material-symbols-outlined">tune</span></button>
+      <button class="shell-topbar__icon"><span class="material-symbols-outlined">notifications</span><span class="shell-topbar__dot"></span></button>
+      <button class="shell-topbar__avatar">·</button>
+    </header>
+    <div style="padding: 24px 28px; color: var(--on-surface-variant); font-size: 13px">
+      Content stage — the sidebar never reaches the top of the viewport; the asymmetry is intentional.
+    </div>
+  </div>
+</div>
+</body></html>

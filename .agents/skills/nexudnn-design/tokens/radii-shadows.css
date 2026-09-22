@@ -1,0 +1,53 @@
+/* ─────────────────────────────────────────────────────────────────────
+   NexuDNN — radii, shadows, card-style variants
+   Radii are soft, not bubbly. Shadows are deep graphite — used for
+   elevation only, never as decoration. Glow = accent presence.
+   ───────────────────────────────────────────────────────────────────── */
+
+:root {
+  /* Radii */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 20px;
+  --r-pill: 999px;
+
+  /* Semantic radii */
+  --r-control: 6px;     /* buttons, inputs, segments */
+  --r-card: 10px;       /* nested cards, tiles */
+  --r-panel: 14px;      /* cards, panels */
+  --r-container: 16px;  /* page-level containers */
+
+  /* Shadows */
+  --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.55);
+  --glow-accent: 0 0 24px var(--accent-glow);
+
+  /* Card style — resolved live by [data-card] on <body> */
+  --card-bg: var(--surface-low);
+  --card-border: 1px solid rgba(70, 72, 74, 0.15); /* @kind other */
+  --card-shadow: none;
+  --card-backdrop: none; /* @kind other */
+}
+
+/* ─── Card style variants — set data-card on <body> ────────────────── */
+[data-card="flat"] {
+  --card-bg: var(--surface-low);
+  --card-border: 1px solid transparent; /* @kind other */
+  --card-shadow: none;
+  --card-backdrop: none; /* @kind other */
+}
+[data-card="glass"] {
+  --card-bg: rgba(29, 32, 35, 0.62);
+  --card-border: 1px solid rgba(186, 158, 255, 0.08); /* @kind other */
+  --card-shadow: var(--shadow-sm);
+  --card-backdrop: blur(20px) saturate(1.2); /* @kind other */
+}
+[data-card="elevated"] {
+  --card-bg: var(--surface-high);
+  --card-border: 1px solid rgba(70, 72, 74, 0.22); /* @kind other */
+  --card-shadow: var(--shadow-md);
+  --card-backdrop: none; /* @kind other */
+}

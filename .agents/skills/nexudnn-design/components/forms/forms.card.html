@@ -1,0 +1,61 @@
+<!-- @dsCard group="Components" viewport="700x420" subtitle="Inputs, selects, search, checkbox, sliders — violet vs magma focus duty" name="Forms" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../../tokens/fonts.css"><link rel="stylesheet" href="../../styles.css">
+<style>
+  body { padding: 16px 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 18px 20px; align-items: start; }
+  .full { grid-column: 1 / -1; }
+</style></head><body>
+
+<div class="form-row">
+  <label class="form-label">Module name</label>
+  <input class="input-recess" placeholder="my-video-flow" value="ltx-2-3-image-to-long-video">
+  <span class="form-help">Lowercase, dashes only</span>
+</div>
+
+<div class="form-row" data-role="manual">
+  <label class="form-label">Motion prompt — manual (magma focus)</label>
+  <input class="input-recess" placeholder="Slow dolly-in, golden hour…" autofocus>
+</div>
+
+<div class="form-row">
+  <label class="form-label">Backend</label>
+  <select class="input-recess"><option>All extensions</option><option>llama.cpp</option><option>TensorRT-LLM</option></select>
+</div>
+
+<div class="form-row">
+  <label class="form-label">Search</label>
+  <div class="search-field"><span class="material-symbols-outlined">search</span><input class="input-recess" placeholder="Search modules, tags, extensions…"></div>
+</div>
+
+<div class="form-row">
+  <label class="form-label">Invalid state</label>
+  <input class="input-recess" data-invalid value="nexus video!!">
+  <span class="form-error">Invalid characters in module id</span>
+</div>
+
+<div class="form-row">
+  <label class="form-label">Disabled</label>
+  <input class="input-recess" disabled placeholder="Locked while installing">
+</div>
+
+<div class="form-row">
+  <div class="slider-row"><label class="form-label">Temperature</label><span class="mono" style="font-size:12px">0.42</span></div>
+  <div class="slider"><div class="slider__track"><div class="slider__fill" style="width:42%"></div></div><div class="slider__thumb" style="left:42%"></div></div>
+</div>
+
+<div class="form-row" data-role="manual">
+  <div class="slider-row"><label class="form-label">Emotion intensity — manual</label><span class="mono" style="font-size:12px">0.71</span></div>
+  <div class="slider"><div class="slider__track"><div class="slider__fill" style="width:71%"></div></div><div class="slider__thumb" style="left:71%"></div></div>
+</div>
+
+<div class="full" style="display:flex;gap:24px;align-items:center">
+  <label class="check"><input type="checkbox" checked><span class="check__box"><span class="material-symbols-outlined">check</span></span><span class="check__label">Quick mode</span></label>
+  <label class="check"><input type="checkbox"><span class="check__box"><span class="material-symbols-outlined">check</span></span><span class="check__label">Keep partial downloads</span></label>
+  <label class="check is-disabled"><input type="checkbox" disabled><span class="check__box"><span class="material-symbols-outlined">check</span></span><span class="check__label">Disabled</span></label>
+</div>
+
+<div class="full form-row">
+  <label class="form-label">Multiline</label>
+  <textarea class="input-recess input-recess--multi" rows="3" placeholder="Describe the workflow…">Chat with retrieval from local document corpora.</textarea>
+</div>
+
+</body></html>

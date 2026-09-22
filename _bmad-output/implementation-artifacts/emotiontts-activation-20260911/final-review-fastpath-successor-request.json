@@ -1,0 +1,37 @@
+{
+  "generation": {
+    "num_beams": 5,
+    "top_p": 0.8,
+    "temperature": 0.8,
+    "max_text_tokens_per_segment": 80,
+    "speech_render_policy": "phrases-v1"
+  },
+  "seedStrategy": "fixed",
+  "baseSeed": 42,
+  "prebuiltSegments": [
+    {
+      "text": "The next journey begins now, with a clear voice and a calm heart.",
+      "emotion": {
+        "vector": [
+          0.0,
+          0.0,
+          0.2,
+          0.0,
+          0.0,
+          0.3,
+          0.0,
+          0.5
+        ],
+        "emotionAlpha": 0.65,
+        "mode": "emotion_vector"
+      },
+      "voice_asset_id": "01M26P9Q9VHZ7ZQSFJB1SD8VFS",
+      "speaker_label": "Verification_final_review_successor"
+    }
+  ],
+  "speedFactor": 1.0,
+  "outputFormat": "wav",
+  "parserMode": "raw_text",
+  "script": "The next journey begins now, with a clear voice and a calm heart.",
+  "cachePolicy": "force_regenerate"
+}

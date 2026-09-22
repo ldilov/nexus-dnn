@@ -1,0 +1,18 @@
+<!-- @dsCard group="Spacing" viewport="700x200" subtitle="--d-1…--d-9 retune under data-density" name="Density scale" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../tokens/fonts.css"><link rel="stylesheet" href="../styles.css">
+<style>
+  body { padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
+  .row { display: grid; grid-template-columns: 90px 1fr; align-items: center; gap: 12px; }
+  .k { font-family: var(--font-mono); font-size: 10px; color: var(--on-surface-muted); }
+  .bars { display: flex; align-items: flex-end; gap: 10px; }
+  .b { background: rgba(186,158,255,0.35); border-radius: 2px; height: 16px; position: relative; }
+  .b i { position: absolute; top: -13px; left: 0; font-style: normal; font-family: var(--font-mono); font-size: 8.5px; color: var(--on-surface-muted); }
+</style></head><body>
+<div class="row" data-density="compact"><span class="k">compact</span>
+  <div class="bars"><span class="b" style="width:var(--d-2)"><i>d2</i></span><span class="b" style="width:var(--d-4)"><i>d4</i></span><span class="b" style="width:var(--d-6)"><i>d6</i></span><span class="b" style="width:var(--d-7)"><i>d7</i></span><span class="b" style="width:var(--d-8)"><i>d8</i></span><span class="b" style="width:var(--d-9)"><i>d9</i></span></div></div>
+<div class="row" data-density="cozy"><span class="k">cozy (default)</span>
+  <div class="bars"><span class="b" style="width:var(--d-2)"><i>d2</i></span><span class="b" style="width:var(--d-4)"><i>d4</i></span><span class="b" style="width:var(--d-6)"><i>d6</i></span><span class="b" style="width:var(--d-7)"><i>d7</i></span><span class="b" style="width:var(--d-8)"><i>d8</i></span><span class="b" style="width:var(--d-9)"><i>d9</i></span></div></div>
+<div class="row" data-density="spacious"><span class="k">spacious</span>
+  <div class="bars"><span class="b" style="width:var(--d-2)"><i>d2</i></span><span class="b" style="width:var(--d-4)"><i>d4</i></span><span class="b" style="width:var(--d-6)"><i>d6</i></span><span class="b" style="width:var(--d-7)"><i>d7</i></span><span class="b" style="width:var(--d-8)"><i>d8</i></span><span class="b" style="width:var(--d-9)"><i>d9</i></span></div></div>
+<div class="k" style="font-size:10.5px">pad-card 16/22/32 · pad-section 22/28/44 · row-h 44/52/64 · gap-card 10/14/20</div>
+</body></html>

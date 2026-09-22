@@ -1,0 +1,108 @@
+<!-- @dsCard group="Components" viewport="760x540" subtitle="Module, extension (reworked), deployment, runtime cards" name="Composite cards" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../../tokens/fonts.css"><link rel="stylesheet" href="../../styles.css">
+<style>
+  body { padding: 16px 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: stretch; }
+</style></head><body>
+
+<!-- Extension card — setup required (one orange signal) -->
+<article class="xg-card">
+  <div class="xg-head">
+    <span class="xg-tile">SP</span>
+    <div class="xg-headtext">
+      <div class="xg-name-row"><a class="xg-name">SVI 2.0 Pro Video Generator</a><span class="xg-core">Core</span></div>
+      <span class="xg-version">v0.1.0 · nexus</span>
+    </div>
+    <span class="chip live"><span class="chip-dot pulse"></span>Active</span>
+  </div>
+  <div class="xg-caps"><span>FILESYSTEM.READ</span><span class="sep"> · </span><span>FILESYSTEM.WRITE</span><span class="sep"> · </span><span>PROCESS.SPAWN</span><span class="sep"> · </span><span>GPU.COMPUTE</span></div>
+  <div class="xg-footer">
+    <div class="xg-footer__icons">
+      <button class="icon-btn" title="Settings"><span class="material-symbols-outlined">settings</span></button>
+      <button class="icon-btn" title="Open extension folder"><span class="material-symbols-outlined">folder_open</span></button>
+    </div>
+    <button class="xg-setup"><span class="xg-setup__pulse"></span>Set up<span class="xg-setup__count">10 missing</span></button>
+  </div>
+</article>
+
+<!-- Extension card — ready, toggle -->
+<article class="xg-card">
+  <div class="xg-head">
+    <span class="xg-tile">E</span>
+    <div class="xg-headtext">
+      <div class="xg-name-row"><a class="xg-name">EmotionTTS</a><span class="xg-core">Core</span></div>
+      <span class="xg-version">v0.2.0 · nexus<span class="ready"> · ✓ ready</span></span>
+    </div>
+    <span class="chip live"><span class="chip-dot pulse"></span>Active</span>
+  </div>
+  <div class="xg-caps"><span>FILESYSTEM.READ</span><span class="sep"> · </span><span>FILESYSTEM.WRITE</span><span class="sep"> · </span><span>GPU.COMPUTE</span></div>
+  <div class="xg-metrics">
+    <div class="xg-metric"><span class="xg-metric__label">Peak memory</span><span class="xg-metric__value">1.9 GB</span></div>
+    <div class="xg-metric"><span class="xg-metric__label">Avg latency</span><span class="xg-metric__value">412 ms</span></div>
+  </div>
+  <div class="xg-footer">
+    <div class="xg-footer__icons">
+      <button class="icon-btn" title="Settings"><span class="material-symbols-outlined">settings</span></button>
+      <button class="icon-btn" title="Open extension folder"><span class="material-symbols-outlined">folder_open</span></button>
+    </div>
+    <button class="xg-toggle is-on"><span class="xg-toggle__knob"></span></button>
+  </div>
+</article>
+
+<!-- Module catalog card -->
+<article class="module-card">
+  <div class="module-card__head">
+    <span class="module-icon"><span class="material-symbols-outlined">graph_3</span></span>
+    <div class="module-card__text">
+      <span class="module-card__name">Local LLM Chat &amp; RAG</span>
+      <span class="module-card__id">0.2.0 · nexus.local-llm</span>
+    </div>
+  </div>
+  <div class="module-card__meta">
+    <span class="material-symbols-outlined">rocket_launch</span><span>0</span>
+    <span class="material-symbols-outlined">menu_book</span><span>2 blueprints</span>
+  </div>
+  <div class="module-card__actions">
+    <button class="btn btn-secondary btn--md">View Blueprint</button>
+    <button class="btn btn-primary btn--md">Deploy Instance</button>
+  </div>
+</article>
+
+<!-- Runtime card -->
+<article class="runtime-card">
+  <div class="runtime-card__head">
+    <span class="runtime-card__name">llama.cpp</span>
+    <span class="ready-tag">Ready</span>
+  </div>
+  <div class="runtime-card__build"><span>b8827</span><span class="meta-sep">·</span><span>windows-x64</span><span class="meta-sep">·</span><span>cuda13</span></div>
+  <p class="runtime-card__desc" style="margin:0">GGUF-first local runtime using the upstream llama-server executable.</p>
+  <div class="runtime-card__actions">
+    <button class="btn btn-primary btn--md">Settings</button>
+    <button class="btn btn-secondary btn--md">Validate</button>
+  </div>
+  <div class="runtime-card__note">Use this runtime from Deployments to load GGUF models.</div>
+</article>
+
+<!-- Deployment card -->
+<article class="deploy-card">
+  <div class="deploy-card__head">
+    <span class="deploy-card__title">LTX 2.3 — Image to Long Video</span>
+    <span class="chip idle"><span class="chip-dot"></span>saved</span>
+  </div>
+  <span class="deploy-card__slug">ltx-2-3---image-to-long-video-427b3d5433e74de08acc02efa368d209</span>
+  <div class="deploy-card__meta"><span>FROM <b>modules</b></span><span>RUNS <b>0</b></span><span>UPDATED <b>5/15/2026, 5:53:41 PM</b></span></div>
+  <div class="deploy-card__from"><span class="module-chip"><span class="module-icon module-icon--mono">LV</span>LTX 2.3 Video Generator</span></div>
+</article>
+
+<!-- Blank module slot -->
+<article class="module-card module-card--blank">
+  <div class="module-card__head">
+    <span class="module-icon module-icon--mono"><span class="material-symbols-outlined" style="font-size:18px">add_box</span></span>
+    <div class="module-card__text">
+      <span class="module-card__name">Blank Module</span>
+      <span class="module-card__id">Start from an empty workflow</span>
+    </div>
+  </div>
+  <div class="module-card__actions"><button class="btn btn-primary btn--md" style="flex:1">Start Building</button></div>
+</article>
+
+</body></html>

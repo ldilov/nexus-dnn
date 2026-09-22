@@ -1,0 +1,35 @@
+{
+  "baseSeed": 42,
+  "cachePolicy": "force_regenerate",
+  "deploymentId": "01M26S5SAEPXJPN73E6FKZVQXM",
+  "exportArtifactRef": "01M26SK26GJDMSWTJHMBW06ZJM",
+  "finishedAt": 1789082044,
+  "kind": "batch",
+  "originalRunId": null,
+  "outputFormat": "wav",
+  "queuedAt": 1789081895,
+  "runId": "01M26SEGS285MPCFZX3T86QTT7",
+  "scriptSnapshot": "At last, we are ready to begin. The room feels quiet, and my voice carries a gentle hope. Let us take the next step together.",
+  "seedStrategy": "fixed",
+  "speedFactor": 1.0,
+  "speedMode": "preserve_pitch",
+  "startedAt": 1789081961,
+  "status": "completed",
+  "utterances": [
+    {
+      "audioArtifactRef": "C:/Users/lazar/.nexus\\extensions\\nexus.audio.emotiontts\\runs\\01M26S5SAEPXJPN73E6FKZVQXM\\01M26SEGS285MPCFZX3T86QTT7\\001_english-vector-five_001.wav",
+      "cacheHit": false,
+      "characterDisplay": "english-vector-five",
+      "characterIndex": 1,
+      "characterSanitised": "english-vector-five",
+      "durationMs": 9571,
+      "failureCategory": null,
+      "globalIndex": 1,
+      "resolvedEmotionMode": "none",
+      "sourceRunId": null,
+      "status": "completed",
+      "text": "At last, we are ready to begin. The room feels quiet, and my voice carries a gentle hope. Let us take the next step together.",
+      "utteranceId": "01M26SGGT65B6V37GCGEW0SHGM"
+    }
+  ]
+}

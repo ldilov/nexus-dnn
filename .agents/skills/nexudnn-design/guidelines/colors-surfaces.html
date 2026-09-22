@@ -1,0 +1,21 @@
+<!-- @dsCard group="Colors" viewport="700x150" subtitle="Seven graphite tiers — tonal shift replaces borders" name="Surface tiers" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../tokens/fonts.css"><link rel="stylesheet" href="../styles.css">
+<style>
+  body { padding: 16px; }
+  .tiers { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }
+  .t { height: 72px; border-radius: var(--r-sm); padding: 8px; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; border: 1px solid rgba(70,72,74,0.25); }
+  .k { font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--on-surface-variant); font-weight: 600; }
+  .h { font-family: var(--font-mono); font-size: 9.5px; color: var(--on-surface-muted); }
+  .note { margin-top: 10px; font-size: 11px; color: var(--on-surface-variant); }
+</style></head><body>
+<div class="tiers">
+  <div class="t" style="background: var(--surface-floor)"><div class="k">floor</div><div class="h">#000000</div></div>
+  <div class="t" style="background: var(--surface)"><div class="k">surface</div><div class="h">#0C0E10</div></div>
+  <div class="t" style="background: var(--surface-low)"><div class="k">low</div><div class="h">#111416</div></div>
+  <div class="t" style="background: var(--surface-default)"><div class="k">default</div><div class="h">#171A1C</div></div>
+  <div class="t" style="background: var(--surface-high)"><div class="k">high</div><div class="h">#1D2023</div></div>
+  <div class="t" style="background: var(--surface-highest)"><div class="k">highest</div><div class="h">#232629</div></div>
+  <div class="t" style="background: var(--surface-bright)"><div class="k">bright</div><div class="h">#292C30</div></div>
+</div>
+<div class="note">Wells (terminals, inputs) sit on <span class="mono">floor</span> · cards on <span class="mono">low</span> · hover <span class="mono">high</span> · active <span class="mono">highest</span></div>
+</body></html>

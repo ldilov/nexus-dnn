@@ -1,0 +1,70 @@
+/* ─────────────────────────────────────────────────────────────────────
+   NexuDNN — spacing, density, control metrics, z-index
+   Spacing in screens goes through the density scale (--d-1 … --d-9),
+   which retunes itself under [data-density] on <body>.
+   Never hard-code padding/margin/gap in px.
+   ───────────────────────────────────────────────────────────────────── */
+
+:root {
+  /* Raw spacing primitives (sub-token use only) */
+  --sp-1: 2px;  --sp-2: 4px;  --sp-3: 6px;  --sp-4: 8px;
+  --sp-5: 10px; --sp-6: 12px; --sp-8: 16px; --sp-10: 20px;
+  --sp-12: 24px; --sp-16: 32px; --sp-20: 40px; --sp-24: 48px;
+
+  /* Density scale — cozy default */
+  --d-1: 4px;
+  --d-2: 8px;
+  --d-3: 12px;
+  --d-4: 16px;
+  --d-5: 20px;
+  --d-6: 24px;
+  --d-7: 32px;
+  --d-8: 44px;
+  --d-9: 64px;
+  --pad-card: 22px;
+  --pad-section: 28px;
+  --row-h: 52px;
+  --gap-card: 14px;
+
+  /* Control heights */
+  --control-sm: 28px;
+  --control-md: 32px;
+  --control-lg: 40px;
+
+  /* Icon sizes */
+  --icon-sm: 14px;
+  --icon-md: 16px;
+  --icon-lg: 20px;
+
+  /* Chip metrics */
+  --chip-h: 24px;
+  --chip-dot: 6px;
+
+  /* Focus ring */
+  --focus-ring: 2px;
+
+  /* Z-index ladder */
+  --z-base: 0; /* @kind other */
+  --z-dropdown: 100; /* @kind other */
+  --z-drawer: 200; /* @kind other */
+  --z-modal: 300; /* @kind other */
+  --z-toast: 400; /* @kind other */
+  --z-overlay: 500; /* @kind other */
+}
+
+/* ─── Density modes — set data-density on <body> ───────────────────── */
+[data-density="compact"] {
+  --d-1: 2px;  --d-2: 6px;  --d-3: 8px;   --d-4: 12px;
+  --d-5: 14px; --d-6: 16px; --d-7: 22px;  --d-8: 32px; --d-9: 48px;
+  --pad-card: 16px; --pad-section: 22px; --row-h: 44px; --gap-card: 10px;
+}
+[data-density="cozy"] {
+  --d-1: 4px;  --d-2: 8px;  --d-3: 12px;  --d-4: 16px;
+  --d-5: 20px; --d-6: 24px; --d-7: 32px;  --d-8: 44px; --d-9: 64px;
+  --pad-card: 22px; --pad-section: 28px; --row-h: 52px; --gap-card: 14px;
+}
+[data-density="spacious"] {
+  --d-1: 6px;  --d-2: 10px; --d-3: 16px;  --d-4: 22px;
+  --d-5: 28px; --d-6: 36px; --d-7: 48px;  --d-8: 64px; --d-9: 96px;
+  --pad-card: 32px; --pad-section: 44px; --row-h: 64px; --gap-card: 20px;
+}

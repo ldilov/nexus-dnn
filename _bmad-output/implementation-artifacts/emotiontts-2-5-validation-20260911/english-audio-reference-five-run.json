@@ -1,0 +1,35 @@
+{
+  "baseSeed": 42,
+  "cachePolicy": "force_regenerate",
+  "deploymentId": "01M26S5SAEPXJPN73E6FKZVQXM",
+  "exportArtifactRef": "01M26T5431GK85X49Y34TY06QT",
+  "finishedAt": 1789082636,
+  "kind": "batch",
+  "originalRunId": null,
+  "outputFormat": "wav",
+  "queuedAt": 1789082631,
+  "runId": "01M26T4ZN9DPX49Q9DX1SZTGA7",
+  "scriptSnapshot": "Your familiar voice brings a little comfort to this quiet afternoon.",
+  "seedStrategy": "fixed",
+  "speedFactor": 1.0,
+  "speedMode": "preserve_pitch",
+  "startedAt": 1789082631,
+  "status": "completed",
+  "utterances": [
+    {
+      "audioArtifactRef": "C:/Users/lazar/.nexus\\extensions\\nexus.audio.emotiontts\\runs\\01M26S5SAEPXJPN73E6FKZVQXM\\01M26T4ZN9DPX49Q9DX1SZTGA7\\001_english-audio-reference-five_001.wav",
+      "cacheHit": false,
+      "characterDisplay": "english-audio-reference-five",
+      "characterIndex": 1,
+      "characterSanitised": "english-audio-reference-five",
+      "durationMs": 4783,
+      "failureCategory": null,
+      "globalIndex": 1,
+      "resolvedEmotionMode": "none",
+      "sourceRunId": null,
+      "status": "completed",
+      "text": "Your familiar voice brings a little comfort to this quiet afternoon.",
+      "utteranceId": "01M26T4ZPKFE7PRSWJ9W5BWC1K"
+    }
+  ]
+}

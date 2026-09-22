@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>NexuDNN — Polished Prototype</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="stylesheet" href="styles/tokens.css?v=5" />
+<link rel="stylesheet" href="styles/shell.css?v=6" />
+<link rel="stylesheet" href="styles/screens.css?v=5" />
+<link rel="stylesheet" href="styles/deployment.css?v=1" />
+<style>
+  /* Prototype shell — screen switcher pinned bottom-center */
+  .proto-switcher {
+    position: fixed;
+    bottom: 16px; left: 50%;
+    transform: translateX(-50%);
+    display: flex; gap: 4px;
+    padding: 4px;
+    background: rgba(29, 32, 35, 0.85);
+    backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+    border: 1px solid rgba(186, 158, 255, 0.15);
+    border-radius: 999px;
+    z-index: 50;
+    box-shadow: 0 16px 40px rgba(0,0,0,0.6);
+    font-family: var(--font-ui);
+  }
+  .proto-switcher button {
+    height: 32px; padding: 0 14px;
+    background: transparent; border: none;
+    color: var(--on-surface-variant);
+    font-size: 12px; font-weight: 500;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 160ms;
+  }
+  .proto-switcher button:hover { color: var(--on-surface); }
+  .proto-switcher button.is-active { background: var(--accent); color: var(--on-primary); box-shadow: 0 0 16px var(--accent-glow); }
+</style>
+</head>
+<body data-accent="primary" data-density="spacious" data-card="flat">
+
+<div id="root"></div>
+
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+<script type="text/babel" src="tweaks-panel.jsx"></script>
+<script type="text/babel" src="screens/shell.jsx"></script>
+<script type="text/babel" src="screens/emotion-tts.jsx"></script>
+<script type="text/babel" src="screens/deployment-shell.jsx"></script>
+<script type="text/babel" src="screens/screens.jsx"></script>
+
+<script type="text/babel">
+const { useState, useEffect } = React;
+
+const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/{
+  "accent": "primary",
+  "density": "spacious",
+  "card": "glass",
+  "sidebar": "rail"
+}/*EDITMODE-END*/;
+
+const SCREENS = [
+  { id: "blueprint",         label: "Blueprint",      active: "modules",     crumbs: ["Modules", "Caption Studio", "Blueprint"],                C: () => <window.ScreenBlueprint /> },
+  { id: "draft",             label: "Draft",          active: "modules",     crumbs: ["Modules", "Code Reviewer", "Draft"],                     C: () => <window.ScreenDraft /> },
+  { id: "deployments",       label: "Deployments",    active: "deployments", crumbs: ["Deployments"],                                            C: () => <window.ScreenDeployments /> },
+  { id: "dep-aurora",        label: "Aurora bench",   active: "deployments", crumbs: ["Deployments", "Caption Studio", "Aurora bench"],          C: () => <window.ScreenDeploymentDetail /> },
+  { id: "dep-emotion-tts",   label: "Emotion TTS",    active: "deployments", crumbs: ["Deployments", "EmotionTTS", "Dialogue Batch"],            C: () => <window.ScreenDeploymentEmotionTTS /> },
+  { id: "dep-local-chat",    label: "Local Chat",     active: "deployments", crumbs: ["Deployments", "Local LLM", "Local Chat"],                 C: () => <window.ScreenDeploymentLocalChat /> },
+  { id: "dep-local-rag",     label: "Local RAG",      active: "deployments", crumbs: ["Deployments", "Local LLM", "Local RAG Chat"],             C: () => <window.ScreenDeploymentLocalRAG /> },
+  { id: "recipes",           label: "Recipes",        active: "recipes",     crumbs: ["Recipes"],                                                C: () => <window.ScreenRecipes /> },
+];
+
+function App() {
+  const [tweaks, setTweak] = useTweaks(TWEAK_DEFAULTS);
+  const [screen, setScreen] = useState("blueprint");
+
+  useEffect(() => {
+    document.body.dataset.accent  = tweaks.accent;
+    document.body.dataset.density = tweaks.density;
+    document.body.dataset.card    = tweaks.card;
+  }, [tweaks.accent, tweaks.density, tweaks.card]);
+
+  const current = SCREENS.find(s => s.id === screen) ?? SCREENS[0];
+
+  return (
+    <>
+      <Shell
+        activeId={current.active}
+        sidebarVariant={tweaks.sidebar}
+        breadcrumbs={current.crumbs}
+        runtime="GPU · A100 · 40GB"
+      >
+        <current.C />
+      </Shell>
+
+      <div className="proto-switcher" role="tablist">
+        {SCREENS.map(s => (
+          <button key={s.id} className={s.id === screen ? "is-active" : ""} onClick={() => setScreen(s.id)}>
+            {s.label}
+          </button>
+        ))}
+      </div>
+
+      <TweaksPanel title="Tweaks">
+        <TweakSection title="Theme">
+          <TweakRadio
+            label="Accent"
+            value={tweaks.accent}
+            onChange={v => setTweak("accent", v)}
+            options={[
+              { value: "primary",   label: "Violet" },
+              { value: "secondary", label: "Indigo" },
+              { value: "tertiary",  label: "Magma" },
+            ]}
+          />
+          <TweakRadio
+            label="Card style"
+            value={tweaks.card}
+            onChange={v => setTweak("card", v)}
+            options={[
+              { value: "flat",     label: "Flat" },
+              { value: "glass",    label: "Glass" },
+              { value: "elevated", label: "Elevated" },
+            ]}
+          />
+        </TweakSection>
+        <TweakSection title="Layout">
+          <TweakRadio
+            label="Density"
+            value={tweaks.density}
+            onChange={v => setTweak("density", v)}
+            options={[
+              { value: "compact",  label: "Compact" },
+              { value: "cozy",     label: "Cozy" },
+              { value: "spacious", label: "Spacious" },
+            ]}
+          />
+          <TweakRadio
+            label="Sidebar"
+            value={tweaks.sidebar}
+            onChange={v => setTweak("sidebar", v)}
+            options={[
+              { value: "expanded", label: "Expanded" },
+              { value: "rail",     label: "Rail" },
+              { value: "float",    label: "Float" },
+            ]}
+          />
+        </TweakSection>
+      </TweaksPanel>
+    </>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>

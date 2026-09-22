@@ -1,0 +1,38 @@
+[
+  {
+    "compileAvailable": null,
+    "compileGptEnabled": false,
+    "deploymentId": "01M26P9PCYPFR9VBW3W11Y7FNM",
+    "lastCompileFailureReason": null,
+    "modelFamily": "indextts-2",
+    "oasEnabled": true,
+    "oasSamplesSeen": 0,
+    "oasThresholdSource": "literature_default",
+    "oasThresholdUsed": 0.45,
+    "referencePreprocessEnabled": true
+  },
+  {
+    "compileAvailable": null,
+    "compileGptEnabled": false,
+    "deploymentId": "dep_019dcf7d-baf9-79a2-8555-84d3f22a761e",
+    "lastCompileFailureReason": null,
+    "modelFamily": "indextts-2-5",
+    "oasEnabled": true,
+    "oasSamplesSeen": 0,
+    "oasThresholdSource": "literature_default",
+    "oasThresholdUsed": 0.45,
+    "referencePreprocessEnabled": true
+  },
+  {
+    "compileAvailable": null,
+    "compileGptEnabled": false,
+    "deploymentId": "dep_019dcdeb-1e58-7be1-b9c4-ba0ad68f6636",
+    "lastCompileFailureReason": null,
+    "modelFamily": "indextts-2",
+    "oasEnabled": true,
+    "oasSamplesSeen": 0,
+    "oasThresholdSource": "literature_default",
+    "oasThresholdUsed": 0.45,
+    "referencePreprocessEnabled": true
+  }
+]

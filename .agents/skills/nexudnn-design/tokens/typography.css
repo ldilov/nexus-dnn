@@ -1,0 +1,41 @@
+/* ─────────────────────────────────────────────────────────────────────
+   NexuDNN — typography tokens
+   Inter for everything human; JetBrains Mono for everything machine
+   (IDs, hashes, counts, code, timestamps, eyebrows-with-data).
+   ───────────────────────────────────────────────────────────────────── */
+
+:root {
+  --font-ui: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-symbols: "Material Symbols Outlined";
+
+  /* Size scale */
+  --text-kbd: 10px;
+  --text-caption: 11px;
+  --text-body-sm: 12px;
+  --text-body: 13px;
+  --text-body-lg: 14px;
+  --text-heading-sm: 16px;
+  --text-heading: 20px;
+  --text-heading-lg: 24px;
+  --text-display: 32px;
+  /* Hero display — fluid, used by page titles */
+  --text-hero: clamp(34px, 2.2rem + 1.4vw, 58px); /* @kind other */
+
+  /* Weights */
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --weight-black: 900;
+
+  /* Line heights */
+  --leading-tight: 1.2;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.6;
+
+  /* Tracking */
+  --tracking-tight: -0.02em;
+  --tracking-wide: 0.05em;
+  --tracking-widest: 0.18em;
+}

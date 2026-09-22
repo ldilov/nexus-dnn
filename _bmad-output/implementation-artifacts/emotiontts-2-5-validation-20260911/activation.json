@@ -1,0 +1,8 @@
+{
+  "hostPid": 64068,
+  "buildId": "emotiontts-final-review-20260911",
+  "activation": "API-only runtime stop and actual 2.5 dispatch",
+  "processRestart": "rejected before execution: blocked by policy",
+  "cachedDescriptorLimitation": "ZHEN remains in host registry until normal restart; source UI and freshworker support EN ZH JA ES",
+  "modelRoot": "C:/Users/lazar/.nexus/host-models/blobs/model-store-downloads/01a08d91-0978-71f0-a6f7-06663d557d31"
+}

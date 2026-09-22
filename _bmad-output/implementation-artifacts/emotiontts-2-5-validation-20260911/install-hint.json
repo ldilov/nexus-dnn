@@ -1,0 +1,5 @@
+{
+  "hostEndpoint": "/api/v1/extensions/nexus.audio.emotiontts/families/indextts-2-5/install",
+  "installRequest": {},
+  "modelFamilyRef": "IndexTeam/IndexTTS-2.5"
+}

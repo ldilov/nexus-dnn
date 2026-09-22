@@ -1,0 +1,35 @@
+{
+  "baseSeed": 42,
+  "cachePolicy": "force_regenerate",
+  "deploymentId": "01M26S5SAEPXJPN73E6FKZVQXM",
+  "exportArtifactRef": "01M26T47HFRGMYJGBBG6TJMM7F",
+  "finishedAt": 1789082607,
+  "kind": "batch",
+  "originalRunId": null,
+  "outputFormat": "wav",
+  "queuedAt": 1789082598,
+  "runId": "01M26T3YZWRGZRMDJNDVXKZSM6",
+  "scriptSnapshot": "I am glad you are here, and tomorrow feels full of promise.",
+  "seedStrategy": "fixed",
+  "speedFactor": 1.0,
+  "speedMode": "preserve_pitch",
+  "startedAt": 1789082598,
+  "status": "completed",
+  "utterances": [
+    {
+      "audioArtifactRef": "C:/Users/lazar/.nexus\\extensions\\nexus.audio.emotiontts\\runs\\01M26S5SAEPXJPN73E6FKZVQXM\\01M26T3YZWRGZRMDJNDVXKZSM6\\001_english-qwen-five_001.wav",
+      "cacheHit": false,
+      "characterDisplay": "english-qwen-five",
+      "characterIndex": 1,
+      "characterSanitised": "english-qwen-five",
+      "durationMs": 3866,
+      "failureCategory": null,
+      "globalIndex": 1,
+      "resolvedEmotionMode": "none",
+      "sourceRunId": null,
+      "status": "completed",
+      "text": "I am glad you are here, and tomorrow feels full of promise.",
+      "utteranceId": "01M26T3Z0TXHMKBG4H2XEGZT92"
+    }
+  ]
+}

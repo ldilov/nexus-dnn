@@ -1,0 +1,28 @@
+{
+  "checkedAt": "2026-09-11T00:11:52.1195533Z",
+  "familyStatus": "available",
+  "assets": [
+    {
+      "asset": "emotion-tts.js",
+      "httpStatus": 200,
+      "bytes": 998075,
+      "matchesLocal": true,
+      "etag": [
+        "W/\"f3abb-18d41bc4e190bbf0\""
+      ],
+      "hasInstalledMessage": true
+    },
+    {
+      "asset": "emotion-tts.css",
+      "httpStatus": 200,
+      "bytes": 153736,
+      "matchesLocal": true,
+      "etag": [
+        "W/\"25888-18d41bc4e190bbf0\""
+      ],
+      "hasInstalledMessage": null
+    }
+  ],
+  "focusedWebTestsPassed": 35,
+  "browserVerification": "Unavailable: CDP timeouts and local navigation error."
+}

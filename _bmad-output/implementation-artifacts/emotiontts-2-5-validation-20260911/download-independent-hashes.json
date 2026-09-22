@@ -1,0 +1,50 @@
+[
+  {
+    "filename": "codec.pth",
+    "bytes": 607290935,
+    "sha256": "d15cbed16a40f478438c961fb043f68dfa6353bf56c966761315db3433e9722c",
+    "matches": true
+  },
+  {
+    "filename": "config.yaml",
+    "bytes": 2860,
+    "sha256": "18adf417be3e8f5e2e48e30f7420c719170a6870619436250f360d626877870e",
+    "matches": true
+  },
+  {
+    "filename": "feat1.pt",
+    "bytes": 57170,
+    "sha256": "f219cb447d80216ba615666da2ff8d63ac544eee26657f3a7b278692bf7a67c4",
+    "matches": true
+  },
+  {
+    "filename": "feat2.pt",
+    "bytes": 374866,
+    "sha256": "9c4292e96dee535aea9a6206e9a0c856dd578dde9212acdb16dd3ada4d12bf80",
+    "matches": true
+  },
+  {
+    "filename": "gpt.pth",
+    "bytes": 3259599833,
+    "sha256": "43a8f4c30eccdf201958d3b9713511482c19d56dc20b0b1c4ee1e6b080b19d85",
+    "matches": true
+  },
+  {
+    "filename": "multilingual_zh_ja_yue_char_del.tiktoken",
+    "bytes": 907395,
+    "sha256": "747979631e813193436aabcff7c1c235d37de8097b71c563ec8b63b7a515c718",
+    "matches": true
+  },
+  {
+    "filename": "s2mel.pth",
+    "bytes": 414908601,
+    "sha256": "9b1b0003fc189c94cc349758d7ebc25f903b7eb2de4602879959cc64ce816456",
+    "matches": true
+  },
+  {
+    "filename": "wav2vec2bert_stats.pt",
+    "bytes": 9343,
+    "sha256": "c9c176c2b8850ab2e3ba828bbfa969deaf4566ce55db5f2687b8430b87526ad2",
+    "matches": true
+  }
+]

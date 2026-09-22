@@ -1,0 +1,18 @@
+{
+  "baseSeed": 42,
+  "cachePolicy": "force_regenerate",
+  "deploymentId": "01M26P9PCYPFR9VBW3W11Y7FNM",
+  "finishedAt": null,
+  "kind": "batch",
+  "originalRunId": null,
+  "outputFormat": "wav",
+  "queuedAt": 1789081015,
+  "runId": "01M26RKMTHSCA1HSCM8RG38CZ0",
+  "scriptSnapshot": "The next journey begins now, with a clear voice and a calm heart.",
+  "seedStrategy": "fixed",
+  "speedFactor": 1.0,
+  "speedMode": "preserve_pitch",
+  "startedAt": null,
+  "status": "queued",
+  "utterances": []
+}

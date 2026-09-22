@@ -1,0 +1,37 @@
+[
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a05980-de07-7831-b2cc-08bc87c4c65c\\hf_cache\\campplus_cn_common.bin",
+    "Length": 28036335,
+    "LastWriteTime": "2026-04-27T18:04:45.4599896+03:00"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a05980-de07-7831-b2cc-08bc87c4c65c\\hf_cache\\semantic_codec_model.safetensors",
+    "Length": 177183712,
+    "LastWriteTime": "2026-04-27T18:04:43.1148663+03:00"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a05980-de07-7831-b2cc-08bc87c4c65c\\hf_cache\\bigvgan\\bigvgan_generator.pt",
+    "Length": 449228171,
+    "LastWriteTime": "2026-04-27T18:04:51.4789935+03:00"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a05980-de07-7831-b2cc-08bc87c4c65c\\hf_cache\\bigvgan\\config.json",
+    "Length": 1405,
+    "LastWriteTime": "2026-04-27T18:04:46.0824085+03:00"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a05980-de07-7831-b2cc-08bc87c4c65c\\hf_cache\\w2v-bert-2.0\\config.json",
+    "Length": 1874,
+    "LastWriteTime": "2026-04-27T18:04:01.0123577+03:00"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a05980-de07-7831-b2cc-08bc87c4c65c\\hf_cache\\w2v-bert-2.0\\model.safetensors",
+    "Length": 2322063736,
+    "LastWriteTime": "2026-04-27T18:04:38.2965369+03:00"
+  },
+  {
+    "FullName": "C:\\Users\\lazar\\.nexus\\host-models\\blobs\\model-store-downloads\\01a05980-de07-7831-b2cc-08bc87c4c65c\\hf_cache\\w2v-bert-2.0\\preprocessor_config.json",
+    "Length": 275,
+    "LastWriteTime": "2026-04-27T18:04:00.4013765+03:00"
+  }
+]

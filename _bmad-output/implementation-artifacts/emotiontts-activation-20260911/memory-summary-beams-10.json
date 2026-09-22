@@ -1,0 +1,50 @@
+[
+  {
+    "path": "\\\\lazar\\gpu adapter memory(luid_0x00000000_0x000144b8_phys_0)\\dedicated usage",
+    "samples": 178,
+    "firstUtc": "2026-09-10T22:29:11.3247805Z",
+    "lastUtc": "2026-09-10T22:32:52.0204223Z",
+    "minMiB": 13681.015625,
+    "maxMiB": 14421.02734375
+  },
+  {
+    "path": "\\\\lazar\\gpu adapter memory(luid_0x00000000_0x000144b8_phys_0)\\shared usage",
+    "samples": 178,
+    "firstUtc": "2026-09-10T22:29:11.3260709Z",
+    "lastUtc": "2026-09-10T22:32:52.0216568Z",
+    "minMiB": 408.453125,
+    "maxMiB": 481.26953125
+  },
+  {
+    "path": "\\\\lazar\\gpu adapter memory(luid_0x00000000_0x000164ee_phys_0)\\dedicated usage",
+    "samples": 178,
+    "firstUtc": "2026-09-10T22:29:11.3254342Z",
+    "lastUtc": "2026-09-10T22:32:52.0210426Z",
+    "minMiB": 0.0,
+    "maxMiB": 0.0
+  },
+  {
+    "path": "\\\\lazar\\gpu adapter memory(luid_0x00000000_0x000164ee_phys_0)\\shared usage",
+    "samples": 178,
+    "firstUtc": "2026-09-10T22:29:11.3268406Z",
+    "lastUtc": "2026-09-10T22:32:52.0222753Z",
+    "minMiB": 0.0078125,
+    "maxMiB": 0.0078125
+  },
+  {
+    "path": "\\\\lazar\\gpu process memory(pid_25076_luid_0x00000000_0x000144b8_phys_0)\\dedicated usage",
+    "samples": 178,
+    "firstUtc": "2026-09-10T22:29:11.3232475Z",
+    "lastUtc": "2026-09-10T22:32:52.0193818Z",
+    "minMiB": 8453.58984375,
+    "maxMiB": 9065.59375
+  },
+  {
+    "path": "\\\\lazar\\gpu process memory(pid_25076_luid_0x00000000_0x000144b8_phys_0)\\shared usage",
+    "samples": 178,
+    "firstUtc": "2026-09-10T22:29:11.3240501Z",
+    "lastUtc": "2026-09-10T22:32:52.0199489Z",
+    "minMiB": 82.0,
+    "maxMiB": 82.0
+  }
+]

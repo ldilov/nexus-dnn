@@ -1,0 +1,12 @@
+{
+  "badge": "ready",
+  "lastErrorCategory": null,
+  "modelLoaded": true,
+  "uptimeSeconds": 30,
+  "vramTotalMb": 16275,
+  "vramUsedMb": 6412,
+  "workersActive": 1,
+  "workersCeiling": 1,
+  "workersWarm": 1,
+  "workersWarming": 0
+}

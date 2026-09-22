@@ -1,0 +1,34 @@
+{
+  "baseSeed": 42,
+  "cachePolicy": "force_regenerate",
+  "deploymentId": "01M26P9PCYPFR9VBW3W11Y7FNM",
+  "finishedAt": 1789081015,
+  "kind": "batch",
+  "originalRunId": null,
+  "outputFormat": "wav",
+  "queuedAt": 1789080993,
+  "runId": "01M26RK04Y6BSCFPSAXC5SXDJ0",
+  "scriptSnapshot": "At dawn, the station was almost empty. A thin ribbon of sunlight crossed the wooden floor, and the clock above the ticket window counted the quiet minutes. I had arrived early because waiting felt easier than saying goodbye. Beyond the glass, the hills were pale and distant. Somewhere on the platform, a porter moved an old trolley, its wheels tapping over the gaps between the stones. I listened until the sound disappeared around the corner.\n\nMy sister stood beside the doorway with a blue scarf folded over her arm. She had promised that this journey would be simple, but neither of us believed that simple meant easy. We had spent the previous evening sorting photographs, leaving the blurred ones in their envelopes and placing the clear ones carefully inside a small box. There were pictures of summer gardens, unfinished birthday cakes, and a dog that always looked away from the camera. Ordinary things had become difficult to put down.\n\nThe announcement came softly through the loudspeaker. Our train would leave from the far platform in ten minutes. We crossed the bridge without speaking, carrying one bag each. Below us, the rails curved toward the edge of town. The bakery had opened, and the smell of warm bread drifted across the tracks. For a moment, I wanted to forget the timetable and walk back into the streets we knew. My sister noticed me hesitate, then rested her hand briefly on my shoulder.\n\nInside the carriage, the seats faced a wide window. We placed the box beneath the table where it would stay upright. Across the aisle, a child was counting birds on the roof of the station. Each time a bird flew away, the count began again. I found myself smiling at the seriousness of this small task. There was something reassuring about beginning again without apology, about accepting that the world might move before the counting was finished.\n\nWhen the train finally started, the platform slipped backward. My sister unfolded the scarf and laid it between us. We watched the last familiar buildings pass, followed by fields bright with morning dew. Nothing had been settled, and the ache of leaving remained, but it no longer filled every corner of my thoughts. We opened the box and chose the first photograph together. Outside, the light grew warmer. Ahead of us was a place we had never seen, and enough time to learn its name.\n",
+  "seedStrategy": "fixed",
+  "speedFactor": 1.0,
+  "speedMode": "preserve_pitch",
+  "startedAt": 1789080994,
+  "status": "cancelled",
+  "utterances": [
+    {
+      "audioArtifactRef": null,
+      "cacheHit": false,
+      "characterDisplay": "Verification_final_review_cancel",
+      "characterIndex": 1,
+      "characterSanitised": "Verification_final_review_cancel",
+      "durationMs": null,
+      "failureCategory": null,
+      "globalIndex": 1,
+      "resolvedEmotionMode": "none",
+      "sourceRunId": null,
+      "status": "cancelled",
+      "text": "At dawn, the station was almost empty. A thin ribbon of sunlight crossed the wooden floor, and the clock above the ticket window counted the quiet minutes. I had arrived early because waiting felt easier than saying goodbye. Beyond the glass, the hills were pale and distant. Somewhere on the platform, a porter moved an old trolley, its wheels tapping over the gaps between the stones. I listened until the sound disappeared around the corner.\n\nMy sister stood beside the doorway with a blue scarf folded over her arm. She had promised that this journey would be simple, but neither of us believed that simple meant easy. We had spent the previous evening sorting photographs, leaving the blurred ones in their envelopes and placing the clear ones carefully inside a small box. There were pictures of summer gardens, unfinished birthday cakes, and a dog that always looked away from the camera. Ordinary things had become difficult to put down.\n\nThe announcement came softly through the loudspeaker. Our train would leave from the far platform in ten minutes. We crossed the bridge without speaking, carrying one bag each. Below us, the rails curved toward the edge of town. The bakery had opened, and the smell of warm bread drifted across the tracks. For a moment, I wanted to forget the timetable and walk back into the streets we knew. My sister noticed me hesitate, then rested her hand briefly on my shoulder.\n\nInside the carriage, the seats faced a wide window. We placed the box beneath the table where it would stay upright. Across the aisle, a child was counting birds on the roof of the station. Each time a bird flew away, the count began again. I found myself smiling at the seriousness of this small task. There was something reassuring about beginning again without apology, about accepting that the world might move before the counting was finished.\n\nWhen the train finally started, the platform slipped backward. My sister unfolded the scarf and laid it between us. We watched the last familiar buildings pass, followed by fields bright with morning dew. Nothing had been settled, and the ache of leaving remained, but it no longer filled every corner of my thoughts. We opened the box and chose the first photograph together. Outside, the light grew warmer. Ahead of us was a place we had never seen, and enough time to learn its name.\n",
+      "utteranceId": "01M26RK06W466EGXQ68ASGD6DZ"
+    }
+  ]
+}

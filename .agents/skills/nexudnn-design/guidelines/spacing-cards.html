@@ -1,0 +1,17 @@
+<!-- @dsCard group="Spacing" viewport="700x190" subtitle="data-card variants + elevation shadows" name="Cards & elevation" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../tokens/fonts.css"><link rel="stylesheet" href="../styles.css">
+<style>
+  body { padding: 16px 20px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px;
+         background: radial-gradient(circle at 20% 0%, rgba(132,85,239,0.12), transparent 50%), var(--surface); }
+  .demo { padding: 14px; min-height: 120px; display: flex; flex-direction: column; gap: 8px; border-radius: var(--r-lg); }
+  .t { font-size: 13px; font-weight: 500; }
+  .s { font-family: var(--font-mono); font-size: 9.5px; color: var(--on-surface-muted); }
+  .b { font-size: 11.5px; color: var(--on-surface-variant); }
+</style></head><body>
+<div class="demo surface-card" data-card="flat" style="background:var(--surface-low);border:1px solid transparent;box-shadow:none">
+  <span class="t">Flat</span><span class="s">data-card="flat"</span><span class="b">Default. Tonal lift only — no border, no shadow.</span></div>
+<div class="demo" data-card="glass" style="background:rgba(29,32,35,0.62);border:1px solid rgba(186,158,255,0.08);box-shadow:var(--shadow-sm);backdrop-filter:blur(20px) saturate(1.2)">
+  <span class="t">Glass</span><span class="s">data-card="glass"</span><span class="b">Floating-over-content only: inspectors, menus, toasts.</span></div>
+<div class="demo" data-card="elevated" style="background:var(--surface-high);border:1px solid rgba(70,72,74,0.22);box-shadow:var(--shadow-md)">
+  <span class="t">Elevated</span><span class="s">data-card="elevated"</span><span class="b">shadow-sm / md / lg + accent glow for selection.</span></div>
+</body></html>

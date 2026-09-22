@@ -1,0 +1,13 @@
+{
+  "backendRuntimePreference": null,
+  "createdAt": 1789081609,
+  "defaultGenerationOverridesJson": "{}",
+  "defaultOutputFormat": "wav",
+  "defaultSpeedFactor": 1.0,
+  "deploymentId": "01M26S5SAEPXJPN73E6FKZVQXM",
+  "displayName": "Verification - IndexTTS 2.5 - 2026-09-11",
+  "hostExtensionInstanceRef": "default",
+  "mostRecentRunId": null,
+  "partialRunId": null,
+  "updatedAt": 1789081609
+}

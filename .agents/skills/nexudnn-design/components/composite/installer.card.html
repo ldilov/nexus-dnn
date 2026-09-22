@@ -1,0 +1,78 @@
+<!-- @dsCard group="Components" viewport="760x460" subtitle="Dependency plan banner + step rows — one status signal per row" name="Installer" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../../tokens/fonts.css"><link rel="stylesheet" href="../../styles.css">
+<style> body { padding: 16px 20px; display: flex; flex-direction: column; gap: 16px; } </style></head><body>
+
+<header class="dep-banner">
+  <div class="dep-banner__row">
+    <span class="dep-banner__fraction">1<span class="den">/13</span></span>
+    <div class="dep-banner__text">
+      <span class="dep-banner__eyebrow">Dependency plan · 13 steps</span>
+      <span class="dep-banner__headline">27.3 GB remaining · ↓ 8.4 MB/s</span>
+    </div>
+    <div class="dep-banner__actions"><button class="btn btn-secondary">Cancel</button></div>
+  </div>
+  <div class="dep-strip">
+    <span class="dep-strip__seg is-run"></span><span class="dep-strip__seg is-ok"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span><span class="dep-strip__seg"></span>
+  </div>
+</header>
+
+<div class="dep-group">
+  <article class="dep-row dep-row--running">
+    <span class="dep-tile">λ</span>
+    <div class="dep-body">
+      <div class="dep-title-row"><span class="dep-id">python</span><span class="dep-type">Runtime</span></div>
+      <span class="dep-sub">language runtime</span>
+      <div class="dep-progress"><span class="dep-progress__fill" style="width:59%"></span></div>
+      <div class="dep-live"><b>Installing</b><span class="sep">·</span><span>124 MB / 210 MB · 59% · 8.4 MB/s · ETA 12s</span></div>
+    </div>
+    <div class="dep-trail"><span class="dep-status dep-status--running"><span class="dep-status__dot"></span>Installing</span></div>
+  </article>
+
+  <article class="dep-row">
+    <span class="dep-tile">▣</span>
+    <div class="dep-body">
+      <div class="dep-title-row"><span class="dep-id">ffmpeg</span><span class="dep-type">Binary</span></div>
+      <span class="dep-sub">ffmpeg &gt;=4.0 (system path)</span>
+    </div>
+    <div class="dep-trail">
+      <span class="dep-status dep-status--ok"><span class="dep-status__dot"></span>Installed</span>
+      <button class="dep-act" data-disabled>Reinstall</button>
+    </div>
+  </article>
+
+  <article class="dep-row">
+    <span class="dep-tile dep-tile--dim">{}</span>
+    <div class="dep-body">
+      <div class="dep-title-row"><span class="dep-id">pkgs</span><span class="dep-type">Packages</span></div>
+      <span class="dep-sub">third-party packages</span>
+      <div class="dep-meta-row"><span class="dep-req">requires <b>python</b></span></div>
+      <button class="dep-error-toggle">Hide error details</button>
+      <div class="dep-error" role="alert">
+        <span class="dep-error__line">pip: subprocess exited with code 1</span>
+        <span class="dep-error__hint">A wheel failed to build. Retry usually resolves transient network errors.</span>
+        <pre class="dep-error__log">ERROR: Failed building wheel for xformers
+error: command '/usr/bin/gcc' failed with exit code 1</pre>
+      </div>
+    </div>
+    <div class="dep-trail">
+      <span class="dep-status dep-status--failed"><span class="dep-status__dot"></span>Failed</span>
+      <button class="dep-retry">Retry</button>
+    </div>
+  </article>
+
+  <article class="dep-row">
+    <span class="dep-tile dep-tile--dim" style="width:26px;height:26px;font-size:11px;border-radius:var(--r-sm)">✦</span>
+    <div class="dep-body">
+      <div class="dep-title-row"><span class="dep-id">model_wan_base</span></div>
+      <div class="dep-meta-row"><span>1/2 files</span><span class="sep">·</span><span>8.4 GB</span><span class="sep">·</span><span class="dep-req">requires <b>python</b></span></div>
+      <div class="dep-progress dep-progress--paused"><span class="dep-progress__fill" style="width:38%"></span></div>
+      <div class="dep-live"><b>Paused</b><span class="sep">·</span><span>3.2 GB / 8.4 GB · 38%</span></div>
+    </div>
+    <div class="dep-trail">
+      <span class="dep-status dep-status--paused"><span class="dep-status__dot"></span>Paused</span>
+      <button class="dep-act">Install only this</button>
+    </div>
+  </article>
+</div>
+
+</body></html>

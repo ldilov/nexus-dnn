@@ -1,0 +1,1 @@
+{"data":{"status":"healthy","details":{"subsystems":[{"name":"database","status":"ok"},{"name":"artifact_store","status":"ok"},{"name":"extension_registry","status":"ok"},{"name":"worker_manager","status":"ok"},{"name":"event_bus","status":"ok"}],"version":"0.1.0"}},"meta":{"timestamp":"2026-09-10T22:13:46.685500500+00:00"}}

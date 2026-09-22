@@ -1,0 +1,132 @@
+diff --git a/extensions/builtin/emotion-tts/web/src/views/recipe/components/run_panel.tsx b/extensions/builtin/emotion-tts/web/src/views/recipe/components/run_panel.tsx
+index aa7acb39..2acac7aa 100644
+--- a/extensions/builtin/emotion-tts/web/src/views/recipe/components/run_panel.tsx
++++ b/extensions/builtin/emotion-tts/web/src/views/recipe/components/run_panel.tsx
+@@ -206,7 +206,9 @@ export function RunPanel(props: Props): JSX.Element {
+                 completedFiredRef.current = true;
+                 teardownStreams();
+                 setPhase("terminal");
+-                dispatchRunCompleted();
++                // Only a successful terminal state retires the cast; an
++                // all-failed run must keep the user's casting for retry.
++                if (countByStatus(withMetrics).done > 0) dispatchRunCompleted();
+               }
+               return withMetrics;
+             });
+diff --git a/extensions/builtin/emotion-tts/web/tests/unit/run_panel_fanout.test.tsx b/extensions/builtin/emotion-tts/web/tests/unit/run_panel_fanout.test.tsx
+index cce953cd..33e7bca2 100644
+--- a/extensions/builtin/emotion-tts/web/tests/unit/run_panel_fanout.test.tsx
++++ b/extensions/builtin/emotion-tts/web/tests/unit/run_panel_fanout.test.tsx
+@@ -244,6 +244,8 @@ describe("RunPanel storyboard fan-out", () => {
+     const last = progressSnapshots[progressSnapshots.length - 1]!;
+     expect(last.get("j2")?.status).toBe("done");
+     expect([...last.values()].filter((v) => v.status === "cancelled")).toHaveLength(5);
++    // Cancelling never retires the cast, even with a produced segment present.
++    expect(dispatchRunCompletedMock).not.toHaveBeenCalled();
+   });
+ 
+   it("does not broadcast run-completed more than once when N runs all cross terminal", async () => {
+@@ -282,6 +284,103 @@ describe("RunPanel storyboard fan-out", () => {
+     });
+   });
+ 
++  it("broadcasts run-completed exactly once on a mixed outcome (the partial equivalent)", async () => {
++    createRunsMock.mockResolvedValue([
++      { runId: "runA", queuePosition: 0, preflight: { unresolvedCharacters: [], predictedFilenames: [], parserWarnings: [] } },
++      { runId: "runB", queuePosition: 0, preflight: { unresolvedCharacters: [], predictedFilenames: [], parserWarnings: [] } },
++      { runId: "runC", queuePosition: 0, preflight: { unresolvedCharacters: [], predictedFilenames: [], parserWarnings: [] } },
++    ]);
++
++    const progressSnapshots: Array<Map<string, { status: string }>> = [];
++    renderPanel({
++      onJobProgressChange: (m) => progressSnapshots.push(m as Map<string, { status: string }>),
++    });
++    const button = await screen.findByRole("button", { name: /Generate/i });
++    await act(async () => {
++      button.click();
++    });
++    await waitFor(() => expect(streams.size).toBe(3));
++
++    const done = (runId: string, idx: number): ProgressEvent => ({
++      type: "segment_completed",
++      runId,
++      globalIndex: idx,
++      durationMs: 10,
++      cacheHit: false,
++      audioArtifactRef: "ref",
++    });
++    const failed = (runId: string, idx: number): ProgressEvent => ({
++      type: "segment_failed",
++      runId,
++      globalIndex: idx,
++      failureCategory: "synthesis_failed",
++      failureDetail: "boom",
++    });
++
++    // 5 of 6 fail — a single success is enough to retire the cast, which is
++    // what pins the guard at `done > 0` rather than `done === total`.
++    await act(async () => {
++      streams.get("runA")?.(failed("runA", 1));
++      streams.get("runA")?.(failed("runA", 2));
++      streams.get("runB")?.(failed("runB", 1));
++      streams.get("runB")?.(failed("runB", 2));
++      streams.get("runC")?.(failed("runC", 1));
++      streams.get("runC")?.(done("runC", 2));
++    });
++
++    await waitFor(() => {
++      expect(dispatchRunCompletedMock).toHaveBeenCalledTimes(1);
++    });
++    const last = progressSnapshots[progressSnapshots.length - 1]!;
++    expect([...last.values()].filter((v) => v.status === "done")).toHaveLength(1);
++    expect([...last.values()].filter((v) => v.status === "failed")).toHaveLength(5);
++  });
++
++  it("does not broadcast run-completed when every segment fails, but still settles terminal", async () => {
++    createRunsMock.mockResolvedValue([
++      { runId: "runA", queuePosition: 0, preflight: { unresolvedCharacters: [], predictedFilenames: [], parserWarnings: [] } },
++      { runId: "runB", queuePosition: 0, preflight: { unresolvedCharacters: [], predictedFilenames: [], parserWarnings: [] } },
++      { runId: "runC", queuePosition: 0, preflight: { unresolvedCharacters: [], predictedFilenames: [], parserWarnings: [] } },
++    ]);
++
++    const progressSnapshots: Array<Map<string, { status: string }>> = [];
++    renderPanel({
++      onJobProgressChange: (m) => progressSnapshots.push(m as Map<string, { status: string }>),
++    });
++    const button = await screen.findByRole("button", { name: /Generate/i });
++    await act(async () => {
++      button.click();
++    });
++    await waitFor(() => expect(streams.size).toBe(3));
++
++    const failed = (runId: string, idx: number): ProgressEvent => ({
++      type: "segment_failed",
++      runId,
++      globalIndex: idx,
++      failureCategory: "synthesis_failed",
++      failureDetail: "boom",
++    });
++    await act(async () => {
++      streams.get("runA")?.(failed("runA", 1));
++      streams.get("runA")?.(failed("runA", 2));
++      streams.get("runB")?.(failed("runB", 1));
++      streams.get("runB")?.(failed("runB", 2));
++      streams.get("runC")?.(failed("runC", 1));
++      streams.get("runC")?.(failed("runC", 2));
++    });
++
++    // Terminal still settles: streams torn down, Generate re-enabled.
++    await waitFor(() => {
++      const regen = screen.getByRole("button", { name: /^Generate$/i }) as HTMLButtonElement;
++      expect(regen.disabled).toBe(false);
++    });
++    expect(streams.size).toBe(0);
++    const last = progressSnapshots[progressSnapshots.length - 1]!;
++    expect([...last.values()].every((v) => v.status === "failed")).toBe(true);
++    // The cast must survive an all-failed run so the user can retry.
++    expect(dispatchRunCompletedMock).not.toHaveBeenCalled();
++  });
++
+   it("with workersActive=1 issues a single chunk containing all jobs (single-batch mode)", async () => {
+     getRuntimeHealthMock.mockResolvedValue({
+       badge: "running",

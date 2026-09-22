@@ -1,0 +1,50 @@
+<!-- @dsCard group="Spacing" viewport="700x190" subtitle="Four legal curves, drawn to scale — click to replay" name="Easing curves" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../tokens/fonts.css"><link rel="stylesheet" href="../styles.css">
+<style>
+  body { padding: 14px 16px; display: flex; gap: 10px; cursor: pointer; }
+  .e { flex: 1; background: var(--surface-low); border-radius: var(--r-md); padding: 10px 12px 12px; }
+  .e b { display: block; font-size: 11.5px; font-weight: 500; color: var(--on-surface); }
+  .e .k { font-family: var(--font-mono); font-size: 8.5px; color: var(--on-surface-muted); display: block; margin-bottom: 4px; }
+  .e svg { width: 100%; height: 64px; display: block; }
+  .e path { fill: none; stroke: var(--accent); stroke-width: 2; }
+  .e line { stroke: rgba(70,72,74,0.35); stroke-width: 1; stroke-dasharray: 3 3; }
+  .track { position: relative; height: 8px; margin-top: 8px; }
+  .track::before { content: ""; position: absolute; inset: 3px 0; border-radius: 999px; background: var(--surface-floor); }
+  .dot { position: absolute; top: 0; left: 0; width: 8px; height: 8px; border-radius: 999px; background: var(--accent); box-shadow: 0 0 8px var(--accent-glow); }
+  body.go .dot { transform: translateX(var(--tw)); }
+  .e:nth-child(1) .dot { transition: transform var(--dur-slower) var(--ease-default); }
+  .e:nth-child(2) .dot { transition: transform var(--dur-slower) var(--ease-spring); }
+  .e:nth-child(3) .dot { transition: transform var(--dur-slower) var(--ease-exit); }
+  .e:nth-child(4) .dot { transition: transform var(--dur-slower) var(--ease-out-expo); }
+</style></head><body>
+
+<div class="e"><b>default</b><span class="k">cubic-bezier(0.2, 0, 0, 1)</span>
+  <svg viewBox="0 0 100 100"><line x1="0" y1="40" x2="100" y2="40"></line><line x1="0" y1="90" x2="100" y2="90"></line><path d="M0,90 C20,90 0,40 100,40"></path></svg>
+  <div class="track"><span class="dot"></span></div></div>
+
+<div class="e"><b>spring</b><span class="k">cubic-bezier(0.34, 1.56, 0.64, 1)</span>
+  <svg viewBox="0 0 100 100"><line x1="0" y1="40" x2="100" y2="40"></line><line x1="0" y1="90" x2="100" y2="90"></line><path d="M0,90 C34,12 64,40 100,40"></path></svg>
+  <div class="track"><span class="dot"></span></div></div>
+
+<div class="e"><b>exit</b><span class="k">cubic-bezier(0.4, 0, 1, 1)</span>
+  <svg viewBox="0 0 100 100"><line x1="0" y1="40" x2="100" y2="40"></line><line x1="0" y1="90" x2="100" y2="90"></line><path d="M0,90 C40,90 100,40 100,40"></path></svg>
+  <div class="track"><span class="dot"></span></div></div>
+
+<div class="e"><b>out-expo</b><span class="k">cubic-bezier(0.16, 1, 0.3, 1)</span>
+  <svg viewBox="0 0 100 100"><line x1="0" y1="40" x2="100" y2="40"></line><line x1="0" y1="90" x2="100" y2="90"></line><path d="M0,90 C16,40 30,40 100,40"></path></svg>
+  <div class="track"><span class="dot"></span></div></div>
+
+<script>
+  document.querySelectorAll('.track').forEach(function (t) {
+    t.style.setProperty('--tw', (t.offsetWidth - 8) + 'px');
+  });
+  var reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function replay() {
+    document.body.classList.remove('go');
+    void document.body.offsetWidth;
+    document.body.classList.add('go');
+  }
+  if (!reduced) { setTimeout(replay, 400); } else { document.body.classList.add('go'); }
+  document.body.addEventListener('click', function () { if (!reduced) replay(); });
+</script>
+</body></html>

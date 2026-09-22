@@ -1,0 +1,38 @@
+{
+  "prebuiltSegments": [
+    {
+      "text": "At dawn, the station was almost empty. A thin ribbon of sunlight crossed the wooden floor, and the clock above the ticket window counted the quiet minutes. I had arrived early because waiting felt easier than saying goodbye. Beyond the glass, the hills were pale and distant. Somewhere on the platform, a porter moved an old trolley, its wheels tapping over the gaps between the stones. I listened until the sound disappeared around the corner.\n\nMy sister stood beside the doorway with a blue scarf folded over her arm. She had promised that this journey would be simple, but neither of us believed that simple meant easy. We had spent the previous evening sorting photographs, leaving the blurred ones in their envelopes and placing the clear ones carefully inside a small box. There were pictures of summer gardens, unfinished birthday cakes, and a dog that always looked away from the camera. Ordinary things had become difficult to put down.",
+      "voice_asset_id": "01M26S5SFH3GR8G02Q95N0AJPG",
+      "speaker_label": "english-passage-ten",
+      "emotion": {
+        "vector": [
+          0.0,
+          0.0,
+          0.2,
+          0.0,
+          0.0,
+          0.3,
+          0.0,
+          0.5
+        ],
+        "mode": "emotion_vector",
+        "emotionAlpha": 0.65
+      }
+    }
+  ],
+  "script": "At dawn, the station was almost empty. A thin ribbon of sunlight crossed the wooden floor, and the clock above the ticket window counted the quiet minutes. I had arrived early because waiting felt easier than saying goodbye. Beyond the glass, the hills were pale and distant. Somewhere on the platform, a porter moved an old trolley, its wheels tapping over the gaps between the stones. I listened until the sound disappeared around the corner.\n\nMy sister stood beside the doorway with a blue scarf folded over her arm. She had promised that this journey would be simple, but neither of us believed that simple meant easy. We had spent the previous evening sorting photographs, leaving the blurred ones in their envelopes and placing the clear ones carefully inside a small box. There were pictures of summer gardens, unfinished birthday cakes, and a dog that always looked away from the camera. Ordinary things had become difficult to put down.",
+  "speedFactor": 1.0,
+  "seedStrategy": "fixed",
+  "parserMode": "raw_text",
+  "baseSeed": 42,
+  "cachePolicy": "force_regenerate",
+  "outputFormat": "wav",
+  "generation": {
+    "speech_render_policy": "phrases-v1",
+    "temperature": 0.8,
+    "num_beams": 10,
+    "lang": "EN",
+    "max_text_tokens_per_segment": 80,
+    "top_p": 0.8
+  }
+}

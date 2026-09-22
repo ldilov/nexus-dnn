@@ -1,0 +1,67 @@
+{
+  "families": [
+    {
+      "defaultGeneration": {
+        "max_text_tokens_per_segment": 600,
+        "num_beams": 10,
+        "speech_render_policy": "legacy-v1",
+        "temperature": 0.8,
+        "top_p": 0.8
+      },
+      "displayName": "IndexTTS-2 (upstream)",
+      "engineVersionConstraint": ">=0.1.0, <0.2.0",
+      "expectedArtifacts": [
+        "config.yaml",
+        "gpt.pth",
+        "s2mel.pth",
+        "bpe.model",
+        "feat1.pt",
+        "feat2.pt",
+        "qwen0.6bemo4-merge/model.safetensors",
+        "qwen0.6bemo4-merge/config.json",
+        "qwen0.6bemo4-merge/tokenizer.json",
+        "qwen0.6bemo4-merge/tokenizer_config.json",
+        "wav2vec2bert_stats.pt"
+      ],
+      "familyId": "indextts-2",
+      "modelFamilyRef": "IndexTeam/IndexTTS-2",
+      "status": "available",
+      "statusDetail": null,
+      "supportedLanguages": [
+        "zh",
+        "en"
+      ]
+    },
+    {
+      "defaultGeneration": {
+        "num_beams": 10,
+        "speech_render_policy": "phrases-v1",
+        "temperature": 0.8,
+        "top_p": 0.8
+      },
+      "displayName": "IndexTTS-2.5 (experimental)",
+      "engineVersionConstraint": ">=0.1.0",
+      "expectedArtifacts": [
+        "config.yaml",
+        "gpt.pth",
+        "s2mel.pth",
+        "codec.pth",
+        "feat1.pt",
+        "feat2.pt",
+        "multilingual_zh_ja_yue_char_del.tiktoken",
+        "wav2vec2bert_stats.pt"
+      ],
+      "familyId": "indextts-2-5",
+      "modelFamilyRef": "IndexTeam/IndexTTS-2.5",
+      "status": "available",
+      "statusDetail": null,
+      "supportedLanguages": [
+        "ZH",
+        "EN",
+        "ZHEN",
+        "JA",
+        "ES"
+      ]
+    }
+  ]
+}

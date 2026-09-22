@@ -1,0 +1,10 @@
+{
+  "hostPid": 64068,
+  "buildId": "emotiontts-final-review-20260911",
+  "dataDir": "C:/Users/lazar/.nexus",
+  "port": "3000",
+  "maxWorkers": "1",
+  "rustLog": "info",
+  "startedUtc": "2026-09-10T22:54:07.8508422Z",
+  "binaryHash": "E6183EB10A748A55E61C26989217FCC27DC6B75FA07CF028DA50A683AF0712EF"
+}
