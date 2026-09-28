@@ -79,13 +79,31 @@ def cli() -> int:
             from .pipeline_ltxv097 import register_ltxv097_handlers
         except ImportError as e:
             worker.logger.error(
-                "ltxv097 profile requested but pipeline_ltxv097 is not "
-                "importable (diffusers extras missing?).",
-                profile=profile,
-                error=str(e),
+            "ltxv097 profile requested but pipeline_ltxv097 is not "
+            "importable (diffusers extras missing?).",
+            profile=profile,
+            error=str(e),
             )
             return 2
         register_ltxv097_handlers(worker)
+    elif "ltx25" in profile:
+        # LTX-2.5 must be tested BEFORE the `ltx2` branch below: the
+        # substring "ltx25" CONTAINS "ltx2", so ordering the other way
+        # would make this branch dead code and silently route the profile
+        # to the LTX-2.3 diffusers pipeline.
+        # LTX-2.5 is its own model line: the 22B distilled NVFP4
+        # transformer via `ltx_core.quantization.nvfp4` (no diffusers).
+        try:
+            from .pipeline_ltx25 import register_ltx25_handlers
+        except ImportError as e:
+            worker.logger.error(
+            "ltx25 profile requested but pipeline_ltx25 is not "
+            "importable (nvfp4 extras missing?).",
+            profile=profile,
+            error=str(e),
+            )
+            return 2
+        register_ltx25_handlers(worker)
     elif "ltx2" in profile:
         # LTX-2 19B (Kijai distilled GGUF stack) is a THIRD model line —
         # diffusers LTX2Pipeline family, Gemma-3-12B encoder + embeddings
@@ -93,10 +111,10 @@ def cli() -> int:
             from .pipeline_ltx2 import register_ltx2_handlers
         except ImportError as e:
             worker.logger.error(
-                "ltx2 profile requested but pipeline_ltx2 is not "
-                "importable (diffusers extras missing?).",
-                profile=profile,
-                error=str(e),
+            "ltx2 profile requested but pipeline_ltx2 is not "
+            "importable (diffusers extras missing?).",
+            profile=profile,
+            error=str(e),
             )
             return 2
         register_ltx2_handlers(worker)
@@ -105,10 +123,10 @@ def cli() -> int:
             from .pipeline_diffusers import register_diffusers_handlers
         except ImportError:
             worker.logger.error(
-                "diffusers profile requested but pipeline_diffusers is not "
-                "importable. This is expected during P1 scaffolding; "
-                "pipeline_diffusers lands in P2.",
-                profile=profile,
+            "diffusers profile requested but pipeline_diffusers is not "
+            "importable. This is expected during P1 scaffolding; "
+            "pipeline_diffusers lands in P2.",
+            profile=profile,
             )
             return 2
         register_diffusers_handlers(worker)

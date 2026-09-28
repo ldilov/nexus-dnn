@@ -660,6 +660,7 @@ def _build_native_stack(logger: Any) -> _NativeStack:
     embeddings_processor = build_embeddings_processor(
         paths.connector,
         bundle.config,
+        gemma_dir=paths.gemma_dir,
         device=install_device,
         dtype=torch.bfloat16,
         audio=True,
@@ -810,13 +811,14 @@ def _build_tiling_config(tiling: dict[str, int], num_frames: int, logger: Any) -
     ``_resolve_vae_tiling``); absent keys collapse to the 16 GiB-fit
     default so the decode still tiles.
     """
-    from ltx_core.model.video_vae import (
-        SpatialTilingConfig,
-        TemporalTilingConfig,
-        TilingConfig,
-    )
+    from ltx_core.tiling import DimensionSizeConfig, TileSizeConfig
 
-    temporal_cfg = None
+    # Each axis is an explicit DimensionSizeConfig; `tile_size=0` means
+    # untiled, which is how the old `None` maps onto the new API. The axes
+    # must NOT be plain ints: the decoder calls `.is_tiled()` on them
+    # (`conv_video_decoder.py:377-381`), so an int raises AttributeError
+    # late — after the transformer has already been evicted.
+    temporal_axis = DimensionSizeConfig()
     tf = max(
         0, tiling.get("temporal_tile_frames", _DEF_VAE_TEMPORAL_TILE_FRAMES)
     )
@@ -827,14 +829,18 @@ def _build_tiling_config(tiling: dict[str, int], num_frames: int, logger: Any) -
             8,
             0,
         )
+        # overlap must be strictly less than tile_size (DimensionSizeConfig
+        # .__post_init__), so keep the existing margin.
         overlap = min(overlap, tile_frames - 8)
         if num_frames > tile_frames:
-            temporal_cfg = TemporalTilingConfig(
-                tile_size_in_frames=tile_frames,
-                tile_overlap_in_frames=overlap,
+            temporal_axis = DimensionSizeConfig(
+                tile_size=tile_frames,
+                overlap=overlap,
             )
 
-    spatial_cfg = None
+    # Height and width share the same pixel budget (the old API had a single
+    # `spatial_config`), so both axes get the same tiling.
+    spatial_axis = DimensionSizeConfig()
     sp = max(0, tiling.get("spatial_tile_pixels", _DEF_VAE_SPATIAL_TILE_PIXELS))
     if sp >= 64:
         tile_px = max(64, _snap_to_multiple(sp, 32, 64))
@@ -844,24 +850,25 @@ def _build_tiling_config(tiling: dict[str, int], num_frames: int, logger: Any) -
             0,
         )
         overlap = min(overlap, tile_px - 32)
-        spatial_cfg = SpatialTilingConfig(
-            tile_size_in_pixels=tile_px,
-            tile_overlap_in_pixels=overlap,
-        )
+        spatial_axis = DimensionSizeConfig(tile_size=tile_px, overlap=overlap)
 
-    if temporal_cfg is None and spatial_cfg is None:
+    if not temporal_axis.is_tiled() and not spatial_axis.is_tiled():
         return None
 
-    cfg = TilingConfig(spatial_config=spatial_cfg, temporal_config=temporal_cfg)
+    cfg = TileSizeConfig(
+        frames=temporal_axis,
+        height=spatial_axis,
+        width=spatial_axis,
+    )
     try:
         logger.info(
             "ltx2.vae_tiling",
-            temporal_frames=getattr(temporal_cfg, "tile_size_in_frames", None),
-            temporal_overlap=getattr(temporal_cfg, "tile_overlap_in_frames", None),
-            spatial_pixels=getattr(spatial_cfg, "tile_size_in_pixels", None),
-            spatial_overlap=getattr(spatial_cfg, "tile_overlap_in_pixels", None),
+            temporal_frames=temporal_axis.tile_size if temporal_axis.is_tiled() else None,
+            temporal_overlap=temporal_axis.overlap if temporal_axis.is_tiled() else None,
+            spatial_pixels=spatial_axis.tile_size if spatial_axis.is_tiled() else None,
+            spatial_overlap=spatial_axis.overlap if spatial_axis.is_tiled() else None,
         )
-    except Exception:  # noqa: BLE001 — telemetry must never abort a render
+    except Exception:  # noqa: BLE001 - telemetry must never abort a render
         pass
     return cfg
 
@@ -1483,7 +1490,10 @@ def run_native_denoise(
     path keeps the transformer warm across every scene.
     """
     import torch
-    from ltx_core.components.diffusion_steps import EulerDiffusionStep
+    from ltx_core.components.diffusion_steps import (  # type: ignore
+        EulerAncestralDiffusionStep,
+        EulerDiffusionStep,
+    )
     from ltx_core.components.patchifiers import VideoLatentPatchifier
     from ltx_core.guidance.perturbations import BatchedPerturbationConfig
     from ltx_core.model.transformer.modality import Modality
@@ -1573,6 +1583,21 @@ def run_native_denoise(
             f"{tuple(state.latent.shape)} — the per-step re-pin would corrupt"
         )
 
+    # An APPENDING condition (the IC-LoRA reference) grows the token sequence
+    # beyond the seeded latent, so `noise` must grow with it or every
+    # `noise`-touching expression below broadcast-fails. Reference tokens are
+    # clean (denoise_mask 0) so their noise value never contributes; zeros are
+    # the honest filler and keep the seeded tokens' noise untouched.
+    if noise.shape[1] != state.latent.shape[1]:
+        pad = torch.zeros(
+            1,
+            state.latent.shape[1] - noise.shape[1],
+            _LATENT_CHANNELS,
+            device=noise.device,
+            dtype=noise.dtype,
+        )
+        noise = torch.cat([noise, pad], dim=1)
+
     latent = state.latent
     positions = state.positions
     denoise_mask = state.denoise_mask.to(torch.float32)
@@ -1587,8 +1612,25 @@ def run_native_denoise(
         denoise_mask, samp.get("soft_pin_scale", _DEF_SOFT_PIN_SCALE)
     )
 
-    diffusion_step = EulerDiffusionStep()
-    perturbations = BatchedPerturbationConfig.empty(batch_size=1)
+    sampler_name = str(samp.get("sampler") or "euler_ancestral").strip().lower()
+    eta = float(samp.get("eta", 1.0))
+    s_noise = float(samp.get("s_noise", 1.0))
+    # Sampler. The official LTX-2.5 workflow uses `euler_ancestral` at stage 1 and
+    # plain `euler` at stage 2. That is not cosmetic: the ancestral step renoises
+    # each step (SDE), and that injected noise is what produces visible motion.
+    # A fully deterministic Euler path converges to a near-static clip when the
+    # first frame is pinned — measured motion 1.7/255 vs 4.2 with ancestral.
+    if sampler_name == "euler_ancestral":
+        diffusion_step = EulerAncestralDiffusionStep(eta=eta, s_noise=s_noise)
+    else:
+        diffusion_step = EulerDiffusionStep()
+
+    perturbations = BatchedPerturbationConfig.empty(
+        1,
+        transformer.num_blocks,
+        device=torch.device(device),
+        dtype=torch.bfloat16,
+    )
 
     image_cond_noise_scale = float(samp.get("image_cond_noise_scale", 0.0))
     cond_noise = None
@@ -1602,10 +1644,12 @@ def run_native_denoise(
 
     logger.info(
         "ltx2.native_denoise.start",
-        steps=steps,
-        guidance=guidance,
-        cfg=do_cfg,
-        token_count=int(latent.shape[1]),
+                steps=steps,
+                guidance=guidance,
+                cfg=do_cfg,
+                sampler=sampler_name,
+                eta=eta,
+                token_count=int(latent.shape[1]),
         conditioned=has_cond,
         image_cond_noise=image_cond_noise_scale,
         sigmas=[round(float(s), 4) for s in sigmas.tolist()],
@@ -1663,11 +1707,22 @@ def run_native_denoise(
                     + pin_mask * pin
                 ).to(dtype)
 
+            # The ancestral step injects fresh noise per step. Re-draw from the
+            # same generator stream so runs stay reproducible; reusing one
+            # tensor collapses the SDE contribution to a constant offset and
+            # motion stays damped.
+            step_noise = None
+            if sampler_name == "euler_ancestral":
+                step_noise = torch.randn(
+                    latent.shape, generator=generator, dtype=torch.float32
+                ).to(device=device, dtype=dtype)
+
             latent = diffusion_step.step(
                 sample=latent,
                 denoised_sample=denoised,
                 sigmas=sigmas,
                 step_index=step_idx,
+                noise=step_noise,
             )
 
             if step_heartbeat is not None:
@@ -1701,10 +1756,12 @@ def run_two_stage_denoise(
     step_heartbeat: Callable[[int], None] | None,
     logger: Any,
     upsampler: Any,
-    vae_encoder: Any,
-    conditioning_stage1: list[Any] | None = None,
-    conditioning_stage2: list[Any] | None = None,
-) -> tuple[Any, Any]:
+        vae_encoder: Any,
+        conditioning_stage1: list[Any] | None = None,
+            conditioning_stage2: list[Any] | None = None,
+            stage2_sigmas: list[float] | None = None,
+            stage2_samp: dict[str, Any] | None = None,
+        ) -> tuple[Any, Any]:
     """Distilled two-stage render: half-res stage 1 -> 2x upsample -> refine.
 
     The distilled 19B coordinates motion in its trained regime — stage 1
@@ -1741,15 +1798,26 @@ def run_two_stage_denoise(
         stack, embeds, geo_half, samp, seed, step_heartbeat, logger,
         conditioning_stage1,
     )
+    # Release stage 1's cached activations BEFORE stage 2 allocates.
+    #
+    # The two stages have very different footprints (21504 tok vs 61824 tok at
+    # 361 frames) and torch's caching allocator would otherwise hold stage 1's
+    # freed blocks as *reserved* while stage 2 asks for ~13 GB. On the 17.07 GB
+    # card that overlap is what tips the driver into a WDDM engine fault
+    # (nvlddmkm event 153: the process is killed with no Python traceback) at
+    # long lengths. Only the small `grid_half` latent must survive.
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     grid_up = ups.upsample_grid_latent(
         grid_half.to("cpu"), vae_encoder, upsampler
     )
     grid_refined = run_native_denoise(
-        stack, embeds, geometry, samp, seed, step_heartbeat, logger,
+        stack, embeds, geometry, stage2_samp or samp, seed, step_heartbeat, logger,
         conditioning_stage2,
         initial_latent=grid_up.to(device=stack.device, dtype=torch.bfloat16),
-        sigmas_override=list(_STAGE2_DISTILLED_SIGMAS),
-    )
+        sigmas_override=list(stage2_sigmas or _STAGE2_DISTILLED_SIGMAS),
+        )
     logger.info(
         "ltx2.two_stage.done", latent_shape=list(grid_refined.shape)
     )
@@ -1972,7 +2040,7 @@ def _decode_video_latent(
         )
     vae_config = json.loads(meta["config"])
 
-    decoder = create_meta_model(VideoDecoderConfigurator, vae_config)
+    decoder = create_meta_model(VideoDecoderConfigurator, {"config": vae_config})
 
     raw = load_file(str(paths.video_vae))
     # The decoder + per-channel-statistics keys; the encoder half of the
@@ -2040,6 +2108,22 @@ def _decode_video_latent(
 
 
 def _write_frames_as_mp4(frames: Any, path: Path, frame_rate: int) -> None:
+    """Encode frames to H.264 mp4 through ffmpeg, with a bounded wait.
+
+    Two hard-won details, both from a real freeze on this host:
+
+    1. ``-nostdin``. The worker's stdin is the host's JSON-RPC pipe — held open,
+       written by the host, and NEVER read by ffmpeg's parent. Without the flag
+       ffmpeg's own stdin *is* that pipe, and it blocks on it: measured ffmpeg
+       wedged with 0.0 s of CPU delta for 20+ minutes while the same command
+       run from a plain shell finished in 1 s. The output file stops mid-write,
+       so the mp4 has no ``moov`` atom and will not play.
+
+    2. An explicit ``communicate(timeout=)`` instead of ``.run()`s unbounded
+       wait, so a stalled child raises with ffmpeg's stderr instead of hanging
+       the render forever.
+    """
+    import subprocess
     import tempfile
 
     import ffmpeg  # type: ignore
@@ -2049,7 +2133,14 @@ def _write_frames_as_mp4(frames: Any, path: Path, frame_rate: int) -> None:
         tmp_dir = Path(tmp)
         for i, frame in enumerate(frames):
             frame.save(tmp_dir / f"frame_{i:05d}.png")
-        (
+
+        # Budget scales with frame count: measured ~10 s for 121 frames at
+        # 1536x896 on this box, so 2 s/frame + 60 s of slack is generous while
+        # still bounding a true hang.
+        n_frames = len(frames) if hasattr(frames, "__len__") else 121
+        timeout = max(120.0, 2.0 * n_frames + 60.0)
+
+        process = (
             ffmpeg.input(
                 str(tmp_dir / "frame_%05d.png"), framerate=frame_rate
             )
@@ -2060,9 +2151,25 @@ def _write_frames_as_mp4(frames: Any, path: Path, frame_rate: int) -> None:
                 movflags="+faststart",
                 loglevel="error",
             )
+            .global_args("-nostdin")
             .overwrite_output()
-            .run()
+            .run_async(cmd="ffmpeg", pipe_stderr=True, quiet=True)
         )
+        try:
+            _out, err = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            _out, err = process.communicate()
+            raise TimeoutError(
+                f"ffmpeg did not finish within {timeout:.0f}s for {n_frames} "
+                f"frames ({frame_rate} fps). stderr: "
+                f"{(err or b'').decode('utf-8', 'replace')[-1500:]}"
+            ) from None
+        if process.returncode:
+            raise RuntimeError(
+                f"ffmpeg exited {process.returncode}: "
+                f"{(err or b'').decode('utf-8', 'replace')[-1500:]}"
+            )
 
 
 def _save_last_frame(frames: Any, path: Path) -> None:

@@ -2,7 +2,15 @@
 name = "nexus-video-ltx23-worker"
 version = "0.1.0"
 description = "LTX-2.3 video render worker for the nexus.video.ltx23 extension. Stdio JSON-RPC over NDJSON. Supports fake (no-GPU) mode and real diffusers-based pipeline (P2)."
-requires-python = ">=3.11,<3.13"
+# ABI PIN — do not widen back to `<3.13`. The `ltx-kernels` NVFP4 CUDA
+# extension ships as `*.cp311-win_amd64.pyd` (built on this host, see
+# docs/research/continuity-studio-v2/verification/WINDOWS-NVFP4-BUILD.md)
+# and Python extension modules are ABI-bound to
+# `<major>.<minor>` exactly. Under 3.12 the import fails with the
+# misleading `ModuleNotFoundError: No module named 'all2all_cpp'` rather
+# than an ABI error. 3.11 is the version the whole NVFP4 stack was
+# verified on; rebuild the kernels before lifting this.
+requires-python = ">=3.11,<3.12"
 readme = "README.md"
 license = { text = "GPL-3.0-or-later" }
 
@@ -19,10 +27,11 @@ dependencies = [
   # huggingface_hub to the base deps lets the install flow run before the
   # `diffusers` optional extras are installed — chicken-and-egg fix.
   "huggingface_hub>=0.26",
-  # Cap below 0.50: the 0.49.x line is the upstream-confirmed
-  # known-good pair with transformers 4.57.x for the NF4 quant path
-  # (see the transformers pin note in the diffusers extra).
-  "bitsandbytes[diffusers]>=0.45,<0.50",
+  # 0.50+ REQUIRED for transformers 5: `Params4bit.__new__` gained
+  # `**kwargs`, which is the exact signature transformers 5's
+  # `core_model_loading.set_param_for_module` needs when it passes the
+  # internal `_is_hf_initialized` kwarg. The 0.49.x line hard-errors there.
+  "bitsandbytes[diffusers]>=0.50.2,<0.51",
 ]
 
 [project.optional-dependencies]
@@ -41,17 +50,18 @@ diffusers = [
   # frame generated). Revisit once a released diffusers re-adds
   # LTX-2.3 transformer support — currently 0.39.0.dev0.
   "diffusers @ git+https://github.com/huggingface/diffusers.git@adff1cae9f3d4f79dcff6a3ceb02e0a56982f88c",
-  # Cap below 5.0. transformers 5.x's model-loading refactor
-  # (core_model_loading.set_param_for_module) passes an internal
-  # `_is_hf_initialized` kwarg into the bitsandbytes parameter
-  # constructor, which the 0.49.x `Params4bit.__new__` signature
-  # rejects — fatal for the NF4 quant path. 4.57.x is the
-  # upstream-confirmed known-good pair (huggingface/transformers
-  # #43872) and still ships Gemma-3 (added 4.50), which the LTX-2.3
-  # text encoder needs. Mirrors the emotion-tts worker's
-  # `transformers>=4.52,<5.0` precedent. Revisit when bnb ships a
-  # transformers-5-compatible release.
-  "transformers>=4.52,<5.0",
+  # MUST be 5.x since the LTX-2.5 line landed. The LTX-2.5 Gemma 4 text
+  # encoder declares `model_type: gemma4_unified`, and `gemma4_unified`
+  # exists ONLY in transformers 5 (verified against `CONFIG_MAPPING`).
+  # ltx-core 1.3.0 floor-pins the same range (`>=5.8,<5.15`) because it
+  # needs the v5 rotary-embedding layout.
+  # This used to be capped below 5.0 because bitsandbytes 0.49 rejects
+  # transformers 5's `_is_hf_initialized` kwarg; the bnb pin above now
+  # carries the fix. The LTX-2.3 `Gemma3TextModel` path still resolves —
+  # Gemma-3 classes remain present in 5.x.
+  # Upper cap mirrors ltx-core: 5.15.0 routes config attribute access
+  # through a `__getattr__` that breaks the worker's config reads.
+  "transformers>=5.8,<5.15",
   "accelerate>=1.0",
   "safetensors>=0.4",
   "huggingface_hub>=0.26",
@@ -82,13 +92,33 @@ diffusers = [
   # native GGUF that HuggingFace `diffusers` cannot (26 weight tensors are
   # 2x the width its `LTX2VideoTransformer3DModel` config expects). Drives
   # the `ltxv2` profile via `ltx2_native_loader` + `pipeline_ltx2`.
-  # MUST be installed `--no-deps` — its `torch~=2.7` pin would otherwise
-  # downgrade the worker's torch 2.11+cu128 (RTX 50-series requires cu128).
-  "ltx-core @ git+https://github.com/Lightricks/LTX-2.git@1799988#subdirectory=packages/ltx-core",
-  # ltx-core dep installed explicitly because ltx-core is `--no-deps`:
-  # `ltx_core.components.schedulers` imports scipy at module load.
-  "scipy>=1.14",
-]
+  # MUST be installed by pin, not `--no-deps` — being this pyproject's
+    # own constraint is what stops ltx-core's `torch~=2.7` floor from
+    # downgrading the worker's torch 2.11+cu128 (RTX 50-series requires
+    # cu128).
+    # Bumped a95ab856 (ltx_core 1.1.3) -> a95ab856 (ltx_core 1.3.0) for
+    # the NVFP4 native path so the new `rtx50-ltx25-nvfp4` profile gets
+    # the upstream `ltx_core.quantization.nvfp4` policy rather than our
+    # bespoke FP8 loader. Use the SHA (not the tag) to keep the pin
+    # immutable.
+    "ltx-core @ git+https://github.com/Lightricks/LTX-2.git@a95ab856#subdirectory=packages/ltx-core",
+    # ltx-core deps installed explicitly because ltx-core is not resolved
+    # with its own deps: `ltx_core.components.schedulers` imports scipy at
+    # module load, and `ltx_core.model.video_vae` reaches `av` via
+    # `color/__init__.py -> color/hlg.py -> import av`. Without `av` the
+    # break surfaces *late* — at the first VAE touch (the i2v keyframe
+    # encode), after prompt encoding has already been paid for.
+    "scipy>=1.14",
+    # The compiled NVFP4 CUDA extension. REQUIRED for the LTX-2.5
+    # profile: `ltx_core.quantization.nvfp4` refuses to build a policy
+    # without it. Same `--no-deps` treatment as ltx-core (it would
+    # otherwise re-resolve torch). Built from the pinned LTX-2 rev so
+    # the extension and the Python side cannot skew.
+    # ABI NOTE: the built modules are `*.cp311-*.pyd`, hence the
+    # `>=3.11,<3.12` requires-python above.
+    "ltx-kernels @ git+https://github.com/Lightricks/LTX-2.git@a95ab856#subdirectory=packages/ltx-kernels",
+    "av>=13",
+  ]
 # NOTE: RIFE FPS interpolation is NOT a pip dependency. The
 # rife-ncnn-vulkan-python package is sdist-only (CMake+Vulkan source
 # build, fails on stock Windows). RIFE ships instead as the upstream
@@ -133,3 +163,21 @@ explicit = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+# ltx-core 1.3.0 declares its own `[tool.uv.sources] torch -> cu132`. Our
+# kernels are compiled against torch 2.11.0+cu128 and torch is ABI-bound, so
+# cu128 must win. `override-dependencies` forces the torch family onto our
+# index for EVERY package in the graph (a plain `sources` entry does not
+# reach into a git dependency's own sources, hence the earlier
+# "conflicting indexes for package torch" hard error).
+[tool.uv]
+override-dependencies = [
+  "torch>=2.11,<2.12",
+  "torchvision>=0.26,<0.27",
+  "torchaudio>=2.11,<2.12",
+]

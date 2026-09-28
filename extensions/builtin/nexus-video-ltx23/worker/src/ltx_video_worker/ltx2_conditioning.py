@@ -95,7 +95,7 @@ def load_video_encoder(video_vae_path: Path, device: Any, logger: Any) -> Any:
         )
     vae_config = json.loads(meta["config"])
 
-    encoder = create_meta_model(VideoEncoderConfigurator, vae_config)
+    encoder = create_meta_model(VideoEncoderConfigurator, {"config": vae_config})
 
     raw = load_file(str(video_vae_path))
     encoder_sd = {

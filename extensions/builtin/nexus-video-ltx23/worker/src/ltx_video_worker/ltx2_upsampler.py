@@ -56,7 +56,7 @@ def load_latent_upsampler(
         )
     config = json.loads(meta["config"])
 
-    upsampler = create_meta_model(LatentUpsamplerConfigurator, config)
+    upsampler = create_meta_model(LatentUpsamplerConfigurator, {"config": config})
 
     raw = load_file(str(upsampler_path))
     missing, unexpected = upsampler.load_state_dict(

@@ -336,7 +336,7 @@ def load_native_ltx2_transformer(
     configurator = (
         LTXModelConfigurator if audio else LTXVideoOnlyModelConfigurator
     )
-    model = create_meta_model(configurator, config)
+    model = create_meta_model(configurator, {"config": config})
 
     raw_state_dict = load_gguf_state_dict(path)
     state_dict = rename_comfy_keys(raw_state_dict)
@@ -517,6 +517,7 @@ def build_embeddings_processor(
     connector_path: str | Path,
     config: dict[str, Any],
     *,
+    gemma_dir: str | Path,
     device: "torch.device | str",
     dtype: "torch.dtype | None" = None,
     audio: bool = True,
@@ -562,7 +563,15 @@ def build_embeddings_processor(
     if not path.is_file():
         raise FileNotFoundError(f"LTX-2 embeddings connector not found: {path}")
 
-    processor = EmbeddingsProcessorConfigurator.from_config(config)
+    # 1.3.0 removed `from_config`. The configurator must be specialised
+    # with the Gemma directory.
+    #
+    # The Gemma path is NOT optional: `from_metadata` raises `ValueError`
+    # when unset, and it reads the Gemma config from that directory to
+    # cross-check the checkpoint's declared `gemma_source_checkpoint`.
+    # (It also feeds the config into the caption-projection shape.)
+    bound = EmbeddingsProcessorConfigurator.with_gemma_model_path(str(gemma_dir))
+    processor = bound.from_metadata({"config": config})
 
     # `EMBEDDINGS_PROCESSOR_KEY_OPS` is the ltx-core SDOps that maps the
     # Kijai connector key layout onto the EmbeddingsProcessor submodule

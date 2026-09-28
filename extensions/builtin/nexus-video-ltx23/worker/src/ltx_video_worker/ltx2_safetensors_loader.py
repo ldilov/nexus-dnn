@@ -575,6 +575,62 @@ def _enumerate_offload_blocks(model: Any) -> list[Any]:
     return []
 
 
+def _materialise_offhook_child_params(model: Any) -> int:
+    """Make child-level forward calls safe on an offloaded model.
+
+    WHY THIS EXISTS - a real, ~15%-flaky bug, not a nicety:
+
+    `_attach_*_offload` puts an `AlignDevicesHook` on each transformer BLOCK.
+    Accelerate then stashes every param into `hook.weights_map` (CPU) and moves
+    the live tensor to `meta`; the hook's `pre_forward` restores it on entry.
+
+    Since the hook is on the BLOCK, calling a CHILD directly -
+    `model.transformer_blocks[0].bf16_proj(x)`, which tests and ad-hoc
+    inspection both do - never triggers `pre_forward`. The param is still on
+    `meta`, so the matmul reads UNINITIALISED memory: usually subnormal zeros,
+    sometimes a huge value, occasionally NaN. An `isfinite` assertion on such a
+    call therefore flakes instead of failing honestly.
+
+    Fix: after the hooks are attached, rebuild every param the hook parked on
+    `meta` from that hook's own `weights_map`. Accelerate stays authoritative
+    (it still stashes + restores around real forwards); a child call now sees a
+    real tensor.
+
+    KEY DETAIL: `weights_map` keys are RELATIVE to the hooked module (e.g.
+    "bf16_proj.weight"), so it cannot be probed with a dotted path - hence the
+    walk over `named_modules()` with a locally-built key.
+
+    Returns the number of params materialised.
+    """
+    import torch
+    from accelerate.utils import set_module_tensor_to_device
+
+    materialised = 0
+    for module in model.modules():
+        hook = getattr(module, "_hf_hook", None)
+        weights_map = getattr(hook, "weights_map", None)
+        if not weights_map:
+            continue
+        for sub_name, sub in module.named_modules():
+            for pname, param in list(sub.named_parameters(recurse=False)):
+                if param.device.type != "meta":
+                    continue
+                key = f"{sub_name}.{pname}" if sub_name else pname
+                saved = weights_map.get(key)
+                if saved is None:
+                    continue
+                set_module_tensor_to_device(
+                    sub,
+                    pname,
+                    saved.device,
+                    value=saved,
+                    tied_params_map=getattr(hook, "tied_params_map", None),
+                )
+                materialised += 1
+    return materialised
+
+
+
 def _attach_group_offload(model: Any, execution_device: Any) -> None:
     from accelerate.hooks import AlignDevicesHook, add_hook_to_module
 
@@ -670,7 +726,7 @@ def load_native_stack_from_safetensors(
     configurator = (
         LTXModelConfigurator if audio else LTXVideoOnlyModelConfigurator
     )
-    model = create_meta_model(configurator, config)
+    model = create_meta_model(configurator, {"config": config})
 
     raw_state_dict = _load_safetensors_state_dict(
         path, target_dtype=compute_dtype, allow_lazy_fp8=True
@@ -781,6 +837,18 @@ def load_native_stack_from_safetensors(
             execution_device=install_target,
             offload_folder=Path(offload_folder),
         )
+
+    # The hooks park params on `meta` and only restore them on a BLOCK-level
+    # forward. Re-materialise so a CHILD-level call is also correct (see the
+    # helper's docstring - this was a ~15%-flaky uninitialised-memory read).
+    if offload_mode in ("sequential", "group"):
+        materialised = _materialise_offhook_child_params(model)
+        log.info(
+            "ltx2_safetensors_loader: re-materialised %d off-hook params for "
+            "child-level call safety",
+            materialised,
+        )
+
 
     return NativeLtx2SafetensorsBundle(
         transformer=model,

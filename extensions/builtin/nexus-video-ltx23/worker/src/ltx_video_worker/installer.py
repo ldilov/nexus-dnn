@@ -91,6 +91,30 @@ PROFILE_MULTI_REPO: dict[str, list[tuple[str, list[str]]]] = {
             ],
         ),
     ],
+    # LTX-2.5 uses the upstream `ltx_core` stack (no diffusers), so it pulls
+    # its own split pack. The IC-LoRA lives in a SEPARATE gated repo, which
+    # is exactly why this is a multi-repo profile rather than PROFILE_REPO.
+    # Weights are extracted to <host_data_dir>/models/<owner>/<name>/ by
+    # `_dest_dir`, matching what the worker's `_resolve_paths` expects.
+    "rtx50-ltx25-nvfp4": [
+        (
+            "Lightricks/LTX-2.5",
+            [
+                "diffusion_models/ltx-2.5-22b-distilled-transformer-nvfp4.safetensors",
+                "text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors",
+                "vae/ltx-2.5-video-vae-conv-bf16.safetensors",
+                "vae/ltx-2.5-audio-vae-bf16.safetensors",
+                "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+                "model_patches/ltx-2.5-duration-head-bf16.safetensors",
+            ],
+        ),
+        (
+            "Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients",
+            [
+                "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors",
+            ],
+        ),
+    ],
 }
 
 SENTINEL_NAME = ".nexus-install-complete"
