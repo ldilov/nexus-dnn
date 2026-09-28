@@ -186,7 +186,7 @@ if ($SkipWeb) {
 }
 
 # Phase 3 — cargo release build (builder stage).
-Write-Step 'Building nexus-dnn (cargo --release -p nexus-core)'
+Write-Step 'Building nexus-dnn (cargo build --release -p nexus-core)'
 Invoke-Checked 'cargo' @('build', '--release', '-p', 'nexus-core', '--bin', 'nexus-dnn')
 $hostExe = Join-Path $RepoRoot 'target\release\nexus-dnn.exe'
 if (-not (Test-Path $hostExe)) { throw "build reported success but $hostExe is missing" }
