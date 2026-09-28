@@ -59,6 +59,29 @@ paths:
               schema: { $ref: '#/components/schemas/ExtensionError' }
 
   /renders:
+    get:
+      tags: [LTX Video Extension]
+      summary: List render history, newest first
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+        - name: before
+          in: query
+          required: false
+          description: >-
+            Opaque page cursor from `next_before`: `<rfc3339 created_at>~<run id>`.
+            A bare RFC3339 timestamp is also accepted (skips that whole timestamp).
+          schema: { type: string }
+      responses:
+        '200':
+          description: Page of run summaries
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ltx23RenderRunPage' }
+        '400':
+          description: Unparsable before cursor
     post:
       tags: [LTX Video Extension]
       summary: Start a render run
@@ -117,7 +140,16 @@ paths:
   /renders/{run_id}/retry-segment:
     post:
       tags: [LTX Video Extension]
-      summary: Re-render a single segment
+      summary: Re-render a single segment (LTX-2.5 profiles resume the whole run)
+      description: >-
+        Legacy profiles re-render one segment of a non-completed, non-cancelled run.
+        LTX-2.5 profiles resume a failed or cancelled run instead: the run returns to
+        waiting_for_runtime with its error cleared, segments segment_index.. are requeued,
+        the chain renders them from the prior segment's last frame, re-stitches every
+        segment and completes the run with a new final artifact. When every segment is
+        completed and still on disk, any segment_index in 0..=segment_count resumes
+        finalize-only (stitch and post, no rendering). Retained workdirs are swept after
+        7 days or beyond the 5 most recent runs; a swept run answers 409.
       parameters:
         - name: run_id
           in: path
@@ -135,7 +167,24 @@ paths:
                 prompt_override: { type: string }
       responses:
         '202':
-          description: Retry accepted
+          description: Retry, resume or finalize-only resume accepted
+        '400':
+          description: >-
+            segment_index greater than the segment count, or a legacy retry on a terminal run
+        '409':
+          description: >-
+            LTX-2.5 resume refused - the run is not failed/cancelled or is still rendering,
+            the segment already completed, earlier segments are gone, segment_index equals
+            the segment count while segments are unfinished, or the workdir expired
+            (segments expired; start a new render)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string, enum: [Conflict] }
+                  message: { type: string }
 
   /renders/{run_id}/segments:
     get:
@@ -157,6 +206,30 @@ paths:
         '404':
           description: Run not found
 
+  /renders/{run_id}/segments/{index}/tail:
+    get:
+      tags: [LTX Video Extension]
+      summary: Last frame (PNG) of a segment, when present in the run workdir
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: index
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: PNG bytes, served with cache-control no-store
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '400':
+          description: Invalid run id
+        '404':
+          description: Frame not present
+
   /artifacts/{artifact_id}:
     get:
       tags: [LTX Video Extension]
@@ -177,6 +250,27 @@ paths:
                 format: binary
         '404':
           description: Artifact file missing on disk
+
+  /input-images/{artifact_id}:
+    get:
+      tags: [LTX Video Extension]
+      summary: Serve an uploaded input image
+      parameters:
+        - name: artifact_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Image bytes (Cache-Control private, max-age=86400)
+          content:
+            image/png: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/webp: { schema: { type: string, format: binary } }
+        '400':
+          description: Malformed artifact id
+        '404':
+          description: Image not on disk
 
   /profiles/{profile_id}/install:
     get:
@@ -279,8 +373,12 @@ components:
         quality_preset:
           type: string
           enum: [draft, balanced_16gb, quality_16gb, high]
-        width: { type: integer }
-        height: { type: integer }
+        width:
+          type: integer
+          description: LTX-2.5 profiles snap down to a multiple of 64 and reject (400) a side outside [256, 2048] or width*height above 1376256; other profiles round up to 32.
+        height:
+          type: integer
+          description: LTX-2.5 profiles snap down to a multiple of 64 and reject (400) a side outside [256, 2048] or width*height above 1376256; other profiles round up to 32.
         base_fps: { type: integer }
         output_fps: { type: integer }
         seed: { type: integer }
@@ -400,6 +498,11 @@ components:
           minimum: -1
           maximum: 48
           description: Transformer blocks kept on GPU; -1 keeps all.
+        keep_resident_blocks_stage2:
+          type: integer
+          minimum: -1
+          maximum: 48
+          description: Blocks kept on GPU for the refine pass; -1 matches stage 1.
         upscale_engine:
           type: string
           enum: [off, realesrgan]
@@ -480,9 +583,58 @@ components:
         created_at: { type: string, format: date-time }
         started_at: { type: string, format: date-time, nullable: true }
         completed_at: { type: string, format: date-time, nullable: true }
+        current_step:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: Inference step of the running segment; null when idle or finished.
+        total_steps: { type: integer, minimum: 0, nullable: true }
+        post_fallbacks:
+          type: array
+          items: { type: string }
+          description: Post-process fallbacks the worker reported on `ltx.video.done`.
         segments:
           type: array
           items: { $ref: '#/components/schemas/Ltx23SegmentSummary' }
+        request:
+          allOf:
+            - { $ref: '#/components/schemas/Ltx23CreateRenderRequest' }
+          nullable: true
+          description: Stored create request; null when the persisted JSON no longer parses.
+
+    Ltx23RenderRunPage:
+      type: object
+      required: [runs, next_before]
+      properties:
+        runs:
+          type: array
+          items: { $ref: '#/components/schemas/Ltx23RenderRunSummary' }
+        next_before:
+          type: string
+          nullable: true
+          description: Composite `<created_at>~<id>` cursor; pass as `before`. Null on the last page.
+
+    Ltx23RenderRunSummary:
+      type: object
+      required: [id, status, created_at, requested_duration_seconds, width, height, output_fps, segment_count, completed_segments, prompt_excerpt]
+      properties:
+        id: { type: string }
+        status: { type: string }
+        runtime_profile: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time, nullable: true }
+        completed_at: { type: string, format: date-time, nullable: true }
+        cancelled_at: { type: string, format: date-time, nullable: true }
+        requested_duration_seconds: { type: number }
+        width: { type: integer }
+        height: { type: integer }
+        output_fps: { type: integer }
+        segment_count: { type: integer }
+        completed_segments: { type: integer }
+        prompt_excerpt: { type: string, maxLength: 120 }
+        input_image_artifact_id: { type: string, nullable: true }
+        final_artifact_id: { type: string, nullable: true }
+        error_code: { type: string, nullable: true }
 
     Ltx23SegmentSummary:
       type: object
@@ -495,6 +647,10 @@ components:
         duration_seconds: { type: number }
         started_at: { type: string, format: date-time, nullable: true }
         completed_at: { type: string, format: date-time, nullable: true }
+        tail_frame_url:
+          type: string
+          nullable: true
+          description: Route serving the segment's last frame; null until the file exists.
 
     Ltx23ProfileInstallStatus:
       type: object

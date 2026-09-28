@@ -132,6 +132,7 @@ impl LtxRouterProvider {
             factory: factory.clone(),
             vram_supervisor: VramSupervisor::from_env(),
             notification_buffer,
+            progress: crate::run_progress::RunProgressStore::default(),
         });
 
         let host_data_root = self
@@ -144,6 +145,8 @@ impl LtxRouterProvider {
             host_data_root,
             self.resources.host_model_registrar.clone(),
         );
+
+        runner.spawn_startup_sweep();
 
         let state = ApiState::new(
             repos,

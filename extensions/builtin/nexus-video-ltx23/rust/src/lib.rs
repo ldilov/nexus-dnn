@@ -7,6 +7,8 @@ pub mod notification_buffer;
 pub mod planning;
 pub mod profile_install;
 pub mod register;
+pub mod resume;
+pub mod run_progress;
 pub mod runner;
 pub mod runtime_selection;
 pub mod schemas;

@@ -5,14 +5,14 @@ use std::time::{Duration, Instant};
 
 use axum::{
     body::Body,
-    extract::{DefaultBodyLimit, Multipart, Path, State},
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use chrono::Utc;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex as AsyncMutex;
 use ulid::Ulid;
@@ -22,8 +22,11 @@ use crate::planning::plan_render;
 use crate::profile_install::{ProfileInstallService, ProfileInstallStatus};
 use crate::runner::{CancelOutcome, RetrySpawnOutcome, Runner};
 use crate::runtime_selection::{available_profiles, resolve_runtime_id};
-use crate::schemas::{CreateRenderRequest, RenderPlan, RuntimeProfilePreference};
-use crate::storage::{RenderRunRow, RenderSegmentRow, Repos};
+use crate::schemas::{
+    is_valid_input_artifact_id, CreateRenderRequest, RenderPlan, RenderRunPage,
+    RuntimeProfilePreference,
+};
+use crate::storage::{RenderRunRow, RenderSegmentRow, Repos, CURSOR_SEP};
 
 /// Idempotency-Key TTL. Inside this window, a repeat POST /renders with
 /// the same key returns the previously-created run instead of spawning
@@ -106,12 +109,17 @@ pub fn router(state: ApiState) -> Router {
         .route("/health", get(health))
         .route("/runtime-profiles", get(list_profiles))
         .route("/recipe/plan", post(create_plan))
-        .route("/renders", post(create_render))
+        .route("/renders", post(create_render).get(list_renders))
         .route("/renders/{run_id}", get(get_render))
         .route("/renders/{run_id}/cancel", post(cancel_render))
         .route("/renders/{run_id}/retry-segment", post(retry_segment))
         .route("/renders/{run_id}/segments", get(list_segments_handler))
+        .route(
+            "/renders/{run_id}/segments/{index}/tail",
+            get(serve_segment_tail),
+        )
         .route("/artifacts/{artifact_id}", get(serve_artifact))
+        .route("/input-images/{artifact_id}", get(serve_input_image))
         .route(
             "/input-images",
             post(upload_input_image).layer(DefaultBodyLimit::max(INPUT_IMAGE_BODY_LIMIT_BYTES)),
@@ -138,8 +146,10 @@ pub fn http_routes() -> Vec<String> {
         "/renders/{run_id}/cancel".into(),
         "/renders/{run_id}/retry-segment".into(),
         "/renders/{run_id}/segments".into(),
+        "/renders/{run_id}/segments/{index}/tail".into(),
         "/artifacts/{artifact_id}".into(),
         "/input-images".into(),
+        "/input-images/{artifact_id}".into(),
         "/profiles/{profile_id}/install".into(),
     ]
 }
@@ -507,6 +517,8 @@ struct RenderStateResponse {
     started_at: Option<String>,
     completed_at: Option<String>,
     segments: Vec<SegmentSummary>,
+    /// Stored create request; `None` when the persisted JSON no longer parses.
+    request: Option<CreateRenderRequest>,
     /// Rung 7L observability: how many transparent restarts the VRAM
     /// supervisor has triggered so far on this run. 0 for the common
     /// case (no VRAM pressure); non-zero means at least one halt+resume.
@@ -519,6 +531,11 @@ struct RenderStateResponse {
     /// never breached. UI renders this as a tooltip on the restart
     /// badge so the operator can see *why* the chain restarted.
     last_breach_reason: Option<String>,
+    /// Inference step of the running segment (in-memory; `None` when idle).
+    current_step: Option<u32>,
+    total_steps: Option<u32>,
+    /// Post-process fallbacks reported by the worker's `ltx.video.done`.
+    post_fallbacks: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -528,6 +545,62 @@ struct SegmentSummary {
     duration_seconds: f64,
     started_at: Option<String>,
     completed_at: Option<String>,
+    tail_frame_url: Option<String>,
+}
+
+fn segment_last_frame(runs_dir: &std::path::Path, run_id: &str, index: u32) -> PathBuf {
+    runs_dir
+        .join(run_id)
+        .join("work")
+        .join("segments")
+        .join(format!("{index:03}"))
+        .join("last_frame.png")
+}
+
+fn summarize_segment(
+    runs_dir: &std::path::Path,
+    run_id: &str,
+    s: RenderSegmentRow,
+) -> SegmentSummary {
+    let index = u32::try_from(s.segment_index).unwrap_or(0);
+    let tail_frame_url = segment_last_frame(runs_dir, run_id, index)
+        .is_file()
+        .then(|| {
+            format!("/api/v1/extensions/nexus.video.ltx23/renders/{run_id}/segments/{index}/tail")
+        });
+    SegmentSummary {
+        index,
+        status: s.status,
+        duration_seconds: s.duration_seconds,
+        started_at: s.started_at.map(|t| t.to_rfc3339()),
+        completed_at: s.completed_at.map(|t| t.to_rfc3339()),
+        tail_frame_url,
+    }
+}
+
+async fn serve_segment_tail(
+    State(state): State<Arc<ApiState>>,
+    Path((run_id, index)): Path<(String, u32)>,
+) -> ApiResult<Response> {
+    validate_run_id(&run_id)?;
+    let missing = || ExtensionError::NotFound(format!("tail frame {run_id}/{index}"));
+    let path = segment_last_frame(&state.runs_dir, &run_id, index);
+    let canonical = tokio::fs::canonicalize(&path)
+        .await
+        .map_err(|_| missing())?;
+    let root = tokio::fs::canonicalize(state.runs_dir.join(&run_id).join("work"))
+        .await
+        .map_err(|_| missing())?;
+    if !canonical.starts_with(&root) {
+        return Err(ApiError(missing()));
+    }
+    let bytes = tokio::fs::read(&canonical).await.map_err(|_| missing())?;
+    Ok(Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "image/png")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(bytes))
+        .map_err(|e| ExtensionError::Internal(format!("response build: {e}")))?)
 }
 
 async fn get_render(
@@ -547,6 +620,10 @@ async fn get_render(
         0.0_f32
     };
 
+    let live = state.runner.progress(&run_id);
+    let request = serde_json::from_str::<CreateRenderRequest>(&run.request_json)
+        .map_err(|e| tracing::warn!(run_id = %run.id, error = %e, "stored request_json unparsable"))
+        .ok();
     Ok(Json(RenderStateResponse {
         id: run.id,
         project_id: run.project_id,
@@ -570,17 +647,55 @@ async fn get_render(
         restart_count: u32::try_from(run.restart_count).unwrap_or(0),
         max_restart_count: u32::try_from(run.max_restart_count).unwrap_or(0),
         last_breach_reason: run.last_breach_reason,
+        request,
+        current_step: live.current_step,
+        total_steps: live.total_steps,
+        post_fallbacks: live.post_fallbacks,
         segments: segments
             .into_iter()
-            .map(|s| SegmentSummary {
-                index: u32::try_from(s.segment_index).unwrap_or(0),
-                status: s.status,
-                duration_seconds: s.duration_seconds,
-                started_at: s.started_at.map(|t| t.to_rfc3339()),
-                completed_at: s.completed_at.map(|t| t.to_rfc3339()),
-            })
+            .map(|s| summarize_segment(&state.runs_dir, &run_id, s))
             .collect(),
     }))
+}
+
+const DEFAULT_HISTORY_LIMIT: u32 = 20;
+const MAX_HISTORY_LIMIT: u32 = 100;
+
+#[derive(Deserialize)]
+struct ListRendersQuery {
+    limit: Option<u32>,
+    before: Option<String>,
+}
+
+async fn list_renders(
+    State(state): State<Arc<ApiState>>,
+    Query(q): Query<ListRendersQuery>,
+) -> ApiResult<Json<RenderRunPage>> {
+    let limit = q
+        .limit
+        .unwrap_or(DEFAULT_HISTORY_LIMIT)
+        .clamp(1, MAX_HISTORY_LIMIT);
+    let (before, before_id) = match q.before.as_deref() {
+        None => (None, None),
+        Some(raw) => {
+            let (ts, id) = match raw.split_once(CURSOR_SEP) {
+                Some((ts, id)) => (ts, Some(id.to_string())),
+                None => (raw, None),
+            };
+            let ts = chrono::DateTime::parse_from_rfc3339(ts.trim())
+                .map(|t| t.with_timezone(&Utc).to_rfc3339())
+                .map_err(|e| {
+                    ExtensionError::InvalidRequest(format!("bad 'before' cursor '{raw}': {e}"))
+                })?;
+            (Some(ts), id)
+        }
+    };
+    Ok(Json(
+        state
+            .repos
+            .list_run_summaries(limit, before.as_deref(), before_id.as_deref())
+            .await?,
+    ))
 }
 
 async fn cancel_render(
@@ -618,13 +733,7 @@ async fn list_segments_handler(
     Ok(Json(
         segments
             .into_iter()
-            .map(|s| SegmentSummary {
-                index: u32::try_from(s.segment_index).unwrap_or(0),
-                status: s.status,
-                duration_seconds: s.duration_seconds,
-                started_at: s.started_at.map(|t| t.to_rfc3339()),
-                completed_at: s.completed_at.map(|t| t.to_rfc3339()),
-            })
+            .map(|s| summarize_segment(&state.runs_dir, &run_id, s))
             .collect(),
     ))
 }
@@ -636,6 +745,13 @@ async fn retry_segment(
 ) -> ApiResult<StatusCode> {
     validate_run_id(&run_id)?;
     let run = state.repos.get_run(&run_id).await?;
+    if run
+        .runtime_profile
+        .as_deref()
+        .is_some_and(crate::resume::resumes_terminal_runs)
+    {
+        return resume_run(&state, run, body).await;
+    }
     // Only failed segments are legitimate retry targets. Retrying a
     // segment of a completed/cancelled run would race the published
     if matches!(run.status.as_str(), "completed" | "cancelled") {
@@ -703,6 +819,68 @@ async fn retry_segment(
             "a retry for this segment is already in flight".into(),
         ))),
     }
+}
+
+/// LTX-2.5 retry: reopen a failed/cancelled run and resume its chain from `segment_index`.
+///
+/// Refusals are 409 (`Conflict`); an index past the segment count is a 400. A fully finished run
+/// resumes finalize-only (stitch and post) for any index in `0..=N`. The resumed chain
+/// re-stitches every segment and completes the run like a normal render.
+async fn resume_run(
+    state: &ApiState,
+    run: RenderRunRow,
+    body: RetrySegmentRequest,
+) -> ApiResult<StatusCode> {
+    let run_id = run.id.clone();
+    if state.runner.is_render_in_flight(&run_id).await {
+        return Err(ApiError(ExtensionError::Conflict(format!(
+            "run '{run_id}' is still rendering; wait for it to stop before resuming"
+        ))));
+    }
+    let retention = state.runner.lock_retention().await;
+    let plan = parse_plan_for_retry(&run)?;
+    let segment_count = u32::try_from(plan.segments.len()).unwrap_or(u32::MAX);
+    if body.segment_index > segment_count {
+        return Err(ApiError(ExtensionError::InvalidRequest(format!(
+            "segment_index {} out of range; run has {segment_count} segments",
+            body.segment_index
+        ))));
+    }
+    let segments = state.repos.list_segments(&run_id).await?;
+    let workdir = state.runs_dir.join(&run_id).join("work");
+    let point = crate::resume::check_resume(
+        &run.status,
+        &segments,
+        body.segment_index,
+        &workdir,
+        segment_count,
+    )?;
+    let offset = point.offset(segment_count);
+    let request = parse_request_for_retry(&run)?;
+    let profile = run.runtime_profile.clone().unwrap_or_default();
+    let reopened = state
+        .repos
+        .reopen_for_resume(&run_id, i64::from(offset))
+        .await?;
+    drop(retention);
+    if !reopened {
+        return Err(ApiError(ExtensionError::Conflict(format!(
+            "run '{run_id}' changed state before the resume landed; refresh and retry"
+        ))));
+    }
+    state.runner.spawn_resume(
+        run_id,
+        profile,
+        plan,
+        body.prompt_override.unwrap_or(request.prompt),
+        request.negative_prompt,
+        request.style_prompt,
+        request.character_prompt,
+        request.input_image_artifact_id,
+        request.advanced,
+        offset,
+    );
+    Ok(StatusCode::ACCEPTED)
 }
 
 /// Non-cryptographic fingerprint over the request body.
@@ -987,6 +1165,49 @@ async fn serve_artifact(
         .map_err(|e| ExtensionError::Internal(format!("response build: {e}")))?)
 }
 
+const INPUT_IMAGE_EXTENSIONS: [(&str, &str); 3] = [
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("webp", "image/webp"),
+];
+
+async fn serve_input_image(
+    State(state): State<Arc<ApiState>>,
+    Path(artifact_id): Path<String>,
+) -> ApiResult<Response> {
+    if !is_valid_input_artifact_id(&artifact_id) {
+        return Err(ApiError(ExtensionError::InvalidRequest(format!(
+            "invalid input artifact id '{artifact_id}'"
+        ))));
+    }
+    let inputs_root = tokio::fs::canonicalize(&state.inputs_dir)
+        .await
+        .map_err(|e| ExtensionError::Internal(format!("inputs_dir canonicalize: {e}")))?;
+    for (ext, mime) in INPUT_IMAGE_EXTENSIONS {
+        let Ok(path) =
+            tokio::fs::canonicalize(inputs_root.join(format!("{artifact_id}.{ext}"))).await
+        else {
+            continue;
+        };
+        if !path.starts_with(&inputs_root) {
+            continue;
+        }
+        let bytes = tokio::fs::read(&path)
+            .await
+            .map_err(|e| ExtensionError::NotFound(format!("input image file: {e}")))?;
+        return Ok(Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::CONTENT_LENGTH, bytes.len().to_string())
+            .header(header::CACHE_CONTROL, "private, max-age=86400")
+            .body(Body::from(bytes))
+            .map_err(|e| ExtensionError::Internal(format!("response build: {e}")))?);
+    }
+    Err(ApiError(ExtensionError::NotFound(format!(
+        "input image {artifact_id}"
+    ))))
+}
+
 #[allow(dead_code)]
 pub(crate) const fn _resolved_runtime_unused(_p: RuntimeProfilePreference) {}
 
@@ -1018,6 +1239,7 @@ impl IntoResponse for ApiError {
             ExtensionError::RenderCancelled => {
                 (StatusCode::CONFLICT, ExtensionErrorCode::RenderCancelled)
             }
+            ExtensionError::Conflict(_) => (StatusCode::CONFLICT, ExtensionErrorCode::Conflict),
             ExtensionError::RenderFailed(_)
             | ExtensionError::Internal(_)
             | ExtensionError::Storage(_) => (StatusCode::INTERNAL_SERVER_ERROR, self.0.code()),

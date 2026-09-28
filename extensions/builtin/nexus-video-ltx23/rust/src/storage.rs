@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 use crate::errors::{ExtensionError, Result};
+use crate::schemas::{RenderRunPage, RenderRunSummary};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RenderRunRow {
@@ -177,6 +178,20 @@ impl Repos {
         row.try_into()
     }
 
+    /// Runs whose status is one of `statuses`, in no particular order.
+    pub async fn list_runs_by_status(&self, statuses: &[&str]) -> Result<Vec<RenderRunRow>> {
+        let marks = vec!["?"; statuses.len()].join(", ");
+        let sql = format!(
+            "SELECT id, project_id, status, runtime_profile, requested_duration_seconds,                  planned_duration_seconds, width, height, base_fps, output_fps, segment_count,                  seed, quality_preset, render_mode, request_json, plan_json, error_code,                  error_message, final_artifact_id, created_at, started_at, completed_at,                  cancelled_at, restart_count, max_restart_count, last_breach_reason              FROM ext_nexus_video_ltx23__runs WHERE status IN ({marks})"
+        );
+        let mut query = sqlx::query_as::<_, RenderRunRowRaw>(&sql);
+        for status in statuses {
+            query = query.bind(*status);
+        }
+        let rows = query.fetch_all(&self.pool).await?;
+        rows.into_iter().map(TryInto::try_into).collect()
+    }
+
     pub async fn update_run_status(
         &self,
         run_id: &str,
@@ -238,6 +253,35 @@ impl Repos {
         .execute(&self.pool)
         .await?;
         Ok(result.rows_affected())
+    }
+
+    /// Reopen a `failed`/`cancelled` run for a resume from `from_index`, atomically.
+    ///
+    /// Clears the error, terminal timestamps and restart counters, and requeues
+    /// segments `from_index..`. Returns `false` (no writes) when the run is not
+    /// resumable, which makes concurrent resume clicks race-safe.
+    pub async fn reopen_for_resume(&self, run_id: &str, from_index: i64) -> Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        let reopened = sqlx::query(
+            "UPDATE ext_nexus_video_ltx23__runs              SET status = 'waiting_for_runtime', error_code = NULL, error_message = NULL,                  final_artifact_id = NULL, completed_at = NULL, cancelled_at = NULL,                  restart_count = 0, last_breach_reason = NULL              WHERE id = ? AND status IN ('failed', 'cancelled')",
+        )
+        .bind(run_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if reopened == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        sqlx::query(
+            "UPDATE ext_nexus_video_ltx23__segments              SET status = 'queued', started_at = NULL, completed_at = NULL,                  error_code = NULL, error_message = NULL              WHERE run_id = ? AND segment_index >= ?",
+        )
+        .bind(run_id)
+        .bind(from_index)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// Atomic multi-row insert via a single sqlx transaction. Avoids the
@@ -369,6 +413,97 @@ impl Repos {
         }
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Newest-first page of run summaries strictly after the `(created_at, id)`
+    /// cursor. A bare `created_at` (`before_id` None) skips that whole timestamp.
+    pub async fn list_run_summaries(
+        &self,
+        limit: u32,
+        before: Option<&str>,
+        before_id: Option<&str>,
+    ) -> Result<RenderRunPage> {
+        let rows = sqlx::query_as::<_, RunSummaryRaw>(
+            "SELECT r.id, r.status, r.runtime_profile, r.created_at, r.started_at,                     r.completed_at, r.cancelled_at, r.requested_duration_seconds, r.width,                     r.height, r.output_fps, r.segment_count,                     (SELECT COUNT(*) FROM ext_nexus_video_ltx23__segments s                       WHERE s.run_id = r.id AND s.status = 'completed') AS done,                     r.request_json, r.final_artifact_id, r.error_code              FROM ext_nexus_video_ltx23__runs r              WHERE (?1 IS NULL OR r.created_at < ?1 OR (r.created_at = ?1 AND r.id < ?2))              ORDER BY r.created_at DESC, r.id DESC LIMIT ?3",
+        )
+        .bind(before)
+        .bind(before_id)
+        .bind(i64::from(limit) + 1)
+        .fetch_all(&self.pool)
+        .await?;
+        let has_more = rows.len() > limit as usize;
+        let runs: Vec<RenderRunSummary> = rows
+            .into_iter()
+            .take(limit as usize)
+            .map(RunSummaryRaw::into_summary)
+            .collect();
+        let next_before = has_more
+            .then(|| {
+                runs.last()
+                    .map(|r| format!("{}{CURSOR_SEP}{}", r.created_at, r.id))
+            })
+            .flatten();
+        Ok(RenderRunPage { runs, next_before })
+    }
+}
+
+/// Separates `created_at` from `id` in a page cursor; URL-unreserved, absent from RFC3339.
+pub const CURSOR_SEP: char = '~';
+
+const PROMPT_EXCERPT_CHARS: usize = 120;
+
+#[derive(sqlx::FromRow)]
+struct RunSummaryRaw {
+    id: String,
+    status: String,
+    runtime_profile: Option<String>,
+    created_at: String,
+    started_at: Option<String>,
+    completed_at: Option<String>,
+    cancelled_at: Option<String>,
+    requested_duration_seconds: f64,
+    width: i64,
+    height: i64,
+    output_fps: i64,
+    segment_count: i64,
+    done: i64,
+    request_json: String,
+    final_artifact_id: Option<String>,
+    error_code: Option<String>,
+}
+
+impl RunSummaryRaw {
+    fn into_summary(self) -> RenderRunSummary {
+        let request: serde_json::Value =
+            serde_json::from_str(&self.request_json).unwrap_or_default();
+        let prompt_excerpt = request["prompt"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(PROMPT_EXCERPT_CHARS)
+            .collect();
+        let input_image_artifact_id = request["input_image_artifact_id"]
+            .as_str()
+            .map(str::to_owned);
+        RenderRunSummary {
+            id: self.id,
+            status: self.status,
+            runtime_profile: self.runtime_profile,
+            created_at: self.created_at,
+            started_at: self.started_at,
+            completed_at: self.completed_at,
+            cancelled_at: self.cancelled_at,
+            requested_duration_seconds: self.requested_duration_seconds,
+            width: u32::try_from(self.width).unwrap_or(0),
+            height: u32::try_from(self.height).unwrap_or(0),
+            output_fps: u32::try_from(self.output_fps).unwrap_or(0),
+            segment_count: u32::try_from(self.segment_count).unwrap_or(0),
+            completed_segments: u32::try_from(self.done).unwrap_or(0),
+            prompt_excerpt,
+            input_image_artifact_id,
+            final_artifact_id: self.final_artifact_id,
+            error_code: self.error_code,
+        }
     }
 }
 

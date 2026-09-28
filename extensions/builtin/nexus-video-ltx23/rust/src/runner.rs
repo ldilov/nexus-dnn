@@ -10,6 +10,7 @@ use tokio::sync::{Mutex, Notify};
 use crate::errors::Result;
 use crate::lease::LeaseAcquirer;
 use crate::notification_buffer::{NotificationBuffer, SegmentStatusWrite};
+use crate::run_progress::RunProgressStore;
 use crate::runtime_selection::{
     default_max_frag_ratio_for_profile, default_offload_mode_for_profile,
     default_quant_for_profile, resolve_component_placement,
@@ -22,8 +23,7 @@ use crate::vram_supervisor::{VramSupervisor, VramVerdict};
 
 /// Distinct JSON-RPC-style error code for VRAM-supervisor halts.
 ///
-/// Mirrors the worker's `ErrorCodes` namespace (`-32100..-32109` are
-/// taken by the worker, so we claim `-32110` for host-side halts).
+/// Host-side only; the worker's `ErrorCodes` never emits `-32110`.
 pub const VRAM_SUPERVISOR_BREACH_CODE: i64 = -32110;
 
 const W_DRIVER_TOO_OLD: i64 = -32100;
@@ -35,6 +35,17 @@ const W_VRAM_BUDGET_EXCEEDED: i64 = -32105;
 const W_RENDER_FAILED: i64 = -32106;
 const W_PLAN_INVALID: i64 = -32108;
 const W_NVFP4_NAN_BURST: i64 = -32109;
+// LTX-2.5 stage codes occupy -32130..-32139, mirroring the worker's rpc.py.
+const W_SEGMENT_MISSING: i64 = -32130;
+const W_DENOISE_FAILED: i64 = -32131;
+const W_TEXT_ENCODE_FAILED: i64 = -32132;
+const W_KEYFRAME_ENCODE_FAILED: i64 = -32133;
+const W_NVFP4_LOAD_FAILED: i64 = -32134;
+const W_DECODE_FAILED: i64 = -32135;
+const W_ENCODE_FAILED: i64 = -32136;
+const W_TAIL_EXTRACT_FAILED: i64 = -32137;
+const W_STITCH_FAILED: i64 = -32138;
+const W_POST_FAILED: i64 = -32139;
 
 /// Project a worker JSON-RPC error code to a UI-friendly `error_code`
 /// string. Returns a `&'static str` for the known namespace; the
@@ -51,8 +62,42 @@ const fn map_worker_error_code(code: i64) -> &'static str {
         W_RENDER_FAILED => "render_failed",
         W_PLAN_INVALID => "plan_invalid",
         W_NVFP4_NAN_BURST => "nvfp4_nan_burst",
+        W_SEGMENT_MISSING => "segment_missing",
+        W_DENOISE_FAILED => "denoise_failed",
+        W_TEXT_ENCODE_FAILED => "text_encode_failed",
+        W_KEYFRAME_ENCODE_FAILED => "keyframe_encode_failed",
+        W_NVFP4_LOAD_FAILED => "nvfp4_load_failed",
+        W_DECODE_FAILED => "decode_failed",
+        W_ENCODE_FAILED => "encode_failed",
+        W_TAIL_EXTRACT_FAILED => "tail_extract_failed",
+        W_STITCH_FAILED => "stitch_failed",
+        W_POST_FAILED => "post_failed",
         _ => "worker_error",
     }
+}
+
+const MAX_REASON_LEN: usize = 48;
+
+fn is_valid_reason(reason: &str) -> bool {
+    let mut chars = reason.chars();
+    chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && reason.len() <= MAX_REASON_LEN
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// A well-formed `data.reason` wins; otherwise the label comes from the numeric code.
+fn error_label(code: i64, reason: Option<&str>) -> String {
+    reason
+        .filter(|r| is_valid_reason(r))
+        .map_or_else(|| map_worker_error_code(code).to_string(), str::to_string)
+}
+
+fn reason_of(params: &Value) -> Option<String> {
+    params
+        .get("data")
+        .and_then(|d| d.get("reason"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 /// Convert a worker error code + message into the most specific
@@ -130,6 +175,8 @@ pub struct RunnerConfig {
     /// `flush_now` at terminal-state transitions so the polling
     /// client always sees a consistent snapshot.
     pub notification_buffer: NotificationBuffer,
+    /// Live step counter and post-process fallbacks surfaced on `GET /renders/{id}`.
+    pub progress: RunProgressStore,
 }
 
 /// Per-run abort handle. Held by both the spawned render task and the
@@ -150,6 +197,7 @@ pub struct Runner {
     cfg: Arc<RunnerConfig>,
     cancellers: CancelRegistry,
     retries: RetryRegistry,
+    retention: Arc<Mutex<()>>,
 }
 
 /// Outcome of `Runner::cancel`. Reported by the HTTP layer so the response
@@ -198,7 +246,24 @@ impl Runner {
             cfg: Arc::new(cfg),
             cancellers: Arc::new(Mutex::new(HashMap::new())),
             retries: Arc::new(Mutex::new(HashSet::new())),
+            retention: Arc::new(Mutex::new(())),
         }
+    }
+
+    /// Held by `resume_run` (check through reopen) so the sweep cannot delete a workdir mid-resume.
+    pub async fn lock_retention(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.retention.lock().await
+    }
+
+    /// Sweep expired retained workdirs and evict stale terminal progress entries.
+    pub async fn sweep_retention(&self) {
+        sweep_retention(&self.cfg, &self.retention).await;
+    }
+
+    /// Run one retention sweep in the background, at extension startup.
+    pub fn spawn_startup_sweep(&self) {
+        let runner = self.clone();
+        tokio::spawn(async move { runner.sweep_retention().await });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -214,6 +279,66 @@ impl Runner {
         input_image_artifact_id: Option<String>,
         advanced: crate::schemas::AdvancedSettings,
     ) {
+        self.spawn_chain(
+            run_id,
+            profile,
+            plan,
+            prompt,
+            negative_prompt,
+            style_prompt,
+            character_prompt,
+            input_image_artifact_id,
+            advanced,
+            0,
+        );
+    }
+
+    /// Resume a reopened LTX-2.5 run from `from_segment` through the full chain driver.
+    ///
+    /// Same lifecycle as `spawn_render` (cancel registry, restarts, completion); the first
+    /// attempt sends `render.start` trimmed to `from_segment..` with `resumed_from_segment`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_resume(
+        &self,
+        run_id: String,
+        profile: String,
+        plan: RenderPlan,
+        prompt: String,
+        negative_prompt: Option<String>,
+        style_prompt: Option<String>,
+        character_prompt: Option<String>,
+        input_image_artifact_id: Option<String>,
+        advanced: AdvancedSettings,
+        from_segment: u32,
+    ) {
+        self.spawn_chain(
+            run_id,
+            profile,
+            plan,
+            prompt,
+            negative_prompt,
+            style_prompt,
+            character_prompt,
+            input_image_artifact_id,
+            advanced,
+            from_segment,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_chain(
+        &self,
+        run_id: String,
+        profile: String,
+        plan: RenderPlan,
+        prompt: String,
+        negative_prompt: Option<String>,
+        style_prompt: Option<String>,
+        character_prompt: Option<String>,
+        input_image_artifact_id: Option<String>,
+        advanced: AdvancedSettings,
+        start_offset: u32,
+    ) {
         let cfg = self.cfg.clone();
         let cancellers = self.cancellers.clone();
         let notify = Arc::new(Notify::new());
@@ -222,6 +347,7 @@ impl Runner {
         let notify_for_task = notify.clone();
         let cancellers_for_cleanup = cancellers.clone();
         let run_id_for_cleanup = run_id.clone();
+        let retention = self.retention.clone();
 
         tokio::spawn(async move {
             cancellers
@@ -241,6 +367,7 @@ impl Runner {
                 input_image_artifact_id.as_deref(),
                 &advanced,
                 notify_for_task,
+                start_offset,
             )
             .await;
 
@@ -277,6 +404,7 @@ impl Runner {
                         .await;
                 }
             }
+            sweep_retention(&cfg, &retention).await;
         });
     }
 
@@ -386,6 +514,11 @@ impl Runner {
             .any(|(rid, _)| rid == run_id)
     }
 
+    #[must_use]
+    pub fn progress(&self, run_id: &str) -> crate::run_progress::RunProgress {
+        self.cfg.progress.get(run_id)
+    }
+
     /// Test-only inspection — number of run ids with live tokens.
     #[cfg(test)]
     #[must_use]
@@ -404,7 +537,17 @@ impl Runner {
     }
 }
 
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+const TERMINAL_PROGRESS_MAX_AGE: Duration = Duration::from_secs(3600);
+
+async fn sweep_retention(cfg: &RunnerConfig, retention: &Mutex<()>) {
+    let _guard = retention.lock().await;
+    crate::resume::sweep_retained_workdirs(&cfg.repos, &cfg.runs_dir, chrono::Utc::now()).await;
+    cfg.progress
+        .evict_terminal_older_than(TERMINAL_PROGRESS_MAX_AGE, std::time::Instant::now());
+}
+
+/// Runs the chain and always stamps the run terminal in the progress store, `?` exits included.
+#[allow(clippy::too_many_arguments)]
 async fn run_via_lease(
     cfg: &RunnerConfig,
     run_id: &str,
@@ -417,6 +560,41 @@ async fn run_via_lease(
     input_image_artifact_id: Option<&str>,
     advanced: &crate::schemas::AdvancedSettings,
     cancel_notify: Arc<Notify>,
+    start_offset: u32,
+) -> Result<()> {
+    let result = run_chain_inner(
+        cfg,
+        run_id,
+        profile,
+        plan,
+        prompt,
+        negative_prompt,
+        style_prompt,
+        character_prompt,
+        input_image_artifact_id,
+        advanced,
+        cancel_notify,
+        start_offset,
+    )
+    .await;
+    cfg.progress.mark_terminal(run_id);
+    result
+}
+
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+async fn run_chain_inner(
+    cfg: &RunnerConfig,
+    run_id: &str,
+    profile: &str,
+    plan: &RenderPlan,
+    prompt: &str,
+    negative_prompt: Option<&str>,
+    style_prompt: Option<&str>,
+    character_prompt: Option<&str>,
+    input_image_artifact_id: Option<&str>,
+    advanced: &crate::schemas::AdvancedSettings,
+    cancel_notify: Arc<Notify>,
+    start_offset: u32,
 ) -> Result<()> {
     let workdir = cfg.runs_dir.join(run_id).join("work");
     tokio::fs::create_dir_all(&workdir).await.map_err(|e| {
@@ -428,7 +606,7 @@ async fn run_via_lease(
         .await?;
 
     let max_restarts = max_restarts_from_env();
-    let mut segment_offset: u32 = 0;
+    let mut segment_offset: u32 = start_offset;
     let mut restart_attempts: u32 = 0;
     let mut last_breach_reason: Option<String> = None;
 
@@ -478,6 +656,7 @@ async fn run_via_lease(
                     break NotificationOutcome::Error {
                         code: VRAM_SUPERVISOR_BREACH_CODE,
                         message: format!("vram supervisor halt: {reason}"),
+                        reason: None,
                     };
                 }
                 restart_attempts += 1;
@@ -504,6 +683,7 @@ async fn run_via_lease(
                         message: format!(
                             "vram supervisor halt after {restart_attempts} restart(s): {reason}"
                         ),
+                        reason: None,
                     };
                 }
                 tracing::info!(
@@ -569,34 +749,38 @@ async fn run_via_lease(
             cleanup_workdir(&workdir, run_id).await;
             Ok(())
         }
-        NotificationOutcome::Error { code, message } => {
+        NotificationOutcome::Error {
+            code,
+            message,
+            reason,
+        } => {
             // The worker's RENDER_CANCELLED error code (-32107) lands here when
             // cancel arrived before the grace timeout — collapse it back to the
             if code == -32107 {
                 cfg.repos
                     .update_run_status(run_id, "cancelled", None, None, None)
                     .await?;
-                cleanup_workdir(&workdir, run_id).await;
+                cleanup_after_failure(&workdir, run_id, profile).await;
                 return Err(crate::errors::ExtensionError::RenderCancelled);
             }
-            let error_code = map_worker_error_code(code);
+            let error_code = error_label(code, reason.as_deref());
             cfg.repos
                 .update_run_status(
                     run_id,
                     "failed",
                     None,
-                    Some(error_code),
+                    Some(&error_code),
                     Some(&truncate_status_msg(&message)),
                 )
                 .await?;
-            cleanup_workdir(&workdir, run_id).await;
+            cleanup_after_failure(&workdir, run_id, profile).await;
             Err(typed_error_for(code, message))
         }
         NotificationOutcome::Cancelled => {
             cfg.repos
                 .update_run_status(run_id, "cancelled", None, None, None)
                 .await?;
-            cleanup_workdir(&workdir, run_id).await;
+            cleanup_after_failure(&workdir, run_id, profile).await;
             Err(crate::errors::ExtensionError::RenderCancelled)
         }
         NotificationOutcome::RestartRequired { .. } => {
@@ -650,7 +834,10 @@ async fn run_attempt(
             .join("segments")
             .join(format!("{prev_idx:03}"))
             .join("last_frame.png");
-        let cond_image_opt = if cond_image.is_file() {
+        let finalize_only = segment_offset as usize >= plan.segments.len();
+        let cond_image_opt = if finalize_only {
+            None
+        } else if cond_image.is_file() {
             Some(cond_image.as_path())
         } else {
             tracing::warn!(
@@ -830,6 +1017,14 @@ async fn cleanup_workdir(workdir: &std::path::Path, run_id: &str) {
     }
 }
 
+/// Failed/cancelled-run cleanup: a resumable (LTX-2.5) run keeps its workdir so a
+/// resume can re-stitch every segment and the reel keeps its tail frames.
+async fn cleanup_after_failure(workdir: &std::path::Path, run_id: &str, profile: &str) {
+    if !crate::resume::resumes_terminal_runs(profile) {
+        cleanup_workdir(workdir, run_id).await;
+    }
+}
+
 enum NotificationOutcome {
     Done {
         final_path: PathBuf,
@@ -837,6 +1032,7 @@ enum NotificationOutcome {
     Error {
         code: i64,
         message: String,
+        reason: Option<String>,
     },
     Cancelled,
     /// Supervisor tripped mid-chain. Carries the breach reason for
@@ -980,7 +1176,12 @@ async fn retry_segment_via_lease(
                                     .and_then(Value::as_str)
                                     .unwrap_or("worker emitted error without message")
                                     .to_string();
-                                return Ok(RetryOutcome::Error { code, message });
+                                let reason = reason_of(&note.params);
+                                return Ok(RetryOutcome::Error {
+                                    code,
+                                    message,
+                                    reason,
+                                });
                             }
                             _ => {}
                         }
@@ -1017,14 +1218,21 @@ async fn retry_segment_via_lease(
 
     match outcome_result? {
         RetryOutcome::Completed => Ok(()),
-        RetryOutcome::Error { code, message } => {
+        RetryOutcome::Error {
+            code,
+            message,
+            reason,
+        } => {
             let truncated = truncate_status_msg(&message);
             cfg.repos
                 .update_segment_status(
                     run_id,
                     target,
                     "failed",
-                    Some(&format!("worker_error:{code} {truncated}")),
+                    Some(&format!(
+                        "{}:{code} {truncated}",
+                        error_label(code, reason.as_deref())
+                    )),
                 )
                 .await?;
             Err(crate::errors::ExtensionError::RenderFailed(message))
@@ -1045,7 +1253,11 @@ fn notification_matches_run(params: &Value, expected: &str) -> bool {
 
 enum RetryOutcome {
     Completed,
-    Error { code: i64, message: String },
+    Error {
+        code: i64,
+        message: String,
+        reason: Option<String>,
+    },
 }
 
 /// Push one segment-status write through the batching flusher. A
@@ -1091,12 +1303,14 @@ async fn handle_notification(
 ) -> Result<Option<NotificationOutcome>> {
     match note.method.as_str() {
         "ltx.video.segment.started" => {
+            cfg.progress.segment_started(run_id);
             if let Some(i) = segment_index(&note.params) {
                 enqueue_segment_status(&cfg.notification_buffer, run_id, i, "rendering").await;
             }
             Ok(None)
         }
         "ltx.video.segment.completed" => {
+            cfg.progress.segment_finished(run_id);
             if let Some(i) = segment_index(&note.params) {
                 enqueue_segment_status(&cfg.notification_buffer, run_id, i, "completed").await;
                 if let Some(reason) = breach_latch.take().await {
@@ -1120,25 +1334,7 @@ async fn handle_notification(
             Ok(None)
         }
         "ltx.video.segment.step" => {
-            let step = note.params.get("step").and_then(Value::as_u64).unwrap_or(0);
-            let total = note
-                .params
-                .get("total_steps")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let seg = note
-                .params
-                .get("segment_index")
-                .and_then(Value::as_i64)
-                .unwrap_or(-1);
-            tracing::trace!(
-                extension_id = "nexus.video.ltx23",
-                run_id = %run_id,
-                segment = seg,
-                step,
-                total,
-                "segment inference step"
-            );
+            record_step(cfg, run_id, &note.params);
             Ok(None)
         }
         "ltx.video.done" => {
@@ -1151,6 +1347,8 @@ async fn handle_notification(
                         "done notification missing final_path".into(),
                     )
                 })?;
+            cfg.progress
+                .done(run_id, string_list(&note.params, "fallbacks"));
             Ok(Some(NotificationOutcome::Done {
                 final_path: PathBuf::from(final_path),
             }))
@@ -1167,7 +1365,12 @@ async fn handle_notification(
                 .and_then(Value::as_str)
                 .unwrap_or("worker emitted error without message")
                 .to_string();
-            Ok(Some(NotificationOutcome::Error { code, message }))
+            let reason = reason_of(&note.params);
+            Ok(Some(NotificationOutcome::Error {
+                code,
+                message,
+                reason,
+            }))
         }
         "runtime.memory_stats" => {
             // Supervisor reads each VRAM snapshot. Instead of halting
@@ -1188,6 +1391,37 @@ async fn handle_notification(
         }
         _ => Ok(None),
     }
+}
+
+fn record_step(cfg: &RunnerConfig, run_id: &str, params: &Value) {
+    let field = |key: &str| params.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let (step, total) = (field("step"), field("total_steps"));
+    cfg.progress.step(
+        run_id,
+        u32::try_from(step).unwrap_or(u32::MAX),
+        u32::try_from(total).unwrap_or(u32::MAX),
+    );
+    tracing::trace!(
+        extension_id = "nexus.video.ltx23",
+        run_id = %run_id,
+        segment = segment_index(params).unwrap_or(-1),
+        step,
+        total,
+        "segment inference step"
+    );
+}
+
+fn string_list(params: &Value, key: &str) -> Vec<String> {
+    params
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn segment_index(params: &Value) -> Option<i64> {
@@ -1280,10 +1514,11 @@ fn build_render_params_offset(
     // Trim segments + inject cond_image. The worker's render_loop reads
     // `input_image.path` once for segment 0, then derives subsequent
     let offset_usize = segment_offset as usize;
+    let finalize_only = offset_usize >= plan.segments.len();
     if let Some(obj) = params.as_object_mut() {
         if let Some(video) = obj.get_mut("video").and_then(Value::as_object_mut) {
             if let Some(segments_arr) = video.get_mut("segments").and_then(Value::as_array_mut) {
-                if offset_usize < segments_arr.len() {
+                if !finalize_only {
                     segments_arr.drain(0..offset_usize);
                 }
             }
@@ -1301,7 +1536,7 @@ fn build_render_params_offset(
                 );
             }
         }
-        if let Some(cond) = cond_image_path {
+        if let Some(cond) = cond_image_path.filter(|_| !finalize_only) {
             obj.insert(
                 "input_image".into(),
                 json!({ "path": cond.to_string_lossy() }),
@@ -1613,6 +1848,10 @@ fn insert_ltx25_keys(block: &mut Value, a: &AdvancedSettings) {
         "keep_resident_blocks",
         a.keep_resident_blocks.map(Value::from),
     );
+    put(
+        "keep_resident_blocks_stage2",
+        a.keep_resident_blocks_stage2.map(Value::from),
+    );
     put("output_fps", a.output_fps.map(Value::from));
     put(
         "upscale_engine",
@@ -1657,6 +1896,7 @@ mod tests {
             )),
             vram_supervisor: VramSupervisor::default(),
             notification_buffer,
+            progress: RunProgressStore::default(),
         })
     }
 
@@ -1739,6 +1979,50 @@ mod tests {
         // still get a useful (if generic) label.
         assert_eq!(map_worker_error_code(-99_999), "worker_error");
         assert_eq!(map_worker_error_code(0), "worker_error");
+    }
+
+    #[test]
+    fn worker_error_codes_match_rpc_py() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../worker/src/ltx_video_worker/rpc.py"
+        );
+        let src = std::fs::read_to_string(path).expect("read rpc.py");
+        let py_code = |name: &str| -> i64 {
+            src.lines()
+                .find_map(|l| {
+                    let (k, v) = l.trim().split_once(" = ")?;
+                    (k == name).then(|| v.trim().parse().ok())?
+                })
+                .unwrap_or_else(|| panic!("{name} not found in rpc.py"))
+        };
+        let table = [
+            ("DRIVER_TOO_OLD", W_DRIVER_TOO_OLD),
+            ("TORCH_CUDA_MISMATCH", W_TORCH_CUDA_MISMATCH),
+            ("GPU_NOT_SUPPORTED", W_GPU_NOT_SUPPORTED),
+            ("MODEL_MISSING", W_MODEL_MISSING),
+            ("MODEL_LOAD_FAILED", W_MODEL_LOAD_FAILED),
+            ("VRAM_BUDGET_EXCEEDED", W_VRAM_BUDGET_EXCEEDED),
+            ("RENDER_FAILED", W_RENDER_FAILED),
+            ("PLAN_INVALID", W_PLAN_INVALID),
+            ("NVFP4_NAN_BURST", W_NVFP4_NAN_BURST),
+            ("SEGMENT_MISSING", W_SEGMENT_MISSING),
+            ("DENOISE_FAILED", W_DENOISE_FAILED),
+            ("TEXT_ENCODE_FAILED", W_TEXT_ENCODE_FAILED),
+            ("KEYFRAME_ENCODE_FAILED", W_KEYFRAME_ENCODE_FAILED),
+            ("NVFP4_LOAD_FAILED", W_NVFP4_LOAD_FAILED),
+            ("DECODE_FAILED", W_DECODE_FAILED),
+            ("ENCODE_FAILED", W_ENCODE_FAILED),
+            ("TAIL_EXTRACT_FAILED", W_TAIL_EXTRACT_FAILED),
+            ("STITCH_FAILED", W_STITCH_FAILED),
+            ("POST_FAILED", W_POST_FAILED),
+        ];
+        for (name, code) in table {
+            assert_eq!(py_code(name), code, "{name} drifted from rpc.py");
+            assert_eq!(map_worker_error_code(code), name.to_lowercase(), "{name}");
+        }
+        assert_eq!(py_code("RENDER_CANCELLED"), -32107);
+        assert!(table.iter().all(|(_, c)| *c != VRAM_SUPERVISOR_BREACH_CODE));
     }
 
     #[test]
@@ -2281,6 +2565,7 @@ mod tests {
             "s_noise",
             "stage2_start_sigma",
             "keep_resident_blocks",
+            "keep_resident_blocks_stage2",
             "output_fps",
             "upscale_engine",
             "upscale_target",
@@ -2302,6 +2587,7 @@ mod tests {
             s_noise: Some(1.5),
             stage2_start_sigma: Some(0.909_375),
             keep_resident_blocks: Some(-1),
+            keep_resident_blocks_stage2: Some(16),
             output_fps: Some(48),
             upscale_engine: Some(UpscaleEngine::Realesrgan),
             upscale_target: Some(UpscaleTarget::P1440),
@@ -2320,6 +2606,7 @@ mod tests {
         assert!((b["s_noise"].as_f64().unwrap() - 1.5).abs() < 1e-6);
         assert!((b["stage2_start_sigma"].as_f64().unwrap() - 0.909_375).abs() < 1e-6);
         assert_eq!(b["keep_resident_blocks"].as_i64(), Some(-1));
+        assert_eq!(b["keep_resident_blocks_stage2"].as_i64(), Some(16));
         assert_eq!(b["output_fps"].as_u64(), Some(48));
         assert_eq!(b["upscale_engine"].as_str(), Some("realesrgan"));
         assert_eq!(b["upscale_target"].as_str(), Some("1440p"));
@@ -2637,6 +2924,60 @@ mod tests {
         );
     }
 
+    async fn notify(runner: &Runner, method: &str, params: serde_json::Value) {
+        let note = nexus_backend_runtimes::generic::leases::trait_def::LeaseNotification {
+            method: method.into(),
+            params,
+        };
+        handle_notification(
+            &runner.cfg,
+            "run-x",
+            std::path::Path::new("/tmp"),
+            &note,
+            &BreachLatch::default(),
+            "nexus.video.ltx23.fake",
+            4,
+        )
+        .await
+        .expect("handler should not error");
+    }
+
+    #[tokio::test]
+    async fn step_notification_updates_progress_and_segment_start_resets() {
+        let runner = empty_runner().await;
+        let step =
+            serde_json::json!({"run_id": "run-x", "segment_index": 0, "step": 4, "total_steps": 9});
+        notify(&runner, "ltx.video.segment.step", step).await;
+        let p = runner.progress("run-x");
+        assert_eq!((p.current_step, p.total_steps), (Some(4), Some(9)));
+        let started = serde_json::json!({"run_id": "run-x", "segment_index": 1});
+        notify(&runner, "ltx.video.segment.started", started).await;
+        let p = runner.progress("run-x");
+        assert_eq!((p.current_step, p.total_steps), (None, None));
+    }
+
+    #[tokio::test]
+    async fn done_notification_records_fallbacks_and_clears_step() {
+        let runner = empty_runner().await;
+        let step = serde_json::json!({"run_id": "run-x", "step": 2, "total_steps": 3});
+        notify(&runner, "ltx.video.segment.step", step).await;
+        let done = serde_json::json!({
+            "run_id": "run-x", "final_path": "/tmp/x.mp4", "fallbacks": ["rife_off", "upscale_skip"]
+        });
+        notify(&runner, "ltx.video.done", done).await;
+        let p = runner.progress("run-x");
+        assert_eq!(p.post_fallbacks, vec!["rife_off", "upscale_skip"]);
+        assert_eq!(p.current_step, None);
+    }
+
+    #[tokio::test]
+    async fn done_notification_without_fallbacks_yields_empty_list() {
+        let runner = empty_runner().await;
+        let done = serde_json::json!({"run_id": "run-x", "final_path": "/tmp/x.mp4"});
+        notify(&runner, "ltx.video.done", done).await;
+        assert!(runner.progress("run-x").post_fallbacks.is_empty());
+    }
+
     #[tokio::test]
     async fn handle_notification_memory_stats_healthy_leaves_latch_clear() {
         let runner = empty_runner().await;
@@ -2864,10 +3205,13 @@ mod tests {
         /// Per-lease handle the test keeps to inject notifications and
         /// watch lifecycle state. The matching `FakeLease` (handed to
         /// the runner) shares the same sender + counters via `Arc`.
+        type SentRpcs = Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>;
+
         struct LeaseHandle {
             tx: broadcast::Sender<LeaseNotification>,
             subscribed_count: Arc<AtomicUsize>,
             release_count: Arc<AtomicUsize>,
+            sent: SentRpcs,
         }
 
         struct FakeLease {
@@ -2875,6 +3219,7 @@ mod tests {
             tx: broadcast::Sender<LeaseNotification>,
             subscribed_count: Arc<AtomicUsize>,
             release_count: Arc<AtomicUsize>,
+            sent: SentRpcs,
         }
 
         #[async_trait]
@@ -2889,9 +3234,12 @@ mod tests {
 
             async fn send_rpc(
                 &self,
-                _method: &str,
-                _params: serde_json::Value,
+                method: &str,
+                params: serde_json::Value,
             ) -> std::result::Result<serde_json::Value, LeaseError> {
+                if let Ok(mut sent) = self.sent.lock() {
+                    sent.push((method.to_string(), params));
+                }
                 // Worker would parse render.start and start emitting
                 // segment notifications. Tests drive the notifications
                 Ok(serde_json::Value::Null)
@@ -2946,16 +3294,19 @@ mod tests {
                 let (tx, _) = broadcast::channel::<LeaseNotification>(1024);
                 let subscribed_count = Arc::new(AtomicUsize::new(0));
                 let release_count = Arc::new(AtomicUsize::new(0));
+                let sent = SentRpcs::default();
                 let lease: Arc<dyn BackendRuntimeLease> = Arc::new(FakeLease {
                     id: RuntimeLeaseId::new(),
                     tx: tx.clone(),
                     subscribed_count: subscribed_count.clone(),
                     release_count: release_count.clone(),
+                    sent: sent.clone(),
                 });
                 self.handles.lock().await.push(Arc::new(LeaseHandle {
                     tx,
                     subscribed_count,
                     release_count,
+                    sent,
                 }));
                 self.acquire_count.fetch_add(1, Ordering::SeqCst);
                 self.new_acquire.notify_waiters();
@@ -3080,6 +3431,7 @@ mod tests {
                 factory: acquirer,
                 vram_supervisor: supervisor,
                 notification_buffer,
+                progress: RunProgressStore::default(),
             };
             (cfg, repos)
         }
@@ -3208,6 +3560,7 @@ mod tests {
                     None,
                     &AdvancedSettings::default(),
                     Arc::new(Notify::new()),
+                    0,
                 )
                 .await
             });
@@ -3332,6 +3685,7 @@ mod tests {
                     None,
                     &AdvancedSettings::default(),
                     Arc::new(Notify::new()),
+                    0,
                 )
                 .await
             });
@@ -3409,6 +3763,566 @@ mod tests {
                 lease2.release_count.load(Ordering::SeqCst),
                 1,
                 "second lease must be released"
+            );
+        }
+
+        const LTX25_PROFILE: &str = "nexus.video.ltx23.rtx50-ltx25-nvfp4";
+        const FAKE_PROFILE: &str = "nexus.video.ltx23.fake";
+
+        fn stage_segment(workdir: &std::path::Path, index: u32) -> PathBuf {
+            let dir = workdir.join("segments").join(format!("{index:03}"));
+            std::fs::create_dir_all(&dir).expect("mkdir segment");
+            std::fs::write(dir.join("raw.mp4"), b"mp4").expect("write raw");
+            std::fs::write(dir.join("last_frame.png"), b"png").expect("write tail");
+            dir.join("last_frame.png")
+        }
+
+        async fn wait_sent(handle: &LeaseHandle) -> (String, serde_json::Value) {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let first = handle.sent.lock().ok().and_then(|s| s.first().cloned());
+                    if let Some(first) = first {
+                        return first;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("render.start should be sent within 5s")
+        }
+
+        /// Drive one chain on `profile` that completes segment 0 then ends with `code`.
+        async fn run_chain_to_error(
+            profile: &str,
+            code: i64,
+        ) -> (tempfile::TempDir, Repos, PathBuf) {
+            run_chain_to_error_params(
+                profile,
+                serde_json::json!({ "code": code, "message": "boom" }),
+            )
+            .await
+        }
+
+        async fn run_chain_to_error_params(
+            profile: &str,
+            error_params: serde_json::Value,
+        ) -> (tempfile::TempDir, Repos, PathBuf) {
+            let (tmp, repos, tail, _) = run_chain_to_error_progress(profile, error_params).await;
+            (tmp, repos, tail)
+        }
+
+        async fn run_chain_to_error_progress(
+            profile: &str,
+            error_params: serde_json::Value,
+        ) -> (tempfile::TempDir, Repos, PathBuf, RunProgressStore) {
+            let tmp = tempfile::tempdir().expect("tmp");
+            let runs_dir = tmp.path().to_path_buf();
+            let run_id = "run-retain";
+            let acquirer = Arc::new(FakeLeaseAcquirer::new());
+            let (cfg, repos) = build_runner(
+                runs_dir.clone(),
+                acquirer.clone(),
+                VramSupervisor::default(),
+            )
+            .await;
+            let plan = linear_plan(2);
+            insert_test_run(&repos, run_id, &plan, 3).await;
+            let progress = cfg.progress.clone();
+            let workdir = runs_dir.join(run_id).join("work");
+            let profile_owned = profile.to_string();
+            let task = tokio::spawn(async move {
+                run_via_lease(
+                    &cfg,
+                    run_id,
+                    &profile_owned,
+                    &plan,
+                    "test prompt",
+                    None,
+                    None,
+                    None,
+                    None,
+                    &AdvancedSettings::default(),
+                    Arc::new(Notify::new()),
+                    0,
+                )
+                .await
+            });
+            let lease = acquirer.wait_for_lease(1).await;
+            wait_subscribed(&lease).await;
+            let tail = stage_segment(&workdir, 0);
+            drive_segment(&lease, run_id, 0);
+            lease
+                .tx
+                .send(note(
+                    "ltx.video.segment.step",
+                    run_id,
+                    serde_json::json!({ "step": 3, "total_steps": 8 }),
+                ))
+                .expect("send step");
+            lease
+                .tx
+                .send(note("ltx.video.error", run_id, error_params))
+                .expect("send error");
+            let outcome = tokio::time::timeout(Duration::from_secs(10), task)
+                .await
+                .expect("task should finish within 10s")
+                .expect("task panicked");
+            assert!(outcome.is_err(), "an errored chain returns Err");
+            (tmp, repos, tail, progress)
+        }
+
+        #[tokio::test(flavor = "current_thread")]
+        async fn an_errored_run_leaves_no_live_step_in_progress() {
+            let error = serde_json::json!({ "code": -32138, "message": "boom" });
+            let (_tmp, _repos, _tail, progress) =
+                run_chain_to_error_progress(LTX25_PROFILE, error).await;
+            assert_eq!(progress.get("run-retain").current_step, None);
+        }
+
+        async fn persisted_error(
+            error_params: serde_json::Value,
+        ) -> (Option<String>, Option<String>) {
+            let (_tmp, repos, _tail) = run_chain_to_error_params(LTX25_PROFILE, error_params).await;
+            let run = repos.get_run("run-retain").await.expect("run");
+            (run.error_code, run.error_message)
+        }
+
+        #[tokio::test(flavor = "current_thread")]
+        async fn stage_code_without_data_persists_its_own_label_and_message() {
+            let (code, message) =
+                persisted_error(serde_json::json!({ "code": -32138, "message": "boom" })).await;
+            assert_eq!(code.as_deref(), Some("stitch_failed"));
+            assert_eq!(message.as_deref(), Some("boom"));
+        }
+
+        #[tokio::test(flavor = "current_thread")]
+        async fn data_reason_labels_an_internal_error() {
+            let (code, _) = persisted_error(serde_json::json!({
+                "code": -32603, "message": "boom", "data": { "reason": "stitch_failed" }
+            }))
+            .await;
+            assert_eq!(code.as_deref(), Some("stitch_failed"));
+        }
+
+        #[tokio::test(flavor = "current_thread")]
+        async fn malformed_reason_falls_back_to_the_code_map() {
+            let (stage, _) = persisted_error(serde_json::json!({
+                "code": -32138, "message": "boom", "data": { "reason": "../x" }
+            }))
+            .await;
+            assert_eq!(stage.as_deref(), Some("stitch_failed"));
+            let (unknown, _) = persisted_error(serde_json::json!({
+                "code": -32603, "message": "boom", "data": { "reason": "../x" }
+            }))
+            .await;
+            assert_eq!(unknown.as_deref(), Some("worker_error"));
+        }
+
+        #[tokio::test(flavor = "current_thread")]
+        async fn ltx25_failed_run_keeps_its_workdir_for_resume() {
+            let (_tmp, repos, tail) = run_chain_to_error(LTX25_PROFILE, W_RENDER_FAILED).await;
+            assert_eq!(
+                repos.get_run("run-retain").await.expect("run").status,
+                "failed"
+            );
+            assert!(
+                tail.is_file(),
+                "failed LTX-2.5 run must keep segment outputs"
+            );
+        }
+
+        #[tokio::test(flavor = "current_thread")]
+        async fn ltx25_cancelled_run_keeps_its_workdir_for_resume() {
+            let (_tmp, repos, tail) = run_chain_to_error(LTX25_PROFILE, -32107).await;
+            assert_eq!(
+                repos.get_run("run-retain").await.expect("run").status,
+                "cancelled"
+            );
+            assert!(
+                tail.is_file(),
+                "cancelled LTX-2.5 run must keep segment outputs"
+            );
+        }
+
+        #[tokio::test(flavor = "current_thread")]
+        async fn other_profiles_still_clean_the_workdir_on_failure() {
+            for code in [W_RENDER_FAILED, -32107] {
+                let (_tmp, _repos, tail) = run_chain_to_error(FAKE_PROFILE, code).await;
+                let workdir = tail.ancestors().nth(3).expect("workdir").to_path_buf();
+                assert!(
+                    !workdir.exists(),
+                    "non-LTX-2.5 workdir must be removed on code {code}"
+                );
+            }
+        }
+
+        #[tokio::test(flavor = "current_thread")]
+        async fn resume_sends_trimmed_render_start_and_completes_with_a_new_final() {
+            let tmp = tempfile::tempdir().expect("tmp");
+            let runs_dir = tmp.path().to_path_buf();
+            let run_id = "run-resume-k";
+            let acquirer = Arc::new(FakeLeaseAcquirer::new());
+            let (cfg, repos) = build_runner(
+                runs_dir.clone(),
+                acquirer.clone(),
+                VramSupervisor::default(),
+            )
+            .await;
+            let plan = linear_plan(4);
+            insert_test_run(&repos, run_id, &plan, 3).await;
+            let workdir = runs_dir.join(run_id).join("work");
+            stage_segment(&workdir, 0);
+            let cond = stage_segment(&workdir, 1);
+            let final_path = workdir.join("final.mp4");
+            std::fs::write(&final_path, b"resumed mp4").expect("write final");
+
+            let task = tokio::spawn(async move {
+                run_via_lease(
+                    &cfg,
+                    run_id,
+                    LTX25_PROFILE,
+                    &plan,
+                    "test prompt",
+                    None,
+                    None,
+                    None,
+                    None,
+                    &AdvancedSettings::default(),
+                    Arc::new(Notify::new()),
+                    2,
+                )
+                .await
+            });
+            let lease = acquirer.wait_for_lease(1).await;
+            wait_subscribed(&lease).await;
+            let (method, params) = wait_sent(&lease).await;
+            assert_eq!(method, "ltx.video.render.start");
+            assert_eq!(params["resumed_from_segment"].as_u64(), Some(2));
+            let indices: Vec<u64> = params["video"]["segments"]
+                .as_array()
+                .expect("segments")
+                .iter()
+                .filter_map(|s| s["index"].as_u64())
+                .collect();
+            assert_eq!(indices, vec![2, 3]);
+            assert_eq!(params["video"]["segment_count"].as_u64(), Some(4));
+            assert_eq!(
+                PathBuf::from(params["input_image"]["path"].as_str().expect("input_image")),
+                cond
+            );
+
+            drive_segment(&lease, run_id, 2);
+            drive_segment(&lease, run_id, 3);
+            lease
+                .tx
+                .send(note(
+                    "ltx.video.done",
+                    run_id,
+                    serde_json::json!({ "final_path": final_path.to_string_lossy() }),
+                ))
+                .expect("send done");
+            tokio::time::timeout(Duration::from_secs(10), task)
+                .await
+                .expect("task should finish within 10s")
+                .expect("task panicked")
+                .expect("resume completes");
+
+            let run = repos.get_run(run_id).await.expect("run");
+            assert_eq!(run.status, "completed");
+            assert_eq!(
+                run.final_artifact_id.as_deref(),
+                Some("ltx23-run-run-resume-k-final")
+            );
+            let published = runs_dir.join(run_id).join("final.mp4");
+            assert_eq!(std::fs::read(published).expect("final"), b"resumed mp4");
+            assert!(
+                !workdir.exists(),
+                "workdir is cleaned once the final is published"
+            );
+        }
+
+        const API_RUN: &str = "run_api_1";
+
+        struct ApiHarness {
+            app: axum::Router,
+            repos: Repos,
+            runs_dir: PathBuf,
+            acquirer: Arc<FakeLeaseAcquirer>,
+            _tmp: tempfile::TempDir,
+        }
+
+        fn ltx25_request() -> crate::schemas::CreateRenderRequest {
+            serde_json::from_value(serde_json::json!({
+                "prompt": "a fox walks", "duration_seconds": 15.0
+            }))
+            .expect("request")
+        }
+
+        fn sample_run_row(
+            id: &str,
+            req: &crate::schemas::CreateRenderRequest,
+            plan: &RenderPlan,
+        ) -> RenderRunRow {
+            RenderRunRow {
+                id: id.into(),
+                project_id: "p".into(),
+                status: "queued".into(),
+                runtime_profile: Some(LTX25_PROFILE.into()),
+                requested_duration_seconds: 15.0,
+                planned_duration_seconds: Some(15.0),
+                width: 64,
+                height: 64,
+                base_fps: 24,
+                output_fps: 24,
+                segment_count: 3,
+                seed: None,
+                quality_preset: "balanced".into(),
+                render_mode: "external_segments".into(),
+                request_json: serde_json::to_string(req).expect("req json"),
+                plan_json: Some(serde_json::to_string(plan).expect("plan json")),
+                error_code: None,
+                error_message: None,
+                final_artifact_id: None,
+                created_at: Utc::now(),
+                started_at: None,
+                completed_at: None,
+                cancelled_at: None,
+                restart_count: 0,
+                max_restart_count: 3,
+                last_breach_reason: None,
+            }
+        }
+
+        async fn seed_ltx25_run(
+            repos: &Repos,
+            id: &str,
+            status: &str,
+            at: chrono::DateTime<Utc>,
+            segment_statuses: &[&str],
+        ) {
+            let req = ltx25_request();
+            let plan = crate::plan_render(&req, LTX25_PROFILE).expect("plan");
+            let mut row = sample_run_row(id, &req, &plan);
+            row.status = status.into();
+            row.created_at = at;
+            row.cancelled_at = (status == "cancelled").then_some(at);
+            row.completed_at = (status == "failed").then_some(at);
+            repos.insert_run(&row).await.expect("insert run");
+            let segments: Vec<crate::storage::RenderSegmentRow> = segment_statuses
+                .iter()
+                .zip(0_i64..)
+                .map(|(st, i)| crate::storage::RenderSegmentRow {
+                    id: format!("{id}-seg-{i}"),
+                    run_id: id.into(),
+                    segment_index: i,
+                    status: (*st).into(),
+                    start_time_seconds: 0.0,
+                    duration_seconds: 5.0,
+                    overlap_seconds: 0.0,
+                    frame_count: 121,
+                    seed: None,
+                    prompt: None,
+                    negative_prompt: None,
+                    preview_artifact_id: None,
+                    raw_video_artifact_id: None,
+                    error_code: None,
+                    error_message: None,
+                    started_at: None,
+                    completed_at: None,
+                })
+                .collect();
+            repos.insert_segments(&segments).await.expect("segments");
+        }
+
+        async fn api_harness(run_status: &str, segment_statuses: &[&str]) -> ApiHarness {
+            let tmp = tempfile::tempdir().expect("tmp");
+            let runs_dir = tmp.path().join("runs");
+            std::fs::create_dir_all(&runs_dir).expect("mkdir runs");
+            let acquirer = Arc::new(FakeLeaseAcquirer::new());
+            let (cfg, repos) = build_runner(
+                runs_dir.clone(),
+                acquirer.clone(),
+                VramSupervisor::default(),
+            )
+            .await;
+            let inputs_dir = cfg.inputs_dir.clone();
+            let factory = Arc::new(crate::lease::LtxLeaseFactory::new(
+                PathBuf::from("/nonexistent-ext"),
+                PathBuf::from("/nonexistent-data"),
+            ));
+            let install = crate::profile_install::ProfileInstallService::new(
+                factory,
+                tmp.path().to_path_buf(),
+                None,
+            );
+            let state = crate::api::ApiState::new(
+                repos.clone(),
+                Runner::new(cfg),
+                runs_dir.clone(),
+                inputs_dir,
+                "0.1.0-test",
+                install,
+            );
+            seed_ltx25_run(&repos, API_RUN, run_status, Utc::now(), segment_statuses).await;
+            ApiHarness {
+                app: crate::api::router(state),
+                repos,
+                runs_dir,
+                acquirer,
+                _tmp: tmp,
+            }
+        }
+
+        async fn post_retry(
+            h: &ApiHarness,
+            index: u32,
+        ) -> (axum::http::StatusCode, serde_json::Value) {
+            use http_body_util::BodyExt;
+            use tower::ServiceExt;
+            let req = axum::http::Request::builder()
+                .method("POST")
+                .uri(format!("/renders/{API_RUN}/retry-segment"))
+                .header(axum::http::header::CONTENT_TYPE, "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({ "segment_index": index }).to_string(),
+                ))
+                .expect("request");
+            let res = h.app.clone().oneshot(req).await.expect("router");
+            let status = res.status();
+            let bytes = res.into_body().collect().await.expect("body").to_bytes();
+            (status, serde_json::from_slice(&bytes).unwrap_or_default())
+        }
+
+        fn stage_all(h: &ApiHarness, count: u32) {
+            let workdir = h.runs_dir.join(API_RUN).join("work");
+            (0..count).for_each(|i| {
+                stage_segment(&workdir, i);
+            });
+        }
+
+        fn sent_indices(params: &serde_json::Value) -> Vec<u64> {
+            params["video"]["segments"]
+                .as_array()
+                .expect("segments")
+                .iter()
+                .filter_map(|s| s["index"].as_u64())
+                .collect()
+        }
+
+        #[tokio::test(flavor = "current_thread")]
+        async fn retry_segment_k_sends_render_start_resumed_from_k() {
+            let h = api_harness("failed", &["completed", "failed", "queued"]).await;
+            stage_all(&h, 1);
+
+            let (status, _) = post_retry(&h, 1).await;
+
+            assert_eq!(status, axum::http::StatusCode::ACCEPTED);
+            let lease = h.acquirer.wait_for_lease(1).await;
+            let (method, params) = wait_sent(&lease).await;
+            assert_eq!(method, "ltx.video.render.start");
+            assert_eq!(params["resumed_from_segment"].as_u64(), Some(1));
+            assert_eq!(sent_indices(&params), vec![1, 2]);
+        }
+
+        #[tokio::test(flavor = "current_thread")]
+        async fn finished_run_resumes_finalize_only_from_any_index() {
+            let h = api_harness("failed", &["completed", "completed", "completed"]).await;
+            stage_all(&h, 3);
+
+            let (status, _) = post_retry(&h, 1).await;
+
+            assert_eq!(status, axum::http::StatusCode::ACCEPTED);
+            let lease = h.acquirer.wait_for_lease(1).await;
+            let (_, params) = wait_sent(&lease).await;
+            assert_eq!(params["resumed_from_segment"].as_u64(), Some(3));
+            assert_eq!(sent_indices(&params), vec![0, 1, 2]);
+            assert!(params.get("input_image").is_none());
+        }
+
+        #[tokio::test(flavor = "current_thread")]
+        async fn finalize_only_is_refused_when_a_segment_file_is_gone_or_unfinished() {
+            let h = api_harness("failed", &["completed", "completed", "completed"]).await;
+            stage_all(&h, 3);
+            std::fs::remove_file(h.runs_dir.join(API_RUN).join("work/segments/001/raw.mp4"))
+                .expect("rm");
+            for k in [1, 3] {
+                let (status, _) = post_retry(&h, k).await;
+                assert_eq!(status, axum::http::StatusCode::CONFLICT, "k={k}");
+            }
+            assert_eq!(
+                h.repos.get_run(API_RUN).await.expect("run").status,
+                "failed"
+            );
+
+            let unfinished = api_harness("failed", &["completed", "failed", "queued"]).await;
+            stage_all(&unfinished, 1);
+            let (status, _) = post_retry(&unfinished, 3).await;
+            assert_eq!(status, axum::http::StatusCode::CONFLICT);
+            let (status, _) = post_retry(&unfinished, 4).await;
+            assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+        }
+
+        async fn seed_retained(h: &ApiHarness, id: &str, status: &str, age: chrono::Duration) {
+            seed_ltx25_run(&h.repos, id, status, Utc::now() - age, &[]).await;
+            let work = h.runs_dir.join(id).join("work");
+            std::fs::create_dir_all(&work).expect("mkdir work");
+            std::fs::write(work.join("keep.txt"), b"x").expect("write");
+        }
+
+        fn has_work(h: &ApiHarness, id: &str) -> bool {
+            h.runs_dir.join(id).join("work").is_dir()
+        }
+
+        #[tokio::test(flavor = "current_thread")]
+        async fn sweep_drops_the_oldest_excess_and_aged_runs_but_not_live_ones() {
+            let h = api_harness("failed", &["completed", "failed", "queued"]).await;
+            stage_all(&h, 1);
+            for i in 1..=6 {
+                seed_retained(
+                    &h,
+                    &format!("r{i}"),
+                    "cancelled",
+                    chrono::Duration::hours(i),
+                )
+                .await;
+            }
+            seed_retained(&h, "old", "failed", chrono::Duration::days(8)).await;
+            seed_retained(&h, "live", "rendering", chrono::Duration::days(30)).await;
+
+            let removed =
+                crate::resume::sweep_retained_workdirs(&h.repos, &h.runs_dir, Utc::now()).await;
+
+            assert_eq!(removed, 3);
+            assert!(has_work(&h, API_RUN) && has_work(&h, "r1") && has_work(&h, "r4"));
+            assert!(!has_work(&h, "r5") && !has_work(&h, "r6") && !has_work(&h, "old"));
+            assert!(has_work(&h, "live"), "a rendering run is never swept");
+        }
+
+        #[tokio::test(flavor = "current_thread")]
+        async fn sweep_drops_a_run_older_than_the_max_age_even_under_the_keep_count() {
+            let h = api_harness("failed", &["completed", "failed", "queued"]).await;
+            seed_retained(&h, "recent", "failed", chrono::Duration::days(6)).await;
+            seed_retained(&h, "old", "failed", chrono::Duration::days(8)).await;
+
+            crate::resume::sweep_retained_workdirs(&h.repos, &h.runs_dir, Utc::now()).await;
+
+            assert!(has_work(&h, "recent"));
+            assert!(!has_work(&h, "old"));
+        }
+
+        #[tokio::test(flavor = "current_thread")]
+        async fn resuming_a_swept_run_is_a_conflict_expired() {
+            let h = api_harness("failed", &["completed", "failed", "queued"]).await;
+            stage_all(&h, 1);
+            let later = Utc::now() + chrono::Duration::days(8);
+            crate::resume::sweep_retained_workdirs(&h.repos, &h.runs_dir, later).await;
+
+            let (status, body) = post_retry(&h, 1).await;
+
+            assert_eq!(status, axum::http::StatusCode::CONFLICT);
+            assert_eq!(
+                body["message"],
+                "conflict: segments expired; start a new render"
             );
         }
     }

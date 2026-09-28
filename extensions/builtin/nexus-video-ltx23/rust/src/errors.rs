@@ -37,6 +37,9 @@ pub enum ExtensionError {
     #[error("not found: {0}")]
     NotFound(String),
 
+    #[error("conflict: {0}")]
+    Conflict(String),
+
     #[error("storage error: {0}")]
     Storage(String),
 }
@@ -60,6 +63,7 @@ pub enum ExtensionErrorCode {
     RenderCancelled,
     Internal,
     NotFound,
+    Conflict,
     Storage,
 }
 
@@ -78,6 +82,7 @@ impl ExtensionError {
             Self::RenderCancelled => ExtensionErrorCode::RenderCancelled,
             Self::Internal(_) => ExtensionErrorCode::Internal,
             Self::NotFound(_) => ExtensionErrorCode::NotFound,
+            Self::Conflict(_) => ExtensionErrorCode::Conflict,
             Self::Storage(_) => ExtensionErrorCode::Storage,
         }
     }

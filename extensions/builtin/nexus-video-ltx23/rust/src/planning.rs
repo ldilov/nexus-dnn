@@ -21,6 +21,10 @@ const LTX25_WIDTH: u32 = 1536;
 const LTX25_HEIGHT: u32 = 896;
 const LTX25_SEGMENT_SECONDS: f32 = 5.0;
 const LTX25_OVERLAP_SECONDS: f32 = 0.0;
+const LTX25_DIM_GRID: u32 = 64;
+const LTX25_MIN_SIDE: u32 = 256;
+const LTX25_MAX_SIDE: u32 = 2048;
+const LTX25_MAX_AREA: u32 = LTX25_WIDTH * LTX25_HEIGHT;
 
 #[must_use]
 pub fn ltx_frame_count(seconds: f32, fps: u32) -> u32 {
@@ -67,6 +71,26 @@ const fn quality_preset_gpu_budget_mb(preset: QualityPreset) -> u32 {
 #[must_use]
 const fn align_to_32(value: u32) -> u32 {
     value.div_ceil(32) * 32
+}
+
+/// Snap down to the 64 grid (keeps the half-res stage on 32), then bound side and area.
+fn ltx25_frame(width: u32, height: u32) -> Result<(u32, u32)> {
+    let (w, h) = (
+        width / LTX25_DIM_GRID * LTX25_DIM_GRID,
+        height / LTX25_DIM_GRID * LTX25_DIM_GRID,
+    );
+    let side_ok = |v: u32| (LTX25_MIN_SIDE..=LTX25_MAX_SIDE).contains(&v);
+    if !side_ok(w) || !side_ok(h) {
+        return Err(ExtensionError::InvalidRequest(format!(
+            "LTX-2.5 frame {w}x{h} (snapped from {width}x{height}) needs each side in              [{LTX25_MIN_SIDE}, {LTX25_MAX_SIDE}]"
+        )));
+    }
+    if u64::from(w) * u64::from(h) > u64::from(LTX25_MAX_AREA) {
+        return Err(ExtensionError::InvalidRequest(format!(
+            "LTX-2.5 frame {w}x{h} exceeds the {LTX25_MAX_AREA} px area budget"
+        )));
+    }
+    Ok((w, h))
 }
 
 #[must_use]
@@ -195,13 +219,18 @@ pub fn plan_render(req: &CreateRenderRequest, runtime_profile: &str) -> Result<R
     }
 
     let is_ltx25 = crate::runtime_selection::is_ltx25_family(runtime_profile);
-    let (default_w, default_h) = if is_ltx25 {
-        (LTX25_WIDTH, LTX25_HEIGHT)
+    let (width, height) = if is_ltx25 {
+        ltx25_frame(
+            req.width.unwrap_or(LTX25_WIDTH),
+            req.height.unwrap_or(LTX25_HEIGHT),
+        )?
     } else {
-        quality_preset_dims(req.quality_preset)
+        let (default_w, default_h) = quality_preset_dims(req.quality_preset);
+        (
+            align_to_32(req.width.unwrap_or(default_w)),
+            align_to_32(req.height.unwrap_or(default_h)),
+        )
     };
-    let width = align_to_32(req.width.unwrap_or(default_w));
-    let height = align_to_32(req.height.unwrap_or(default_h));
     let base_fps = req.base_fps.unwrap_or(DEFAULT_BASE_FPS);
     let default_output_fps = if is_ltx25 {
         base_fps
@@ -758,5 +787,73 @@ mod tests {
         r.output_fps = Some(24);
         let plan = plan_render(&r, "fake").unwrap();
         assert_eq!(plan.interpolation, InterpolationMethod::Rife2x);
+    }
+
+    fn ltx25_sized(width: u32, height: u32) -> Result<RenderPlan> {
+        let mut r = mk_plain(5.0, Some(1));
+        r.width = Some(width);
+        r.height = Some(height);
+        plan_render(&r, LTX25)
+    }
+
+    #[test]
+    fn ltx25_snaps_requested_dims_down_to_64() {
+        let plan = ltx25_sized(1100, 700).unwrap();
+        assert_eq!((plan.width, plan.height), (1088, 640));
+        let plan = ltx25_sized(1216, 512).unwrap();
+        assert_eq!((plan.width, plan.height), (1216, 512));
+    }
+
+    #[test]
+    fn ltx25_accepts_every_studio_preset_verbatim() {
+        for (w, h) in [
+            (1536, 896),
+            (1024, 576),
+            (896, 1536),
+            (576, 1024),
+            (1152, 1152),
+            (768, 768),
+            (1344, 1024),
+            (896, 704),
+            (1024, 1344),
+            (704, 896),
+            (1792, 768),
+            (1216, 512),
+        ] {
+            let plan = ltx25_sized(w, h).unwrap();
+            assert_eq!((plan.width, plan.height), (w, h));
+        }
+    }
+
+    #[test]
+    fn ltx25_rejects_area_above_profile_d_budget() {
+        let err = ltx25_sized(1600, 896).unwrap_err();
+        assert!(matches!(err, ExtensionError::InvalidRequest(_)), "{err:?}");
+        assert!(
+            ltx25_sized(1600, 870).is_ok(),
+            "snapped 1600x832 is 1,331,200 so must pass"
+        );
+    }
+
+    #[test]
+    fn ltx25_rejects_sides_outside_256_to_2048() {
+        for (w, h) in [(2112, 512), (1792, 192), (255, 1024), (0, 896)] {
+            let err = ltx25_sized(w, h).unwrap_err();
+            assert!(
+                matches!(err, ExtensionError::InvalidRequest(_)),
+                "{w}x{h}: {err:?}"
+            );
+        }
+        assert!(ltx25_sized(2048, 640).is_ok());
+        assert!(ltx25_sized(256, 256).is_ok());
+    }
+
+    #[test]
+    fn non_ltx25_profile_keeps_align_up_32_without_bounds() {
+        let mut r = mk_plain(5.0, Some(1));
+        r.width = Some(2100);
+        r.height = Some(1100);
+        let plan = plan_render(&r, "fake").unwrap();
+        assert_eq!((plan.width, plan.height), (2112, 1120));
     }
 }

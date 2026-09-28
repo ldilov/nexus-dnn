@@ -285,6 +285,13 @@ impl CreateRenderRequest {
                 ));
             }
         }
+        if let Some(v) = a.keep_resident_blocks_stage2 {
+            if !(-1..=48).contains(&v) {
+                return Err(format!(
+                    "advanced.keep_resident_blocks_stage2 must be in -1..=48 (got {v})"
+                ));
+            }
+        }
         Ok(())
     }
 }
@@ -455,6 +462,8 @@ pub struct AdvancedSettings {
     pub stage2_start_sigma: Option<f32>,
     #[serde(default)]
     pub keep_resident_blocks: Option<i32>,
+    #[serde(default)]
+    pub keep_resident_blocks_stage2: Option<i32>,
     #[serde(default)]
     pub upscale_engine: Option<UpscaleEngine>,
     #[serde(default)]
@@ -753,6 +762,35 @@ pub struct RenderSegmentPlan {
 pub struct PlanWarning {
     pub code: String,
     pub message: String,
+}
+
+/// One row of the render history list (`GET /renders`).
+#[derive(Debug, Clone, Serialize)]
+pub struct RenderRunSummary {
+    pub id: String,
+    pub status: String,
+    pub runtime_profile: Option<String>,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
+    pub cancelled_at: Option<String>,
+    pub requested_duration_seconds: f64,
+    pub width: u32,
+    pub height: u32,
+    pub output_fps: u32,
+    pub segment_count: u32,
+    pub completed_segments: u32,
+    pub prompt_excerpt: String,
+    pub input_image_artifact_id: Option<String>,
+    pub final_artifact_id: Option<String>,
+    pub error_code: Option<String>,
+}
+
+/// Page of run summaries plus the cursor for the next (older) page.
+#[derive(Debug, Clone, Serialize)]
+pub struct RenderRunPage {
+    pub runs: Vec<RenderRunSummary>,
+    pub next_before: Option<String>,
 }
 
 #[cfg(test)]
@@ -1175,7 +1213,7 @@ mod tests {
     #[test]
     fn validate_field_bounds_rejects_out_of_range_ltx25_keys() {
         type Mutate = fn(&mut AdvancedSettings);
-        let cases: [(&str, Mutate); 10] = [
+        let cases: [(&str, Mutate); 12] = [
             ("reference_strength", |a| {
                 a.reference_strength = Some(1.5);
             }),
@@ -1202,6 +1240,12 @@ mod tests {
             }),
             ("keep_resident_blocks", |a| {
                 a.keep_resident_blocks = Some(-2);
+            }),
+            ("keep_resident_blocks_stage2", |a| {
+                a.keep_resident_blocks_stage2 = Some(49);
+            }),
+            ("keep_resident_blocks_stage2", |a| {
+                a.keep_resident_blocks_stage2 = Some(-2);
             }),
             ("reference_strength", |a| {
                 a.reference_strength = Some(f32::INFINITY);
