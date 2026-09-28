@@ -17,6 +17,10 @@ const DEFAULT_SEGMENT_SECONDS: f32 = 4.0;
 const DEFAULT_OVERLAP_SECONDS: f32 = 0.5;
 const MIN_DURATION: f32 = 1.0;
 const MAX_DURATION: f32 = 300.0;
+const LTX25_WIDTH: u32 = 1536;
+const LTX25_HEIGHT: u32 = 896;
+const LTX25_SEGMENT_SECONDS: f32 = 5.0;
+const LTX25_OVERLAP_SECONDS: f32 = 0.0;
 
 #[must_use]
 pub fn ltx_frame_count(seconds: f32, fps: u32) -> u32 {
@@ -190,23 +194,35 @@ pub fn plan_render(req: &CreateRenderRequest, runtime_profile: &str) -> Result<R
         )));
     }
 
-    let (default_w, default_h) = quality_preset_dims(req.quality_preset);
+    let is_ltx25 = crate::runtime_selection::is_ltx25_family(runtime_profile);
+    let (default_w, default_h) = if is_ltx25 {
+        (LTX25_WIDTH, LTX25_HEIGHT)
+    } else {
+        quality_preset_dims(req.quality_preset)
+    };
     let width = align_to_32(req.width.unwrap_or(default_w));
     let height = align_to_32(req.height.unwrap_or(default_h));
     let base_fps = req.base_fps.unwrap_or(DEFAULT_BASE_FPS);
+    let default_output_fps = if is_ltx25 {
+        base_fps
+    } else {
+        DEFAULT_OUTPUT_FPS
+    };
     let output_fps = req
         .advanced
         .output_fps
         .or(req.output_fps)
-        .unwrap_or(DEFAULT_OUTPUT_FPS);
-    let segment_seconds = req
-        .advanced
-        .segment_seconds
-        .unwrap_or(DEFAULT_SEGMENT_SECONDS);
-    let overlap_seconds = req
-        .advanced
-        .overlap_seconds
-        .unwrap_or(DEFAULT_OVERLAP_SECONDS);
+        .unwrap_or(default_output_fps);
+    let segment_seconds = req.advanced.segment_seconds.unwrap_or(if is_ltx25 {
+        LTX25_SEGMENT_SECONDS
+    } else {
+        DEFAULT_SEGMENT_SECONDS
+    });
+    let overlap_seconds = req.advanced.overlap_seconds.unwrap_or(if is_ltx25 {
+        LTX25_OVERLAP_SECONDS
+    } else {
+        DEFAULT_OVERLAP_SECONDS
+    });
 
     let segment_count_val = segment_count(req.duration_seconds, segment_seconds, overlap_seconds);
     if segment_count_val == 0 {
@@ -236,7 +252,10 @@ pub fn plan_render(req: &CreateRenderRequest, runtime_profile: &str) -> Result<R
             segment_seconds
         };
         let action_prompt = pick_scene_prompt(&req.scenes, start, duration, i);
-        let seed = pick_scene_seed(&req.scenes, base_seed, start, duration, i);
+        let mut seed = pick_scene_seed(&req.scenes, base_seed, start, duration, i);
+        if is_ltx25 && i == 0 && seed == segment_seed(base_seed, 0) {
+            seed = base_seed;
+        }
         segments.push(RenderSegmentPlan {
             index: i,
             start_time_seconds: start,
@@ -286,10 +305,12 @@ pub fn plan_render(req: &CreateRenderRequest, runtime_profile: &str) -> Result<R
         });
     }
 
-    let interpolation = req
-        .advanced
-        .interpolation
-        .unwrap_or(InterpolationMethod::Rife2x);
+    let default_interpolation = if is_ltx25 && output_fps == base_fps {
+        InterpolationMethod::None
+    } else {
+        InterpolationMethod::Rife2x
+    };
+    let interpolation = req.advanced.interpolation.unwrap_or(default_interpolation);
 
     Ok(RenderPlan {
         mode: RenderMode::ExternalSegments,
@@ -609,5 +630,133 @@ mod tests {
         };
         let plan = plan_render(&req, "fake").unwrap();
         assert!(plan.warnings.iter().any(|w| w.code == "long_render"));
+    }
+
+    fn mk_plain(duration: f32, seed: Option<u64>) -> CreateRenderRequest {
+        let mut r = mk_request_with_scenes(duration, Vec::new());
+        r.seed = seed;
+        r
+    }
+
+    const LTX25: &str = "rtx50-ltx25-nvfp4";
+
+    #[test]
+    fn ltx25_defaults_dims_fps_segment_overlap() {
+        let plan = plan_render(&mk_plain(5.0, Some(1)), LTX25).unwrap();
+        assert_eq!((plan.width, plan.height), (1536, 896));
+        assert_eq!((plan.base_fps, plan.output_fps), (24, 24));
+        assert_eq!(plan.segments[0].frame_count, 121);
+        assert!((plan.segments[0].overlap_seconds - 0.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn ltx25_ten_seconds_is_two_121_frame_segments() {
+        let plan = plan_render(&mk_plain(10.0, Some(1)), LTX25).unwrap();
+        assert_eq!(plan.segment_count, 2);
+        assert!(plan.segments.iter().all(|s| s.frame_count == 121));
+    }
+
+    #[test]
+    fn ltx25_twelve_seconds_last_segment_stretches_to_at_least_segment_length() {
+        let plan = plan_render(&mk_plain(12.0, Some(1)), LTX25).unwrap();
+        assert_eq!(plan.segment_count, 3);
+        assert!(plan.segments.iter().all(|s| s.frame_count == 121));
+    }
+
+    #[test]
+    fn ltx25_segment_zero_seed_is_verbatim_and_later_are_mixed() {
+        let plan = plan_render(&mk_plain(10.0, Some(0)), LTX25).unwrap();
+        assert_eq!(plan.segments[0].seed, 0);
+        assert_eq!(plan.segments[1].seed, segment_seed(0, 1));
+        let plan = plan_render(&mk_plain(10.0, Some(777)), LTX25).unwrap();
+        assert_eq!(plan.segments[0].seed, 777);
+    }
+
+    #[test]
+    fn ltx25_explicit_values_win() {
+        let mut r = mk_plain(10.0, Some(1));
+        r.width = Some(1024);
+        r.height = Some(576);
+        r.base_fps = Some(30);
+        r.output_fps = Some(60);
+        r.advanced.segment_seconds = Some(4.0);
+        r.advanced.overlap_seconds = Some(0.5);
+        let plan = plan_render(&r, LTX25).unwrap();
+        assert_eq!((plan.width, plan.height), (1024, 576));
+        assert_eq!((plan.base_fps, plan.output_fps), (30, 60));
+        assert!((plan.segments[0].overlap_seconds - 0.5).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn ltx25_quality_preset_does_not_override_defaults() {
+        let mut r = mk_plain(5.0, Some(1));
+        r.quality_preset = QualityPreset::Draft;
+        let plan = plan_render(&r, LTX25).unwrap();
+        assert_eq!((plan.width, plan.height), (1536, 896));
+    }
+
+    #[test]
+    fn non_ltx25_profile_defaults_unchanged() {
+        let plan = plan_render(&mk_plain(10.0, Some(5)), "fake").unwrap();
+        assert_eq!((plan.width, plan.height), (960, 544));
+        assert_eq!((plan.base_fps, plan.output_fps), (24, 48));
+        assert!((plan.segments[0].overlap_seconds - 0.5).abs() < f32::EPSILON);
+        assert_eq!(plan.segments[0].seed, segment_seed(5, 0));
+        assert_eq!(plan.segments[0].frame_count, ltx_frame_count(4.0, 24));
+    }
+
+    const LTX25_FULL_ID: &str = "nexus.video.ltx23.rtx50-ltx25-nvfp4";
+
+    #[test]
+    fn ltx25_full_runtime_id_gets_ltx25_defaults() {
+        let plan = plan_render(&mk_plain(10.0, Some(1)), LTX25_FULL_ID).unwrap();
+        assert_eq!((plan.width, plan.height), (1536, 896));
+        assert_eq!(plan.segment_count, 2);
+    }
+
+    #[test]
+    fn ltx25_scene_seed_override_wins_on_segment_zero() {
+        let req = mk_request_with_scenes(
+            5.0,
+            vec![crate::schemas::SceneSpec {
+                prompt: "only".into(),
+                duration_seconds: Some(5.0),
+                seed: Some(4242),
+            }],
+        );
+        let plan = plan_render(&req, LTX25).unwrap();
+        assert_eq!(plan.segments[0].seed, 4242);
+    }
+
+    #[test]
+    fn ltx25_explicit_high_preset_still_uses_ltx25_dims() {
+        let mut r = mk_plain(5.0, Some(1));
+        r.quality_preset = QualityPreset::High;
+        let plan = plan_render(&r, LTX25).unwrap();
+        assert_eq!((plan.width, plan.height), (1536, 896));
+    }
+
+    #[test]
+    fn ltx25_output_fps_defaults_to_24_independent_of_base_fps() {
+        let plan = plan_render(&mk_plain(5.0, Some(1)), LTX25).unwrap();
+        assert_eq!(plan.output_fps, 24);
+    }
+
+    #[test]
+    fn ltx25_interpolation_none_when_output_equals_base_fps() {
+        let plan = plan_render(&mk_plain(5.0, Some(1)), LTX25).unwrap();
+        assert_eq!(plan.interpolation, InterpolationMethod::None);
+        let mut r = mk_plain(5.0, Some(1));
+        r.output_fps = Some(48);
+        let plan = plan_render(&r, LTX25).unwrap();
+        assert_eq!(plan.interpolation, InterpolationMethod::Rife2x);
+    }
+
+    #[test]
+    fn non_ltx25_interpolation_stays_rife2x() {
+        let mut r = mk_plain(5.0, Some(1));
+        r.output_fps = Some(24);
+        let plan = plan_render(&r, "fake").unwrap();
+        assert_eq!(plan.interpolation, InterpolationMethod::Rife2x);
     }
 }

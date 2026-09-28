@@ -79,8 +79,8 @@ fields:
       - id: interpolation
         type: enum
         label: Frame interpolation
-        values: [rife_2x, none]
-        default: rife_2x
+        values: [rife2x, none]
+        default: rife2x
 
 actions:
   - id: plan

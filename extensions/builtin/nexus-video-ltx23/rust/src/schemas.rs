@@ -255,6 +255,36 @@ impl CreateRenderRequest {
                 ));
             }
         }
+        self.validate_ltx25_bounds()
+    }
+
+    fn validate_ltx25_bounds(&self) -> Result<(), String> {
+        let a = &self.advanced;
+        check_f32_range("reference_strength", a.reference_strength, 0.0, 1.0)?;
+        check_f32_range("still_span_strength", a.still_span_strength, 0.0, 1.0)?;
+        check_f32_range("eta", a.eta, 0.0, 2.0)?;
+        check_f32_range("s_noise", a.s_noise, 0.0, 2.0)?;
+        if let Some(v) = a.stage2_start_sigma {
+            if !v.is_finite() || v <= 0.0 || v > 1.0 {
+                return Err(format!(
+                    "advanced.stage2_start_sigma must be in (0.0, 1.0] (got {v})"
+                ));
+            }
+        }
+        if let Some(v) = a.still_span_frames {
+            if v > 16 {
+                return Err(format!(
+                    "advanced.still_span_frames must be in 0..=16 (got {v})"
+                ));
+            }
+        }
+        if let Some(v) = a.keep_resident_blocks {
+            if !(-1..=48).contains(&v) {
+                return Err(format!(
+                    "advanced.keep_resident_blocks must be in -1..=48 (got {v})"
+                ));
+            }
+        }
         Ok(())
     }
 }
@@ -407,6 +437,72 @@ pub struct AdvancedSettings {
     /// 1.0. Range 0.0..=1.0.
     #[serde(default)]
     pub keyframe_strength: Option<f32>,
+    #[serde(default)]
+    pub reference_strength: Option<f32>,
+    #[serde(default)]
+    pub still_span_frames: Option<u32>,
+    #[serde(default)]
+    pub still_span_strength: Option<f32>,
+    #[serde(default)]
+    pub sampler: Option<SamplerKind>,
+    #[serde(default)]
+    pub stage2_sampler: Option<SamplerKind>,
+    #[serde(default)]
+    pub eta: Option<f32>,
+    #[serde(default)]
+    pub s_noise: Option<f32>,
+    #[serde(default)]
+    pub stage2_start_sigma: Option<f32>,
+    #[serde(default)]
+    pub keep_resident_blocks: Option<i32>,
+    #[serde(default)]
+    pub upscale_engine: Option<UpscaleEngine>,
+    #[serde(default)]
+    pub upscale_target: Option<UpscaleTarget>,
+    #[serde(default)]
+    pub seam_mode: Option<SeamMode>,
+    #[serde(default)]
+    pub color_lock: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SamplerKind {
+    Euler,
+    EulerAncestral,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UpscaleEngine {
+    Off,
+    Realesrgan,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+pub enum UpscaleTarget {
+    #[serde(rename = "1080p")]
+    P1080,
+    #[serde(rename = "1440p")]
+    P1440,
+    #[serde(rename = "2160p")]
+    P2160,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SeamMode {
+    Cut,
+    RifeBridge,
+}
+
+fn check_f32_range(name: &str, v: Option<f32>, lo: f32, hi: f32) -> Result<(), String> {
+    match v {
+        Some(x) if !x.is_finite() || !(lo..=hi).contains(&x) => Err(format!(
+            "advanced.{name} must be in {lo:.1}..={hi:.1} (got {x})"
+        )),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -1028,6 +1124,106 @@ mod tests {
         req.advanced.guidance_rescale = Some(2.0);
         let err = req.validate_field_bounds().expect_err("must reject");
         assert!(err.contains("guidance_rescale"));
+    }
+
+    #[test]
+    fn ltx25_enums_round_trip_wire_strings() {
+        let wire = |v: &str| serde_json::from_str::<serde_json::Value>(v).unwrap();
+        for (k, s) in [
+            (SamplerKind::Euler, "euler"),
+            (SamplerKind::EulerAncestral, "euler_ancestral"),
+        ] {
+            assert_eq!(serde_json::to_value(k).unwrap(), wire(&format!("\"{s}\"")));
+            assert_eq!(
+                serde_json::from_value::<SamplerKind>(wire(&format!("\"{s}\""))).unwrap(),
+                k
+            );
+        }
+        for (k, s) in [
+            (UpscaleEngine::Off, "off"),
+            (UpscaleEngine::Realesrgan, "realesrgan"),
+        ] {
+            assert_eq!(serde_json::to_value(k).unwrap(), wire(&format!("\"{s}\"")));
+            assert_eq!(
+                serde_json::from_value::<UpscaleEngine>(wire(&format!("\"{s}\""))).unwrap(),
+                k
+            );
+        }
+        for (k, s) in [
+            (UpscaleTarget::P1080, "1080p"),
+            (UpscaleTarget::P1440, "1440p"),
+            (UpscaleTarget::P2160, "2160p"),
+        ] {
+            assert_eq!(serde_json::to_value(k).unwrap(), wire(&format!("\"{s}\"")));
+            assert_eq!(
+                serde_json::from_value::<UpscaleTarget>(wire(&format!("\"{s}\""))).unwrap(),
+                k
+            );
+        }
+        for (k, s) in [
+            (SeamMode::Cut, "cut"),
+            (SeamMode::RifeBridge, "rife_bridge"),
+        ] {
+            assert_eq!(serde_json::to_value(k).unwrap(), wire(&format!("\"{s}\"")));
+            assert_eq!(
+                serde_json::from_value::<SeamMode>(wire(&format!("\"{s}\""))).unwrap(),
+                k
+            );
+        }
+    }
+
+    #[test]
+    fn validate_field_bounds_rejects_out_of_range_ltx25_keys() {
+        type Mutate = fn(&mut AdvancedSettings);
+        let cases: [(&str, Mutate); 10] = [
+            ("reference_strength", |a| {
+                a.reference_strength = Some(1.5);
+            }),
+            ("still_span_strength", |a| {
+                a.still_span_strength = Some(-0.1);
+            }),
+            ("still_span_frames", |a| {
+                a.still_span_frames = Some(17);
+            }),
+            ("eta", |a| {
+                a.eta = Some(2.5);
+            }),
+            ("s_noise", |a| {
+                a.s_noise = Some(f32::NAN);
+            }),
+            ("stage2_start_sigma", |a| {
+                a.stage2_start_sigma = Some(0.0);
+            }),
+            ("stage2_start_sigma", |a| {
+                a.stage2_start_sigma = Some(1.1);
+            }),
+            ("keep_resident_blocks", |a| {
+                a.keep_resident_blocks = Some(49);
+            }),
+            ("keep_resident_blocks", |a| {
+                a.keep_resident_blocks = Some(-2);
+            }),
+            ("reference_strength", |a| {
+                a.reference_strength = Some(f32::INFINITY);
+            }),
+        ];
+        for (key, mutate) in cases {
+            let mut req = make_valid_request();
+            mutate(&mut req.advanced);
+            let err = req.validate_field_bounds().expect_err(key);
+            assert!(err.contains(key), "{err}");
+        }
+    }
+
+    #[test]
+    fn validate_field_bounds_accepts_ltx25_boundaries() {
+        let mut req = make_valid_request();
+        req.advanced.reference_strength = Some(0.0);
+        req.advanced.still_span_frames = Some(16);
+        req.advanced.eta = Some(2.0);
+        req.advanced.stage2_start_sigma = Some(1.0);
+        req.advanced.keep_resident_blocks = Some(-1);
+        assert!(req.validate_field_bounds().is_ok());
     }
 
     #[test]

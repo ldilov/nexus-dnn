@@ -346,10 +346,75 @@ components:
         output_fps:
           type: integer
           description: |
-            Output frame rate after interpolation. Defaults to 48 (RIFE 2×).
+            Output frame rate after interpolation. Defaults to 48 (RIFE 2×);
+            on the LTX-2.5 profile defaults to `base_fps`.
         interpolation:
           type: string
-          enum: [rife_2x, none]
+          enum: [rife2x, none, overlap_blend, film]
+        keyframe_strength:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Frame-0 keyframe conditioning strength.
+        reference_strength:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Reference conditioning strength.
+        still_span_frames:
+          type: integer
+          minimum: 0
+          maximum: 16
+          description: Frames held still after the keyframe.
+        still_span_strength:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Conditioning strength over the still span.
+        sampler:
+          type: string
+          enum: [euler, euler_ancestral]
+          description: Stage 1 sampler.
+        stage2_sampler:
+          type: string
+          enum: [euler, euler_ancestral]
+          description: Stage 2 sampler.
+        eta:
+          type: number
+          minimum: 0
+          maximum: 2
+          description: Ancestral sampler eta.
+        s_noise:
+          type: number
+          minimum: 0
+          maximum: 2
+          description: Ancestral sampler noise scale.
+        stage2_start_sigma:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          maximum: 1
+          description: Stage 2 start sigma.
+        keep_resident_blocks:
+          type: integer
+          minimum: -1
+          maximum: 48
+          description: Transformer blocks kept on GPU; -1 keeps all.
+        upscale_engine:
+          type: string
+          enum: [off, realesrgan]
+          description: Post-render upscaler, independent of legacy `upscale_mode`.
+        upscale_target:
+          type: string
+          enum: [1080p, 1440p, 2160p]
+          description: Upscale target; used only when `upscale_engine` is not off.
+        seam_mode:
+          type: string
+          enum: [cut, rife_bridge]
+          description: Segment seam handling for the LTX-2.5 chain. Defaults to cut.
+        color_lock:
+          type: boolean
+          description: Match each segment's colour to the first segment. Defaults to false.
 
     Ltx23RenderPlan:
       type: object
@@ -369,7 +434,7 @@ components:
         gpu_memory_budget_mb: { type: integer }
         interpolation:
           type: string
-          enum: [rife_2x, none]
+          enum: [rife2x, none, overlap_blend, film]
         vram_risk:
           type: string
           enum: [safe, moderate, risky, likely_to_fail, unsupported]

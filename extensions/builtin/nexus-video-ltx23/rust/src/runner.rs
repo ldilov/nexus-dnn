@@ -1556,7 +1556,7 @@ fn build_advanced_block(advanced: &AdvancedSettings, runtime_profile: &str) -> V
     let seam_blend_frames = advanced.seam_blend_frames.map_or(Value::Null, Value::from);
     let seam_color_match = advanced.seam_color_match.map_or(Value::Null, Value::from);
 
-    json!({
+    let mut block = json!({
         "guidance_scale": guidance_scale,
         "num_inference_steps": num_inference_steps,
         "offload_mode": offload_mode_str,
@@ -1579,7 +1579,54 @@ fn build_advanced_block(advanced: &AdvancedSettings, runtime_profile: &str) -> V
         "seam_overlap_frames": seam_overlap_frames,
         "seam_blend_frames": seam_blend_frames,
         "seam_color_match": seam_color_match,
-    })
+    });
+    insert_ltx25_keys(&mut block, advanced);
+    block
+}
+
+fn insert_ltx25_keys(block: &mut Value, a: &AdvancedSettings) {
+    let Some(map) = block.as_object_mut() else {
+        return;
+    };
+    let mut put = |k: &str, v: Option<Value>| {
+        if let Some(v) = v {
+            map.insert(k.to_string(), v);
+        }
+    };
+    let f = |o: Option<f32>| o.map(|v| Value::from(f64::from(v)));
+    put("keyframe_strength", f(a.keyframe_strength));
+    put("reference_strength", f(a.reference_strength));
+    put("still_span_frames", a.still_span_frames.map(Value::from));
+    put("still_span_strength", f(a.still_span_strength));
+    put(
+        "sampler",
+        a.sampler.and_then(|v| serde_json::to_value(v).ok()),
+    );
+    put(
+        "stage2_sampler",
+        a.stage2_sampler.and_then(|v| serde_json::to_value(v).ok()),
+    );
+    put("eta", f(a.eta));
+    put("s_noise", f(a.s_noise));
+    put("stage2_start_sigma", f(a.stage2_start_sigma));
+    put(
+        "keep_resident_blocks",
+        a.keep_resident_blocks.map(Value::from),
+    );
+    put("output_fps", a.output_fps.map(Value::from));
+    put(
+        "upscale_engine",
+        a.upscale_engine.and_then(|v| serde_json::to_value(v).ok()),
+    );
+    put(
+        "upscale_target",
+        a.upscale_target.and_then(|v| serde_json::to_value(v).ok()),
+    );
+    put(
+        "seam_mode",
+        a.seam_mode.and_then(|v| serde_json::to_value(v).ok()),
+    );
+    put("color_lock", a.color_lock.map(Value::from));
 }
 
 #[cfg(test)]
@@ -2218,6 +2265,66 @@ mod tests {
         ] {
             assert!(d[k].is_null(), "{k} must be null when unset");
         }
+    }
+
+    #[test]
+    fn build_advanced_block_emits_ltx25_keys_only_when_set() {
+        use crate::schemas::{SamplerKind, SeamMode, UpscaleEngine, UpscaleTarget};
+        let keys = [
+            "keyframe_strength",
+            "reference_strength",
+            "still_span_frames",
+            "still_span_strength",
+            "sampler",
+            "stage2_sampler",
+            "eta",
+            "s_noise",
+            "stage2_start_sigma",
+            "keep_resident_blocks",
+            "output_fps",
+            "upscale_engine",
+            "upscale_target",
+            "seam_mode",
+            "color_lock",
+        ];
+        let d = build_advanced_block(&AdvancedSettings::default(), "nexus.video.ltx23.fake");
+        for k in keys {
+            assert!(d.get(k).is_none(), "{k} must be absent when unset");
+        }
+        let advanced = AdvancedSettings {
+            keyframe_strength: Some(0.9),
+            reference_strength: Some(0.25),
+            still_span_frames: Some(4),
+            still_span_strength: Some(0.5),
+            sampler: Some(SamplerKind::EulerAncestral),
+            stage2_sampler: Some(SamplerKind::Euler),
+            eta: Some(1.0),
+            s_noise: Some(1.5),
+            stage2_start_sigma: Some(0.909_375),
+            keep_resident_blocks: Some(-1),
+            output_fps: Some(48),
+            upscale_engine: Some(UpscaleEngine::Realesrgan),
+            upscale_target: Some(UpscaleTarget::P1440),
+            seam_mode: Some(SeamMode::RifeBridge),
+            color_lock: Some(true),
+            ..AdvancedSettings::default()
+        };
+        let b = build_advanced_block(&advanced, "nexus.video.ltx23.fake");
+        assert!((b["keyframe_strength"].as_f64().unwrap() - 0.9).abs() < 1e-6);
+        assert!((b["reference_strength"].as_f64().unwrap() - 0.25).abs() < 1e-6);
+        assert_eq!(b["still_span_frames"].as_u64(), Some(4));
+        assert!((b["still_span_strength"].as_f64().unwrap() - 0.5).abs() < 1e-6);
+        assert_eq!(b["sampler"].as_str(), Some("euler_ancestral"));
+        assert_eq!(b["stage2_sampler"].as_str(), Some("euler"));
+        assert!((b["eta"].as_f64().unwrap() - 1.0).abs() < 1e-6);
+        assert!((b["s_noise"].as_f64().unwrap() - 1.5).abs() < 1e-6);
+        assert!((b["stage2_start_sigma"].as_f64().unwrap() - 0.909_375).abs() < 1e-6);
+        assert_eq!(b["keep_resident_blocks"].as_i64(), Some(-1));
+        assert_eq!(b["output_fps"].as_u64(), Some(48));
+        assert_eq!(b["upscale_engine"].as_str(), Some("realesrgan"));
+        assert_eq!(b["upscale_target"].as_str(), Some("1440p"));
+        assert_eq!(b["seam_mode"].as_str(), Some("rife_bridge"));
+        assert_eq!(b["color_lock"].as_bool(), Some(true));
     }
 
     #[test]
