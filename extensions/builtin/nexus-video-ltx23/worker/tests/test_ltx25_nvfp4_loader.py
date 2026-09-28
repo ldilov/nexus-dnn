@@ -216,3 +216,112 @@ def test_real_transformer_loads_on_cpu_with_no_missing_keys():
     assert result.missing_keys == 0
     # 258 connector tensors are expected leftovers for the transformer alone.
     assert result.unexpected_keys == 258
+
+# --------------------------------------------------------------------------
+# Stage-aware block residency (CPU fake, no CUDA)
+
+
+def _fake_model(n_blocks: int = 48):
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("accelerate")
+
+    class Model(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.proj_in = torch.nn.Linear(4, 4)
+            self.transformer_blocks = torch.nn.ModuleList(
+                torch.nn.Linear(4, 4) for _ in range(n_blocks)
+            )
+
+    return Model(), torch.device("cpu")
+
+
+def _hooked(model):
+    return [
+        i for i, b in enumerate(model.transformer_blocks) if getattr(b, "_hf_hook", None)
+    ]
+
+
+def test_rebalance_streams_exactly_blocks_keep2_to_keep1():
+    model, dev = _fake_model()
+    loader_mod._attach_block_cpu_offload(model, dev, keep_resident=24)
+    assert _hooked(model) == list(range(24, 48))
+
+    moved, freed = loader_mod.rebalance_block_offload(model, dev, 16)
+
+    assert moved == 8
+    assert freed == 8 * (4 * 4 + 4) * 4
+    assert _hooked(model) == list(range(16, 48))
+
+
+def test_rebalance_is_idempotent_and_noop_when_keep_not_smaller():
+    model, dev = _fake_model()
+    loader_mod._attach_block_cpu_offload(model, dev, keep_resident=24)
+    loader_mod.rebalance_block_offload(model, dev, 16)
+
+    assert loader_mod.rebalance_block_offload(model, dev, 16) == (0, 0)
+    assert loader_mod.rebalance_block_offload(model, dev, 30) == (0, 0)
+    assert _hooked(model) == list(range(16, 48))
+
+
+def test_rebalanced_blocks_still_forward_correctly():
+    torch = pytest.importorskip("torch")
+    model, dev = _fake_model()
+    x = torch.ones(2, 4)
+    want = model.transformer_blocks[20](x)
+    loader_mod._attach_block_cpu_offload(model, dev, keep_resident=24)
+    loader_mod.rebalance_block_offload(model, dev, 16)
+    assert torch.equal(model.transformer_blocks[20](x), want)
+
+
+def _drive_load_transformer(monkeypatch, tmp_path, **kwargs):
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("accelerate")
+    pytest.importorskip("ltx_core")
+    from types import SimpleNamespace
+
+    import ltx_core.loader.helpers as helpers
+    import ltx_core.loader.sft_loader as sft
+
+    class NVFP4Linear(torch.nn.Linear):
+        pass
+
+    class Model(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.transformer_blocks = torch.nn.ModuleList(NVFP4Linear(4, 4) for _ in range(4))
+
+    class FakeLoader:
+        def metadata(self, path):
+            return {}
+
+        def load(self, paths, sd_ops, device):
+            return SimpleNamespace(sd={}, size=0)
+
+    seen = {}
+
+    def fake_fuse(sd, lora, strength, **kw):
+        seen.update(kw)
+        return sd
+
+    monkeypatch.setattr(sft, "SafetensorsModelStateDictLoader", FakeLoader)
+    monkeypatch.setattr(helpers, "create_meta_model", lambda *a: Model())
+    monkeypatch.setattr(
+        loader_mod, "build_policy", lambda p: SimpleNamespace(module_ops=None, fuse_rule="R")
+    )
+    monkeypatch.setattr(loader_mod, "chained_sd_ops", lambda policy: "OPS")
+    monkeypatch.setattr(loader_mod, "fuse_lora_into_state_dict", fake_fuse)
+    lora = tmp_path / "lora.safetensors"
+    lora.write_bytes(b"x")
+    loader_mod.load_transformer(tmp_path / "ckpt", lora_path=lora, **kwargs)
+    return seen
+
+
+def test_lora_fuse_returns_fused_weights_to_cpu_when_offloading(monkeypatch, tmp_path):
+    seen = _drive_load_transformer(monkeypatch, tmp_path, block_units=2)
+    assert seen["preserve_input_device"] is True
+
+
+def test_lora_fuse_keeps_the_fusion_device_when_not_offloading(monkeypatch, tmp_path):
+    seen = _drive_load_transformer(monkeypatch, tmp_path)
+    assert seen["preserve_input_device"] is False

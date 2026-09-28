@@ -114,3 +114,132 @@ def test_resolve_sampling_soft_pin_scale_default_and_clamp() -> None:
     assert pl._resolve_sampling({"soft_pin_scale": 0.3})["soft_pin_scale"] == 0.3
     assert pl._resolve_sampling({"soft_pin_scale": 5.0})["soft_pin_scale"] == 1.0
     assert pl._resolve_sampling({"soft_pin_scale": -1.0})["soft_pin_scale"] == 0.0
+
+
+def _two_stage_run(monkeypatch, with_hook: bool):
+    from types import SimpleNamespace
+
+    from ltx_video_worker import ltx2_upsampler as ups
+
+    events: list[str] = []
+
+    class Grid:
+        shape = (1, 1)
+
+        def to(self, *a, **k):
+            return self
+
+    def fake_native(*a, **k):
+        events.append("stage2" if k.get("initial_latent") is not None else "stage1")
+        return Grid()
+
+    def fake_upsample(*a, **k):
+        events.append("upsample")
+        return Grid()
+
+    class Log:
+        def info(self, *a, **k):
+            pass
+
+    monkeypatch.setattr(pl, "run_native_denoise", fake_native)
+    monkeypatch.setattr(ups, "upsample_grid_latent", fake_upsample)
+    kw = {"between_stages": lambda: events.append("hook")} if with_hook else {}
+    pl.run_two_stage_denoise(
+        SimpleNamespace(device="cpu"), {}, {"width": 128, "height": 128, "num_frames": 9},
+        {}, 1, None, Log(), "UP", "VE", **kw
+    )
+    return events
+
+
+def test_between_stages_runs_once_after_stage1_before_upsample(monkeypatch) -> None:
+    events = _two_stage_run(monkeypatch, True)
+    assert events == ["stage1", "hook", "upsample", "stage2"]
+
+
+def test_between_stages_omitted_leaves_the_sequence_unchanged(monkeypatch) -> None:
+    assert _two_stage_run(monkeypatch, False) == ["stage1", "upsample", "stage2"]
+
+
+def test_repin_restores_only_hard_tokens() -> None:
+    latent = torch.randn(1, 4, 8)
+    clean = torch.randn(1, 4, 8)
+    mask = torch.tensor([[0.0, 1.0, 0.5, 0.0]])
+    out = pl._repin_hard_conditioned_tokens(latent, clean, mask)
+    assert torch.equal(out[:, [0, 3]], clean[:, [0, 3]])
+    assert torch.equal(out[:, [1, 2]], latent[:, [1, 2]])
+
+
+class _RecordingTransformer:
+    num_blocks = 1
+
+    def __init__(self, input_dependent: bool = False) -> None:
+        self.latents: list = []
+        self.input_dependent = input_dependent
+
+    def __call__(self, video, audio, perturbations):
+        self.latents.append(video.latent.clone())
+        if self.input_dependent:
+            mean = video.latent.mean(dim=1, keepdim=True)
+            return mean.expand_as(video.latent).clone(), None
+        return torch.zeros_like(video.latent), None
+
+
+class _NullLogger:
+    def info(self, *args, **kwargs) -> None:
+        pass
+
+
+def _denoise_with_keyframe(sampler: str, input_dependent: bool = False):
+    from types import SimpleNamespace
+
+    from ltx_core.conditioning.types.latent_cond import VideoConditionByLatentIndex
+
+    transformer = _RecordingTransformer(input_dependent)
+    stack = SimpleNamespace(device="cpu", transformer=transformer)
+    embeds = {
+        "video_context": (torch.zeros(1, 4, 8), torch.ones(1, 4)),
+        "neg_hidden": None,
+    }
+    geometry = {"width": 64, "height": 64, "num_frames": 9, "frame_rate": 24}
+    samp = {"guidance_scale": 1.0, "sampler": sampler}
+    keyframe = torch.randn(1, 128, 1, 2, 2, generator=torch.Generator().manual_seed(7))
+    out = pl.run_native_denoise(
+        stack,
+        embeds,
+        geometry,
+        samp,
+        seed=3,
+        step_heartbeat=None,
+        logger=_NullLogger(),
+        conditioning_items=[VideoConditionByLatentIndex(keyframe, 1.0, 0)],
+        sigmas_override=[1.0, 0.9, 0.6, 0.3, 0.0],
+    )
+    return out, transformer.latents, keyframe
+
+
+def _assert_frame0_clean(fed, keyframe) -> None:
+    clean = keyframe[0, :, 0].permute(1, 2, 0).reshape(4, 128).to(torch.bfloat16)
+    assert len(fed) == 4
+    for step_idx, latent in enumerate(fed):
+        assert torch.allclose(
+            latent[0, :4].float(), clean.float(), atol=2e-2
+        ), f"frame-0 tokens not clean at forward {step_idx}"
+
+
+def test_ancestral_loop_keeps_hard_pinned_frame_clean_every_step() -> None:
+    _out, fed, keyframe = _denoise_with_keyframe("euler_ancestral")
+    _assert_frame0_clean(fed, keyframe)
+
+
+def test_euler_loop_keeps_hard_pinned_frame_clean_every_step() -> None:
+    _out, fed, keyframe = _denoise_with_keyframe("euler")
+    _assert_frame0_clean(fed, keyframe)
+
+
+def test_euler_output_intentionally_differs_from_unpinned_run(monkeypatch) -> None:
+    with_pin, _fed, _kf = _denoise_with_keyframe("euler", input_dependent=True)
+    monkeypatch.setattr(
+        pl, "_repin_hard_conditioned_tokens", lambda latent, clean, mask: latent
+    )
+    without_pin, _fed2, _kf2 = _denoise_with_keyframe("euler", input_dependent=True)
+    assert not torch.equal(with_pin, without_pin)

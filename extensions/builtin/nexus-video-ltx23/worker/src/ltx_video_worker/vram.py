@@ -65,6 +65,23 @@ def evict_models(state: Any) -> None:
             pass
 
 
+def release_cuda_cache() -> None:
+    """Return every cached CUDA byte to the driver between segments."""
+    gc.collect()
+    try:
+        import torch
+    except ImportError:
+        return
+    if not torch.cuda.is_available():
+        return
+    torch.cuda.synchronize()
+    torch.cuda.empty_cache()
+    clear = getattr(torch._C, "_cuda_clearCublasWorkspaces", None)
+    if clear is not None:
+        clear()
+    torch.cuda.empty_cache()
+
+
 def memory_stats(generation_count: int = 0) -> dict[str, Any]:
     """Snapshot for the runtime.memory_stats notification.
 

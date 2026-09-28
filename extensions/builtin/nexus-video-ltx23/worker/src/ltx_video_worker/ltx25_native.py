@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import gc
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from . import ltx25_nvfp4_loader as nvfp4
@@ -102,19 +103,18 @@ def _resolve_device() -> Any:
 # Gemma 4 prompt encode (stage 1 of the VRAM dance)
 
 
-def load_text_encoder(te_path: Path, device: Any, logger: Any) -> Any:
-    """Load the LTX-2.5 Gemma 4 12B text encoder and bind its tokenizer.
+def load_text_encoder(
+    te_path: Path, device: Any, logger: Any, *, resident_layers: int | None = None
+) -> Any:
+    """Load the Gemma 4 12B text encoder (encode-only) with its tokenizer bound.
 
-    ``gemma4_unified`` is encode-only: the unified checkpoint has no
-    vision/audio tower, so there is no image path here. The model is built on
-    `meta` then loaded through ``get_gemma_ops``' split SDOps + module ops —
-    the module ops are load-bearing, they populate the non-persistent rotary
-    and embed-scale buffers that a plain ``from_config`` leaves empty.
-
-    Returns the encoder with ``.tokenizer`` attached (mirroring upstream's
-    builder), ready for ``.encode(prompts)``.
+    Built on meta, then loaded via ``get_gemma_ops`` (its module ops populate
+    the rotary/embed-scale buffers). ``resident_layers``: decoder layers kept
+    on the GPU (None = VRAM-budget default, -1 = all, 0 = stream all).
     """
     import torch
+
+    from .gemma_offload import ALL_RESIDENT, place_encoder
 
     from ltx_core.loader.helpers import create_meta_model
     from ltx_core.loader.sft_loader import SafetensorsModelStateDictLoader
@@ -138,7 +138,10 @@ def load_text_encoder(te_path: Path, device: Any, logger: Any) -> Any:
     configurator = GemmaTextEncoderConfigurator.with_gemma_model_path(str(te_path))
     encoder = create_meta_model(configurator, meta, module_ops)
 
-    sd = loader.load([str(te_path)], sd_ops=sd_ops, device=device)
+    cpu = torch.device("cpu")
+    on_gpu = getattr(device, "type", str(device)) != "cpu"
+    load_device = device if (resident_layers == ALL_RESIDENT or not on_gpu) else cpu
+    sd = loader.load([str(te_path)], sd_ops=sd_ops, device=load_device)
     result = encoder.load_state_dict(sd.sd, strict=False, assign=True)
 
     left_on_meta = [
@@ -150,7 +153,8 @@ def load_text_encoder(te_path: Path, device: Any, logger: Any) -> Any:
             f"after load — sample {left_on_meta[:5]}."
         )
 
-    encoder = encoder.to(device=device, dtype=torch.bfloat16)
+    encoder = encoder.to(device=load_device, dtype=torch.bfloat16)
+    resident = place_encoder(encoder, device, resident_layers) if on_gpu else None
     encoder.eval()
     encoder.tokenizer = tokenizer
     if not isinstance(encoder.tokenizer, LTXGemmaTokenizer):  # pragma: no cover
@@ -161,8 +165,18 @@ def load_text_encoder(te_path: Path, device: Any, logger: Any) -> Any:
         tensors=len(sd.sd),
         missing=len(result.missing_keys),
         unexpected=len(result.unexpected_keys),
+        resident_layers=resident,
     )
     return encoder
+
+
+def _release_offload(encoder: Any, logger: Any) -> None:
+    from .gemma_offload import release_encoder
+
+    try:
+        release_encoder(encoder)
+    except (RuntimeError, AttributeError) as exc:
+        logger.warning("ltx25.offload_release_failed", error=str(exc))
 
 
 def encode_prompts_with_gemma(
@@ -171,6 +185,7 @@ def encode_prompts_with_gemma(
     logger: Any,
     *,
     device: Any = None,
+    resident_layers: int | None = None,
 ) -> list[tuple[tuple[Any, ...], Any]]:
     """Encode prompts to raw Gemma hidden states, then free the encoder.
 
@@ -189,11 +204,12 @@ def encode_prompts_with_gemma(
     if device is None:
         device = _resolve_device()
 
-    encoder = load_text_encoder(te_path, device, logger)
+    encoder = load_text_encoder(te_path, device, logger, resident_layers=resident_layers)
     try:
         with torch.no_grad():
             raw = encoder.encode([p.strip() for p in prompts])
     finally:
+        _release_offload(encoder, logger)
         del encoder
         gc.collect()
         if torch.cuda.is_available():
@@ -209,25 +225,59 @@ def encode_prompts_with_gemma(
     return out
 
 
+def build_video_contexts(
+    paths: Any, embeds: dict[str, dict[str, Any]], device: Any
+) -> dict[str, dict[str, Any]]:
+    """Run the embeddings connectors once, park the contexts on CPU, free them.
+
+    Returns a copy of ``embeds`` whose entries also carry ``video_context`` and
+    ``neg_video_context`` as ``(encoding, mask)`` CPU tuples. The connector
+    processor is deleted before return so it holds no VRAM during denoise.
+    """
+    import torch
+
+    from .pipeline_ltx2 import _build_video_context
+
+    processor, _missing = nvfp4.load_embedding_connectors(
+        paths.transformer, paths.text_encoder, device=device
+    )
+    shim = SimpleNamespace(embeddings_processor=processor, device=device)
+    shared_neg: dict[int, Any] = {}
+
+    def run(hidden: Any, mask: Any) -> tuple[Any, Any]:
+        enc, enc_mask = _build_video_context(shim, hidden, mask, torch)
+        return enc.cpu(), enc_mask.cpu()
+
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        for prompt, entry in embeds.items():
+            neg = None
+            if entry.get("neg_hidden") is not None:
+                key = id(entry["neg_hidden"])
+                if key not in shared_neg:
+                    shared_neg[key] = run(entry["neg_hidden"], entry["neg_mask"])
+                neg = shared_neg[key]
+            out[prompt] = {
+                **entry,
+                "video_context": run(entry["pos_hidden"], entry["pos_mask"]),
+                "neg_video_context": neg,
+            }
+    finally:
+        del processor, shim
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    return out
+
+
 def load_bundle(
     paths: Any, logger: Any, *, device: Any = None, keep_resident: int | None = None
 ) -> Ltx25Stack:
-    """Load the NVFP4 transformer (IC-LoRA fused) + the embeddings connectors.
+    """Load the NVFP4 transformer with the IC-LoRA fused into the state dict.
 
-    The connectors live in the same file as the transformer — the checkpoint is
-    two models in one — and are loaded by the sibling loader, which pulls the
-    four ``feature_extractor.*`` tensors from the Gemma TE file.
-
-    The LoRA is fused *inside* ``load_transformer`` so it happens on the state
-    dict before the model holds the weights. Upstream fuses at build time for
-    exactly that reason; fusing after the load instead doubles the peak
-    (measured 14.7 GiB resident -> 23.0 GiB peak).
-
-    ``keep_resident`` leaves that many transformer blocks on the GPU and
-    streams the rest from host RAM. The all-resident load peaks at 18.7 GB
-    against a 15.8 GB free card, so it spills into shared memory and the
-    render runs an order of magnitude slower — a deliberate partial slice is
-    faster than a spill.
+    Connectors are loaded elsewhere (`build_video_contexts`). ``keep_resident``
+    keeps that many blocks on the GPU and streams the rest; a partial slice
+    beats an all-resident load that spills into shared memory.
     """
     import torch
 
@@ -244,20 +294,15 @@ def load_bundle(
         block_units=keep_resident,
     )
 
-    processor, conn_result = nvfp4.load_embedding_connectors(
-        paths.transformer, paths.text_encoder, device=device
-    )
-
     logger.info(
         "ltx25.native_stack_assembled",
         quantised_layers=result.quantised_layers,
         transformer_tensors=result.tensors_loaded,
-        connector_missing=len(conn_result.missing_keys),
         lora_fused=bool(lora and Path(lora).is_file()),
     )
     return Ltx25Stack(
         transformer=result.transformer,
-        embeddings_processor=processor,
+        embeddings_processor=None,
         device=torch.device(str(device)),
         quantised_layers=result.quantised_layers,
     )

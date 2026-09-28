@@ -198,24 +198,13 @@ def fuse_lora_into_state_dict(
     strength: float,
     *,
     fuse_rule: Any = None,
+    preserve_input_device: bool = False,
 ) -> Any:
     """Fuse a LoRA into an in-flight ``StateDict`` and return the new SD.
 
-    Call this BETWEEN ``loader.load`` and ``model.load_state_dict`` — that is
-    upstream's own order, and it is the only order that does not double the
-    peak VRAM. Fusing after ``load_state_dict`` instead means the model already
-    holds every weight while ``apply_loras`` materialises a second, fused copy
-    of all of them (measured: 14.7 GiB resident -> 23.0 GiB peak on the 5070 Ti);
-    fusing the SD first keeps a single copy.
-
-    The rule must be the NVFP4 policy's ``nvfp4_fuse_rule`` — it dequantises the
-    packed uint8 weight to bf16, adds the delta and re-quantises, emitting
-    ``weight`` + ``weight_scale`` + ``weight_scale_2``. The bf16 default rule
-    would add the delta onto the *packed uint8 bytes*.
-
-    LoRA keys carry a ``diffusion_model.`` prefix that the loaded model does
-    not, so ``LTXV_LORA_COMFY_RENAMING_MAP`` strips it. The shipped checkpoint
-    has ``lora_A``/``lora_B`` pairs and no ``alpha`` keys (alpha == rank).
+    Call between ``loader.load`` and ``model.load_state_dict`` (single copy, no
+    doubled peak). Pass the NVFP4 ``nvfp4_fuse_rule``; the bf16 default would
+    corrupt packed weights. ``preserve_input_device`` keeps fused tensors put.
     """
     from safetensors.torch import load_file  # type: ignore
 
@@ -262,7 +251,7 @@ def fuse_lora_into_state_dict(
         lora_sd_and_strengths=[LoraStateDictWithStrength(lora_sd, float(strength))],
         fuse_rule=fuse_rule,
         destination_sd=None,
-        preserve_input_device=False,
+        preserve_input_device=preserve_input_device,
     )
 
 
@@ -332,7 +321,11 @@ def load_transformer(
     if lora_path is not None:
         n_before = len(sd.sd)
         sd = fuse_lora_into_state_dict(
-            sd, lora_path, lora_strength, fuse_rule=policy.fuse_rule
+            sd,
+            lora_path,
+            lora_strength,
+            fuse_rule=policy.fuse_rule,
+            preserve_input_device=offloading,
         )
         if len(sd.sd) != n_before:
             raise Nvfp4Unavailable(
@@ -421,7 +414,6 @@ def _attach_block_cpu_offload(
 
     Returns `(hooked_blocks, placed_top_level_tensors)`.
     """
-    from accelerate.hooks import AlignDevicesHook, add_hook_to_module
     import torch
 
     # Hook EVERY module that owns parameters, not just `transformer_blocks`.
@@ -430,24 +422,7 @@ def _attach_block_cpu_offload(
     # by `transformer_args.prepare` BEFORE any block runs — hooking only the
     # blocks leaves them on CPU while the latent is on CUDA, which fails with
     # "Expected all tensors to be on the same device".
-    targets = []
-    for attr in ("transformer_blocks", "blocks", "layers"):
-        sub = getattr(model, attr, None)
-        # `ModuleList` is NOT a `list`, so it must be checked explicitly —
-        # this exact miss made the first version raise "no blocks found".
-        if isinstance(sub, (list, tuple, torch.nn.ModuleList)):
-            targets.extend(list(sub))
-            break
-    if not targets:
-        for child in model.modules():
-            if isinstance(child, torch.nn.ModuleList) and len(child) > 1:
-                targets.extend(list(child))
-                break
-    if not targets:
-        raise Nvfp4Unavailable(
-            "cpu_offload: no transformer blocks found — the block-attribute "
-            "heuristic needs re-probing for this model class."
-        )
+    targets = _locate_blocks(model)
 
     # Plus the transformer's own top-level projection/adaln modules, which
     # `transformer_args.prepare` calls directly BEFORE any block runs. Hooking
@@ -511,19 +486,83 @@ def _attach_block_cpu_offload(
         streaming = list(targets)
 
     for block in streaming:
-        add_hook_to_module(
-            block,
-            AlignDevicesHook(
-                execution_device=device,
-                offload=True,
-                io_same_device=True,
-                offload_buffers=True,
-                place_submodules=True,
-            ),
-            append=True,
-        )
+        _hook_block_for_streaming(block, device)
         hooked += 1
     return hooked, placed
+
+
+def _locate_blocks(model: Any) -> list[Any]:
+    """Return the transformer's repeated blocks, or raise `Nvfp4Unavailable`."""
+    import torch
+
+    targets: list[Any] = []
+    for attr in ("transformer_blocks", "blocks", "layers"):
+        sub = getattr(model, attr, None)
+        # `ModuleList` is NOT a `list`, so it must be checked explicitly.
+        if isinstance(sub, (list, tuple, torch.nn.ModuleList)):
+            targets.extend(list(sub))
+            break
+    if not targets:
+        for child in model.modules():
+            if isinstance(child, torch.nn.ModuleList) and len(child) > 1:
+                targets.extend(list(child))
+                break
+    if not targets:
+        raise Nvfp4Unavailable(
+            "cpu_offload: no transformer blocks found — the block-attribute "
+            "heuristic needs re-probing for this model class."
+        )
+    return targets
+
+
+def _hook_block_for_streaming(block: Any, device: Any) -> None:
+    """Attach the streaming `AlignDevicesHook`; its init parks weights on CPU."""
+    from accelerate.hooks import AlignDevicesHook, add_hook_to_module
+
+    add_hook_to_module(
+        block,
+        AlignDevicesHook(
+            execution_device=device,
+            offload=True,
+            io_same_device=True,
+            offload_buffers=True,
+            place_submodules=True,
+        ),
+        append=True,
+    )
+
+
+def _resident_bytes(block: Any) -> int:
+    tensors = list(block.parameters()) + list(block.buffers())
+    return sum(t.numel() * t.element_size() for t in tensors if t.device.type != "meta")
+
+
+def rebalance_block_offload(model: Any, device: Any, keep: int) -> tuple[int, int]:
+    """Stream resident blocks with index >= ``keep``; return (moved, bytes_freed).
+
+    Idempotent: hooked blocks are skipped, and ``keep`` above the resident
+    count is a no-op. Weights move only, so numerics are unchanged.
+    """
+    import gc
+
+    import torch
+
+    keep = max(0, int(keep))
+    moved = freed = 0
+    for block in _locate_blocks(model)[keep:]:
+        if getattr(block, "_hf_hook", None) is not None:
+            continue
+        freed += _resident_bytes(block)
+        _hook_block_for_streaming(block, device)
+        moved += 1
+    if moved:
+        from .ltx2_safetensors_loader import _materialise_offhook_child_params
+
+        _materialise_offhook_child_params(model)
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    return moved, freed
 
 
 def load_embedding_connectors(

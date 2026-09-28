@@ -17,7 +17,10 @@ that fails *quietly* rather than loudly if broken:
 
 from __future__ import annotations
 
+import gc
+import weakref
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -249,51 +252,61 @@ def test_input_image_is_read_from_the_request_shape_the_host_sends():
 # Hidden-state layout
 
 
-def test_text_encode_stacks_hidden_states_into_one_tensor(monkeypatch):
-    """`_build_video_context` `.to(device)`-es the whole value.
-
-    Gemma returns a per-layer TUPLE, and `tuple.to()` is an AttributeError.
-    The fix is to stack to [1, T, D, L]; this pins that it stays stacked.
-    """
+def _fake_gemma(calls):
     import torch
 
-    layers = 3
-    hidden = tuple(torch.zeros(1, 4, 3840) for _ in range(layers))
-    mask = torch.ones(1, 4, dtype=torch.int64)
+    def fake(te_path, prompts, logger, *, device=None):
+        calls.append(list(prompts))
+        hidden = tuple(torch.zeros(1, 4, 3840) for _ in range(3))
+        mask = torch.ones(1, 4, dtype=torch.int64)
+        return [(hidden, mask) for _ in prompts]
 
-    monkeypatch.setattr(N, "encode_prompts_with_gemma", lambda *a, **k: [(hidden, mask)])
+    return fake
 
-    class P:
-        text_encoder = Path("te")
 
-    out = R._encode_text(
-        paths=P(), prompt="p", negative="", device="cpu", logger=_Log()
+class _TePaths:
+    text_encoder = Path("te")
+    transformer = Path("t")
+
+
+def _patch_encode(monkeypatch, calls):
+    monkeypatch.setattr(N, "encode_prompts_with_gemma", _fake_gemma(calls))
+    monkeypatch.setattr(N, "build_video_contexts", lambda paths, embeds, device: embeds)
+
+
+def test_encode_prompts_stacks_hidden_states_into_one_tensor(monkeypatch):
+    """`_build_video_context` `.to(device)`-es the whole value; a tuple cannot."""
+    calls: list = []
+    _patch_encode(monkeypatch, calls)
+
+    out = R.encode_prompts(
+        paths=_TePaths(), prompts=["p"], negative="", device="cpu", logger=_Log()
     )
-    assert out["pos_hidden"].shape == (1, 4, 3840, layers)
-    assert out["pos_hidden"].dim() == 4
-    # guidance 1.0 => no negative branch
-    assert out["neg_hidden"] is None
+    assert out["p"]["pos_hidden"].shape == (1, 4, 3840, 3)
+    assert out["p"]["neg_hidden"] is None
 
 
-def test_text_encode_includes_the_negative_when_guided(monkeypatch):
-    import torch
+def test_encode_prompts_loads_gemma_once_for_every_unique_prompt(monkeypatch):
+    calls: list = []
+    _patch_encode(monkeypatch, calls)
 
-    hidden = tuple(torch.zeros(1, 4, 3840) for _ in range(2))
-    mask = torch.ones(1, 4, dtype=torch.int64)
-
-    monkeypatch.setattr(
-        N, "encode_prompts_with_gemma", lambda *a, **k: [(hidden, mask), (hidden, mask)]
+    out = R.encode_prompts(
+        paths=_TePaths(), prompts=["a", "b", "a"], negative="", device="cpu", logger=_Log()
     )
+    assert calls == [["a", "b"]]
+    assert set(out) == {"a", "b"}
 
-    class P:
-        text_encoder = Path("te")
 
-    out = R._encode_text(
-        paths=P(), prompt="p", negative="n", device="cpu", logger=_Log()
+def test_encode_prompts_shares_the_negative_when_guided(monkeypatch):
+    calls: list = []
+    _patch_encode(monkeypatch, calls)
+
+    out = R.encode_prompts(
+        paths=_TePaths(), prompts=["a", "b"], negative="n", device="cpu", logger=_Log()
     )
-    assert out["neg_hidden"] is not None
-    assert out["neg_mask"] is not None
-
+    assert calls == [["a", "b", "n"]]
+    assert out["a"]["neg_hidden"] is not None
+    assert out["b"]["neg_mask"] is not None
 
 # --------------------------------------------------------------------------
 # Denoise dispatch
@@ -373,19 +386,6 @@ def test_single_stage_fallback_uses_the_full_res_geometry(monkeypatch):
 # Host notification contract
 
 
-def test_done_notification_carries_final_path():
-    """The host's done-handler REQUIRES `final_path` (runner.rs) and raises
-    RenderFailed without it. Sending only `path` silently fails every run, so
-    this pins the exact key the Rust side reads.
-    """
-    import inspect
-
-    src = inspect.getsource(R.run_render)
-    assert '"final_path"' in src, "DONE must carry final_path"
-    # and it must be the mp4, not some other path
-    assert '"final_path": str(mp4)' in src
-
-
 def test_error_and_progress_notifications_use_the_shared_enums():
     """Guards against a typo'd string silently producing an unknown method."""
     from ltx_video_worker.rpc import Notifications
@@ -393,40 +393,8 @@ def test_error_and_progress_notifications_use_the_shared_enums():
     assert Notifications.DONE == "ltx.video.done"
     assert Notifications.MEMORY_STATS == "runtime.memory_stats"
     assert Notifications.ARTIFACT_CREATED == "ltx.video.artifact.created"
-
-
-def test_render_emits_memory_stats_for_the_vram_supervisor():
-    """The host VRAM supervisor only reads `runtime.memory_stats`; nothing else
-    emits it on the 2.5 path, so a breach would go undetected."""
-    import inspect
-
-    src = inspect.getsource(R.run_render)
-    assert "MEMORY_STATS" in src
-    assert "memory_stats(" in src
-
-
-def test_render_emits_the_segment_lifecycle():
-    """The host keys its supervisor restart on `segment.completed`; without the
-    lifecycle the supervisor is blind and a breach cannot restart cleanly."""
-    import inspect
-
-    from ltx_video_worker.rpc import Notifications
-
-    src = inspect.getsource(R.run_render)
-    assert "Notifications.SEGMENT_STARTED" in src
-    assert "Notifications.SEGMENT_COMPLETED" in src
-    assert "SEGMENT_STEP" in src
     assert Notifications.SEGMENT_STARTED == "ltx.video.segment.started"
     assert Notifications.SEGMENT_COMPLETED == "ltx.video.segment.completed"
-
-
-def test_segment_index_and_count_come_from_the_request():
-    """A resume sends a non-zero index; defaulting it to 0 mislabels the chain."""
-    import inspect
-
-    src = inspect.getsource(R.run_render)
-    assert 'raw_params.get("segment_index")' in src
-    assert "segment_count" in src
 
 
 def test_step_heartbeat_reaches_the_denoise_runner():
@@ -440,12 +408,358 @@ def test_step_heartbeat_reaches_the_denoise_runner():
     assert stage.count("step_cb,") >= 2
 
 
-def test_keyframe_strength_zero_is_not_swallowed():
-    """`advanced.get(k) or 1.0` would turn a deliberate 0.0 into 1.0."""
+# --------------------------------------------------------------------------
+# Profile D recipe
+
+
+def test_empty_advanced_resolves_to_profile_d():
+    recipe = R.resolve_recipe({}, {})
+    assert recipe.keyframe_strength == 1.0
+    assert recipe.reference_strength == 0.0
+    assert recipe.span_frames == 0
+    assert recipe.stage1_samp["sampler"] == "euler_ancestral"
+    assert recipe.stage2_samp["sampler"] == "euler"
+    assert recipe.stage1_samp["eta"] == 1.0
+    assert recipe.stage1_samp["s_noise"] == 1.0
+    assert recipe.ref_on_stage1 is False and recipe.ref_on_stage2 is False
+    assert recipe.seed == 42
+
+
+def test_explicit_advanced_values_beat_profile_d_including_zeroes():
+    recipe = R.resolve_recipe(
+        {"seed": 7},
+        {
+            "keyframe_strength": 0.0,
+            "reference_strength": 0.5,
+            "still_span_frames": 6,
+            "still_span_strength": 0.0,
+            "sampler": "euler",
+            "stage2_sampler": "euler_ancestral",
+            "eta": 0.0,
+            "s_noise": 0.5,
+        },
+    )
+    assert recipe.keyframe_strength == 0.0
+    assert recipe.reference_strength == 0.5
+    assert recipe.ref_on_stage1 and recipe.ref_on_stage2
+    assert recipe.span_frames == 6
+    assert recipe.span_strength == 0.0
+    assert recipe.stage1_samp["sampler"] == "euler"
+    assert recipe.stage2_samp["sampler"] == "euler_ancestral"
+    assert recipe.stage1_samp["eta"] == 0.0
+    assert recipe.stage1_samp["s_noise"] == 0.5
+    assert recipe.seed == 7
+
+
+def test_stage2_start_sigma_keeps_the_shipped_rungs_below_it():
+    recipe = R.resolve_recipe({}, {"stage2_start_sigma": 0.8})
+    assert recipe.stage2_sigmas == (0.8, 0.725, 0.421875, 0.0)
+    assert R.resolve_recipe({}, {}).stage2_sigmas is None
+
+
+def test_negative_is_read_from_the_c1_prompt_block():
+    recipe = R.resolve_recipe(
+        {"prompt": {"action": "a", "negative": "blur"}}, {"guidance_scale": 3.0}
+    )
+    assert recipe.negative == "blur"
+    assert recipe.guided is True
+    assert R.resolve_recipe({"prompt": {"negative": "blur"}}, {}).guided is False
+
+
+def test_profile_d_defaults_are_defined_once_and_rife_is_gone():
     import inspect
 
-    src = inspect.getsource(R.run_render)
-    assert "is None else float(raw_strength)" in src
+    src = inspect.getsource(R)
+    assert src.count("_DEFAULT_SPAN_FRAMES =") == 1
+    assert "try_interpolate" not in src
+    assert not hasattr(R, "run_render")
+
+
+# --------------------------------------------------------------------------
+# D2 geometry from the host's `video` block
+
+
+def test_geometry_is_read_from_the_video_block():
+    geo = R.resolve_render_geometry(
+        {"video": {"width": 1024, "height": 576, "base_fps": 30, "frames_per_segment": 97}},
+        {},
+    )
+    assert geo == {"width": 1024, "height": 576, "num_frames": 97, "frame_rate": 30}
+
+
+def test_video_geometry_is_snapped():
+    geo = R.resolve_render_geometry(
+        {"video": {"width": 1500, "height": 900, "frames_per_segment": 120}}, {}
+    )
+    assert geo["width"] % 64 == 0 and geo["height"] % 64 == 0
+    assert geo["num_frames"] % 8 == 1
+
+
+def test_geometry_precedence_advanced_then_video_then_top_level():
+    params = {"width": 512, "num_frames": 49, "video": {"width": 1024, "height": 576}}
+    geo = R.resolve_render_geometry(params, {"width": 1536})
+    assert geo["width"] == 1536
+    assert geo["height"] == 576
+    assert geo["num_frames"] == 49
+    assert R.resolve_render_geometry(params, {})["width"] == 1024
+    assert R.resolve_render_geometry({"plan": {"width": 768}}, {})["width"] == 768
+
+
+def test_geometry_defaults_to_the_native_bucket():
+    assert R.resolve_render_geometry({}, {}) == {
+        "width": 1536, "height": 896, "num_frames": 121, "frame_rate": 24,
+    }
+
+
+def test_per_segment_frame_count_overrides_frames_per_segment():
+    geo = R.resolve_render_geometry(
+        {"video": {"frames_per_segment": 121}}, {}, num_frames=73
+    )
+    assert geo["num_frames"] == 73
+
+
+# --------------------------------------------------------------------------
+# render_segment
+
+
+class _SegWorker:
+    def __init__(self):
+        self.notes: list = []
+
+    async def emit_notification(self, name, payload):
+        self.notes.append((name, payload))
+
+
+class _SegRun:
+    def __init__(self):
+        import asyncio
+
+        self.cancel = asyncio.Event()
+
+
+class _SegPaths:
+    video_vae = Path("vae")
+
+
+class _Latent(str):
+    """Weakref-able stand-in for a latent tensor; equals its plain string."""
+
+
+class _Obj:
+    pass
+
+
+def _patch_render_stack(monkeypatch, order, fail_load=False, refs=None, decode_raises=False):
+    import torch
+
+    import ltx_video_worker.pipeline_ltx2 as p2
+
+    refs = {} if refs is None else refs
+
+    def fake_kf(vae, image, geo, logger, strength):
+        order.append(("kf", geo["width"], strength))
+        return _Latent(f"KF{geo['width']}")
+
+    def fake_ref(*a, **k):
+        order.append(("ref",))
+        return "REF"
+
+    class _Stack:
+        quantised_layers = 1
+        transformer = None
+
+    def fake_load(paths, logger, *, device=None, keep_resident=None):
+        order.append(("load", keep_resident))
+        if "processor" in refs:
+            refs["processor_alive_at_load"] = refs["processor"]() is not None
+        if fail_load:
+            raise RuntimeError("no weights")
+        stack = _Stack()
+        stack.transformer = _Obj()
+        refs["stack"] = weakref.ref(stack)
+        refs["transformer"] = weakref.ref(stack.transformer)
+        return stack
+
+    def fake_denoise(**kw):
+        cond = list(kw["conditioning_stage1"]) + list(kw["conditioning_stage2"])
+        order.append((
+            "denoise", kw["seed"],
+            [str(x) for x in kw["conditioning_stage1"]],
+            [str(x) for x in kw["conditioning_stage2"]],
+        ))
+        refs["cond"] = [weakref.ref(x) for x in cond]
+        refs["denoise_has_context"] = kw["embeds"].get("video_context") is not None
+        kw["step_cb"](0)
+        grid = _Latent("GRID")
+        refs["grid"] = weakref.ref(grid)
+        return grid
+
+    def fake_evict(stack):
+        order.append(("evict",))
+        stack.transformer = None
+
+    def fake_decode(grid, paths, device, logger, n, tiling):
+        order.append(("decode", n))
+        gc.collect()
+        refs["alive_at_decode"] = {
+            "stack": refs["stack"]() is not None,
+            "transformer": refs["transformer"]() is not None,
+            "cond": any(r() is not None for r in refs["cond"]),
+        }
+        if decode_raises:
+            raise RuntimeError("decode boom")
+        return "FRAMES"
+
+    def fake_write(frames, path, fps):
+        order.append(("write", fps))
+        gc.collect()
+        refs["grid_alive_at_write"] = refs["grid"]() is not None
+        Path(path).write_bytes(b"mp4")
+
+    monkeypatch.setattr(N, "encode_keyframe", fake_kf)
+    monkeypatch.setattr(N, "encode_reference_video", fake_ref)
+    monkeypatch.setattr(N, "load_bundle", fake_load)
+    monkeypatch.setattr(R, "_denoise", fake_denoise)
+    monkeypatch.setattr(R, "_driver_vram_gb", lambda t: 0.0)
+    monkeypatch.setattr(R, "memory_stats", lambda g: {})
+    monkeypatch.setattr(p2, "evict_transformer", fake_evict)
+    monkeypatch.setattr(p2, "decode_grid_to_frames", fake_decode)
+    monkeypatch.setattr(p2, "_write_frames_as_mp4", fake_write)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda *a: order.append(("sync",)))
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: order.append(("empty_cache",)))
+    monkeypatch.setattr(
+        torch._C, "_cuda_clearCublasWorkspaces",
+        lambda: order.append(("clearCublas",)), raising=False,
+    )
+    return refs
+
+
+def _render(worker, rs, tmp_path, recipe, image="in.png", embeds=None):
+    import asyncio
+
+    phases: list = []
+
+    async def on_progress(phase, frac):
+        phases.append((phase, frac))
+
+    out = asyncio.run(
+        R.render_segment(
+            worker,
+            rs,
+            run_id="r1",
+            paths=_SegPaths(),
+            recipe=recipe,
+            geometry={"width": 1536, "height": 896, "num_frames": 121, "frame_rate": 24},
+            advanced={},
+            image_path=image,
+            embeds={"pos_hidden": "E"} if embeds is None else embeds,
+            seed=99,
+            out_mp4=tmp_path / "segments" / "001" / "raw.mp4",
+            segment_index=1,
+            segment_count=3,
+            logger=_Log(),
+            on_progress=on_progress,
+        )
+    )
+    return out, phases
+
+
+def test_render_segment_stages_vram_and_writes_the_mp4(monkeypatch, tmp_path):
+    from ltx_video_worker.rpc import Notifications
+
+    order: list = []
+    _patch_render_stack(monkeypatch, order)
+    w = _SegWorker()
+
+    out, phases = _render(w, _SegRun(), tmp_path, R.resolve_recipe({}, {}))
+
+    assert out == tmp_path / "segments" / "001" / "raw.mp4" and out.is_file()
+    kinds = [o[0] for o in order]
+    assert kinds == [
+        "kf", "kf", "load", "denoise", "evict", "decode", "write",
+        "sync", "empty_cache", "clearCublas", "empty_cache",
+    ]
+    assert order[0] == ("kf", 768, 1.0)
+    assert order[2] == ("load", 32)
+    assert order[3] == ("denoise", 99, ["KF768"], ["KF1536"])
+    names = [n for n, _ in w.notes]
+    assert Notifications.MEMORY_STATS in names
+    assert Notifications.WEIGHTS_RESIDENT in names
+    step = next(p for n, p in w.notes if n == Notifications.SEGMENT_STEP)
+    assert (step["segment_index"], step["segment_count"], step["step"]) == (1, 3, 1)
+    fracs = [f for _, f in phases]
+    assert fracs == sorted(fracs) and fracs[-1] == 1.0
+
+
+def test_render_segment_encodes_the_reference_only_when_asked(monkeypatch, tmp_path):
+    order: list = []
+    _patch_render_stack(monkeypatch, order)
+
+    _render(_SegWorker(), _SegRun(), tmp_path, R.resolve_recipe({}, {"reference_strength": 1.0}))
+
+    assert ("ref",) in order
+
+
+def test_render_segment_raises_a_stage_error_instead_of_emitting(monkeypatch, tmp_path):
+    order: list = []
+    _patch_render_stack(monkeypatch, order, fail_load=True)
+    w = _SegWorker()
+
+    with pytest.raises(R.RenderStageError) as info:
+        _render(w, _SegRun(), tmp_path, R.resolve_recipe({}, {}))
+    assert info.value.code == "nvfp4_load_failed"
+    assert all("error" not in n for n, _ in w.notes)
+
+
+def test_render_segment_stops_between_stages_when_cancelled(monkeypatch, tmp_path):
+    order: list = []
+    _patch_render_stack(monkeypatch, order)
+    rs = _SegRun()
+    rs.cancel.set()
+
+    with pytest.raises(R.SegmentCancelled):
+        _render(_SegWorker(), rs, tmp_path, R.resolve_recipe({}, {}))
+    assert ("load", 32) not in order
+
+
+def test_render_segment_evicts_the_transformer_when_the_denoise_raises(monkeypatch, tmp_path):
+    order: list = []
+    _patch_render_stack(monkeypatch, order)
+
+    def exploding_denoise(**kw):
+        raise RuntimeError("cuda oom")
+
+    monkeypatch.setattr(R, "_denoise", exploding_denoise)
+
+    with pytest.raises(R.RenderStageError) as info:
+        _render(_SegWorker(), _SegRun(), tmp_path, R.resolve_recipe({}, {}))
+    assert info.value.code == "denoise_failed"
+    assert ("evict",) in order
+    assert ("decode", 121) not in order
+
+
+def test_advanced_seed_is_honoured_and_beats_the_payload_seed():
+    assert R.resolve_recipe({"seed": 7}, {"seed": 11}).seed == 11
+    assert R.resolve_recipe({"seed": 7}, {}).seed == 7
+    assert R.resolve_recipe({}, {"seed": 0}).seed == 0
+
+
+def test_wire_error_maps_stage_reasons_to_distinct_numeric_codes():
+    from ltx_video_worker.rpc import ErrorCodes
+
+    reasons = [
+        "segment_missing", "denoise_failed", "text_encode_failed", "keyframe_encode_failed",
+        "nvfp4_load_failed", "decode_failed", "encode_failed", "tail_extract_failed",
+        "stitch_failed", "post_failed",
+    ]
+    codes = [R.wire_error(r)[0] for r in reasons]
+    assert all(isinstance(c, int) and -32139 <= c <= -32130 for c in codes)
+    assert len(set(codes)) == len(codes)
+    assert not set(codes) & set(range(-32109, -32099))
+    assert R.wire_error("denoise_failed") == (codes[1], "denoise_failed")
+    assert R.wire_error(ErrorCodes.INVALID_PARAMS) == (ErrorCodes.INVALID_PARAMS, None)
+    assert R.wire_error("brand_new") == (ErrorCodes.INTERNAL_ERROR, "brand_new")
 
 
 # --------------------------------------------------------------------------
@@ -464,9 +778,210 @@ class _Log:
 
 @pytest.mark.parametrize(
     "mod",
-    ["ltx25_native", "ltx25_render", "ltx25_nvfp4_loader", "pipeline_ltx25"],
+    ["ltx25_native", "ltx25_render", "ltx25_chain", "ltx25_nvfp4_loader", "pipeline_ltx25"],
 )
 def test_module_imports(mod):
     import importlib
 
     assert importlib.import_module(f"ltx_video_worker.{mod}") is not None
+
+# --------------------------------------------------------------------------
+# Stage-aware block residency
+
+
+def test_keep_resident_stage2_defaults_and_clamps():
+    assert R._resolve_keep_resident_stage2({}, 32) == 32
+    assert R._resolve_keep_resident_stage2({}, 8) == 8
+    assert R._resolve_keep_resident_stage2({"keep_resident_blocks_stage2": 16}, 32) == 16
+    assert R._resolve_keep_resident_stage2({"keep_resident_blocks_stage2": 40}, 24) == 24
+    assert R._resolve_keep_resident_stage2({"keep_resident_blocks_stage2": 0}, 24) == 0
+    assert R._resolve_keep_resident_stage2({"keep_resident_blocks_stage2": -1}, 24) == 24
+    assert R._resolve_keep_resident_stage2({"keep_resident_blocks_stage2": "x"}, 32) == 32
+
+
+def test_denoise_forwards_between_stages(monkeypatch):
+    import ltx_video_worker.ltx2_conditioning as cond
+    import ltx_video_worker.ltx2_upsampler as ups
+    import ltx_video_worker.pipeline_ltx2 as p2
+
+    seen = {}
+    monkeypatch.setattr(ups, "load_latent_upsampler", lambda *a, **k: "UP")
+    monkeypatch.setattr(cond, "load_video_encoder", lambda *a, **k: "VE")
+    monkeypatch.setattr(
+        p2, "run_two_stage_denoise", lambda *a, **kw: seen.update(kw) or ("R", "H")
+    )
+
+    class Paths:
+        spatial_upsampler = Path("u")
+        video_vae = Path("v")
+
+    hook = lambda: None  # noqa: E731
+    R._denoise(
+        stack=object(), embeds={}, geometry={"width": 1536, "height": 896},
+        samp={}, seed=1, step_cb=None, conditioning_stage1=[], conditioning_stage2=[],
+        paths=Paths(), logger=_Log(), between_stages=hook,
+    )
+    assert seen["between_stages"] is hook
+
+
+def test_stage2_rebalancer_calls_loader_and_logs(monkeypatch):
+    import ltx_video_worker.ltx25_nvfp4_loader as loader
+
+    calls = []
+    monkeypatch.setattr(
+        loader, "rebalance_block_offload",
+        lambda model, device, keep: calls.append((model, device, keep)) or (16, 5_000_000_000),
+    )
+    logged = []
+
+    class Log:
+        def info(self, event, **kw):
+            logged.append((event, kw))
+
+    stack = type("S", (), {"transformer": "T"})()
+    R._stage2_rebalancer(stack, "dev", Log(), 32, 16)()
+    assert calls == [("T", "dev", 16)]
+    assert logged == [
+        ("ltx25.stage2_rebalance",
+         {"keep_stage1": 32, "keep_stage2": 16, "moved": 16, "freed_gb": 5.0})
+    ]
+
+
+def _clear_foreign_frames(exc):
+    """Drop frame locals held by a caught traceback, except the render_segment frame."""
+    while exc is not None:
+        tb = exc.__traceback__
+        while tb is not None:
+            if tb.tb_frame.f_code.co_name != "render_segment":
+                try:
+                    tb.tb_frame.clear()
+                except RuntimeError:
+                    pass
+            tb = tb.tb_next
+        exc = exc.__cause__ or exc.__context__
+
+
+def _all_dead(refs):
+    gc.collect()
+    live = [refs[k] for k in ("stack", "transformer", "grid") if refs[k]() is not None]
+    live += [r for r in refs["cond"] if r() is not None]
+    return not live
+
+
+def test_render_segment_frees_state_before_decode_and_ends_with_the_cache_release(
+    monkeypatch, tmp_path
+):
+    order: list = []
+    refs = _patch_render_stack(monkeypatch, order)
+
+    _render(_SegWorker(), _SegRun(), tmp_path, R.resolve_recipe({}, {}))
+
+    assert refs["alive_at_decode"] == {"stack": False, "transformer": False, "cond": False}
+    assert refs["grid_alive_at_write"] is False
+    assert _all_dead(refs)
+    assert order[-5:] == [
+        ("write", 24), ("sync",), ("empty_cache",), ("clearCublas",), ("empty_cache",)
+    ]
+
+
+def test_render_segment_releases_state_and_cache_when_decode_raises(monkeypatch, tmp_path):
+    order: list = []
+    refs = _patch_render_stack(monkeypatch, order, decode_raises=True)
+
+    with pytest.raises(R.RenderStageError) as info:
+        _render(_SegWorker(), _SegRun(), tmp_path, R.resolve_recipe({}, {}))
+    _clear_foreign_frames(info.value)
+
+    assert info.value.code == "decode_failed"
+    assert _all_dead(refs)
+    assert order[-4:] == [("sync",), ("empty_cache",), ("clearCublas",), ("empty_cache",)]
+
+
+def test_cache_release_failure_does_not_mask_the_stage_error(monkeypatch, tmp_path):
+    order: list = []
+    _patch_render_stack(monkeypatch, order, decode_raises=True)
+
+    def sticky_fault():
+        raise RuntimeError("CUDA error: unspecified launch failure")
+
+    monkeypatch.setattr(R, "release_cuda_cache", sticky_fault)
+
+    with pytest.raises(R.RenderStageError) as info:
+        _render(_SegWorker(), _SegRun(), tmp_path, R.resolve_recipe({}, {}))
+    _clear_foreign_frames(info.value)
+
+    assert info.value.code == "decode_failed"
+
+
+def test_connectors_are_freed_before_the_transformer_loads(monkeypatch, tmp_path):
+    order: list = []
+    refs = _patch_render_stack(monkeypatch, order)
+
+    class Proc:
+        def process_hidden_states(self, *, hidden_states, attention_mask, padding_side):
+            return SimpleNamespace(
+                video_encoding=hidden_states[..., 0].clone(), attention_mask=attention_mask
+            )
+
+    def fake_connectors(*a, **k):
+        proc = Proc()
+        refs["processor"] = weakref.ref(proc)
+        return proc, None
+
+    monkeypatch.setattr(N.nvfp4, "load_embedding_connectors", fake_connectors)
+    monkeypatch.setattr(N, "encode_prompts_with_gemma", _fake_gemma([]))
+
+    class Paths(_TePaths):
+        video_vae = Path("vae")
+
+    embeds = R.encode_prompts(
+        paths=Paths(), prompts=["p"], negative="n", device="cpu", logger=_Log()
+    )
+    entry = embeds["p"]
+    assert entry["video_context"][0].shape == (1, 4, 3840)
+    assert entry["neg_video_context"] is not None
+
+    _render(_SegWorker(), _SegRun(), tmp_path, R.resolve_recipe({}, {}), embeds=entry)
+
+    assert refs["processor_alive_at_load"] is False
+    assert refs["denoise_has_context"] is True
+
+
+def test_video_context_prefers_the_precomputed_pair_and_falls_back_otherwise(monkeypatch):
+    import torch
+
+    import ltx_video_worker.pipeline_ltx2 as p2
+
+    stack = SimpleNamespace(device="cpu", embeddings_processor=None)
+    ready = (torch.ones(1, 2), torch.zeros(1, 2))
+    keys = ("video_context", "pos_hidden", "pos_mask")
+    got = p2._video_context(stack, {"video_context": ready}, keys, torch)
+    assert got[0] is ready[0] and got[1] is ready[1]
+
+    with pytest.raises(RuntimeError, match="no video_context"):
+        p2._video_context(stack, {"pos_hidden": 1, "pos_mask": 2}, keys, torch)
+
+    stack.embeddings_processor = object()
+    monkeypatch.setattr(p2, "_build_video_context", lambda st, h, m, t: (h, m))
+    assert p2._video_context(stack, {"pos_hidden": 1, "pos_mask": 2}, keys, torch) == (1, 2)
+
+
+def test_load_bundle_leaves_the_connectors_to_build_video_contexts(monkeypatch):
+    class _LoadResult:
+        transformer = "M"
+        quantised_layers = 1
+        tensors_loaded = 1
+
+    def boom(*a, **k):
+        raise AssertionError("load_bundle must not load the connectors")
+
+    monkeypatch.setattr(N.nvfp4, "load_transformer", lambda path, **kw: _LoadResult())
+    monkeypatch.setattr(N.nvfp4, "load_embedding_connectors", boom)
+    monkeypatch.setattr(N, "_resolve_device", lambda: "cpu")
+
+    class P:
+        transformer = Path("t.safetensors")
+        text_encoder = Path("te.safetensors")
+        lora = None
+
+    assert N.load_bundle(P(), _Log()).embeddings_processor is None

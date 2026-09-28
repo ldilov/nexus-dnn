@@ -1,27 +1,8 @@
-"""LTX-2.5 render loop — Gemma encode, two-stage denoise, decode, emit.
+"""LTX-2.5 single-segment render — profile D recipe, two-stage denoise, decode.
 
-Deliberately BUILT ON `pipeline_ltx2` rather than a fresh sampler: that module
-already has a correct, ltx_core-based denoise loop, VAE tiling, mp4 writer and
-notification contract, all exercised by the ltx2 profile. Re-deriving them for
-2.5 would be duplicated risk. What differs for 2.5 is narrow and lives here /
-in `ltx25_native`:
-
-  * the transformer comes from `ltx25_native.load_bundle` — native NVFP4 via
-    the upstream policy, IC-LoRA fused into the state dict BEFORE the weights
-    land, with a `keep_resident` slice so we do NOT fall into shared memory;
-  * the text encoder is Gemma 4 through the same module's encode helper;
-  * geometry centres on the 1536x896 / 121-frame bucket. The IC-LoRA pipeline
-    HALVES whatever you pass for stage 1, so the stage-1 pass lands exactly on
-    the trained 768x448 bucket.
-
-Stage 2 is the standard distilled refine: 2x latent upsample then the short
-`STAGE_2_DISTILLED_SIGMA_VALUES` schedule. VRAM staging is strict because
-14.7 GB resident leaves no room beside the decoder:
-
-    gemma encode -> teardown -> load transformer -> denoise -> EVICT
-    -> load VAE decoder -> tiled decode
-
-Everything else is delegated.
+Built on `pipeline_ltx2` with the 2.5 transformer/Gemma from `ltx25_native`.
+Strict VRAM staging: gemma -> teardown -> transformer -> denoise -> EVICT -> decode.
+Chaining segments into one video lives in `ltx25_chain`.
 """
 
 from __future__ import annotations
@@ -29,118 +10,210 @@ from __future__ import annotations
 import asyncio
 import gc
 import time
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable, Sequence
 
 from . import ltx25_native as native
 from .rpc import ErrorCodes, Notifications
-from .vram import memory_stats
+from .vram import memory_stats, release_cuda_cache
 
-# Blocks left RESIDENT on the GPU. Measured on the RTX 5070 Ti (17.07 GB):
-#   per transformer block  = 0.29 GB  (48 blocks, 13.83 GB total)
-#   stage-1 forward needs  ~2.2 GB of activation headroom (5376 tokens)
-#   stage-2 forward needs  ~7.6 GB (21504 tokens)  <- the binding constraint
-#     free-after-stage-2: keep24 1.92 GB / keep28 1.34 GB / keep32 0.64 GB
-# The denoise is the only phase that must fit; `evict_transformer()` drops the
-# whole transformer before VAE decode, so the 10.9 GiB decode peak never
-# coexists with these blocks. 32 keeps 0.6 GB of wire margin and made the
-# stage-2 forward FASTER than 24 (8.3s vs 9.1s), so 32 is the new default.
-# Above ~34 the margin vanishes and WDDM starts spilling INTO SHARED GPU
-# MEMORY, which is an order of magnitude slower than a deliberate host-RAM
-# slice. Do not raise this without re-reading free-after-stage-2.
+# Profile D (docs/superpowers/specs/2026-09-28-ltx25-long-i2v-studio-design.md).
+_DEFAULT_KEYFRAME_STRENGTH = 1.0
+_DEFAULT_REFERENCE_STRENGTH = 0.0
+_DEFAULT_SPAN_FRAMES = 0
+_DEFAULT_SPAN_STRENGTH = 1.0
+_DEFAULT_STAGE1_SAMPLER = "euler_ancestral"
+_DEFAULT_STAGE2_SAMPLER = "euler"
+_DEFAULT_ETA = 1.0
+_DEFAULT_S_NOISE = 1.0
+_DEFAULT_SEED = 42
+
+# Measured on the 17.07 GB RTX 5070 Ti: 32 blocks fit the 121-frame stage-2
+# forward; past ~300 frames the activations need the card, so offload hard.
 _DEFAULT_KEEP_RESIDENT = 32
-
-# Long-clip ceiling. Past ~300 pixel frames the stage-2 activations alone need
-# ~13 GB of the 17.07 GB card, so a big resident slice starves them and WDDM
-# thrashes. Below this the slice is nearly free; above it, offload hard.
-#   121px (16 lat frames, 21504 tok): stage-2 forward needs ~7.6 GB  -> keep 32
-#   361px (46 lat frames, 61824 tok): stage-2 forward needs ~13  GB  -> keep  8
 _LONG_CLIP_FRAMES = 300
 _DEFAULT_KEEP_RESIDENT_LONG = 8
 
-# Opening-span ramp. Re-enabled: full-strength reference without a span RUNS
-# AWAY (J: brightness 36 -> 89, drift 4 -> 64 by frame 8), so the span is what
-# makes full reference usable. With it, subject motion is 10 vs the 0.7-1.3 an
-# un-spanned partial reference gives — i.e. partial reference is the worst of
-# both worlds.
-#
-# Span is in LATENT frames (~5.4 px each). 6 = ~41 px = 1.7 s of held opening.
-# The ramp shape is `ease_out` so the release is gradual (see
-# build_ramped_span_condition); a linear ramp snaps at the end.
-_DEFAULT_SPAN_FRAMES = 6
-_DEFAULT_SPAN_STRENGTH = 1.0
-
-# Frame-0 keyframe strength. 0.85, NOT the official 1.0 — see the note at the
-# read site. At 1.0 frame 0 is untouched while frames 1+ are generated, so the
-# seam pops and the clip is soft; 0.85 halves the pop and recovers detail.
-_DEFAULT_KEYFRAME_STRENGTH = 0.85
-
-# Reference strength. 1.0 is what produces real motion (face motion measured
-# 10.4 vs 1.2 at 0.5); it REQUIRES the span above to not run away.
-_DEFAULT_REFERENCE_STRENGTH = 1.0
-#
-# The measured frontier (ancestral stage-1, same seed/prompt). detail = mean
-# |gradient| vs the input's 3.74; flicker = |2nd diff of brightness| (jitter);
-# maxjump = largest one-frame drift step (the visible "pop"):
-#
-#   variant          detail   drift   flicker   maxjump
-#   no ref, no span    0.68    30.3     2.27      30.3   <- soft + pops at frame 2
-#   ref 1.0 + span6    2.79    30.5     0.92       7.0   <- alive but brightens
-#   ref 1.0 + span16   3.18     6.0     0.46       2.0   <- holds, gentle
-#   ref 0.5, no span   3.12     7.9     0.70       4.6   <- BEST: no pop, keeps detail
-#   ref 0.25, no span  3.32     9.1     0.32       5.9
-#
-# A partial reference with NO span holds the look but goes STATIC (face motion
-# 1.2 vs 10.4), and the release cliff is why the span was dropped before — but
-# dropping it also drops the motion. Keep the span, shape the release.
-
-# The shipped stage-2 melt ladder (mirrors `pipeline_ltx2._STAGE2_DISTILLED_SIGMAS`).
-# Used only to derive a gentler ladder from a `stage2_start_sigma` override.
 _SHIPPED_STAGE2_SIGMAS = (0.909375, 0.725, 0.421875, 0.0)
 
-# Opening-span ramp — ON.
-#
-# Why it exists AND why it is back on: the single-frame keyframe only protects
-# pixel frame 0 (the causal VAE's first latent frame spans 1 pixel frame, then
-# jumps to 8), so frames 1..N free-run and the clip visibly "becomes another
-# video" by frame 2 (drift 4 -> 34/255). But a FULL-strength reference with NO
-# span RUNS AWAY instead (brightness 36 -> 89; drift 4 -> 64 by frame 8). The
-# span is what makes full reference usable.
-#
-# Do NOT drop it in favour of a partial reference: partial strength without a
-# span holds the look but goes STATIC (face motion 1.2 vs 10.4 at full strength).
-#
-# Span is in LATENT frames (~5.4 px each); 6 = ~41 px = 1.7 s of held opening.
-# The release is SHAPED (see `build_ramped_span_condition`): `ease_out` lands the
-# penultimate frame at ~0.96 so the final step to free is 4%, where a linear
-# ramp snaps 20%.
-_DEFAULT_SPAN_FRAMES = 6
-_DEFAULT_SPAN_STRENGTH = 1.0
+_VIDEO_GEOMETRY_KEYS = (
+    ("width", "width"),
+    ("height", "height"),
+    ("base_fps", "frame_rate"),
+    ("frames_per_segment", "num_frames"),
+)
 
-# Stage-2 sampler. The official two-stage workflow uses `euler` for the refine
-# pass and `euler_ancestral` only for stage 1.
-_DEFAULT_STAGE1_SAMPLER = "euler_ancestral"
-_DEFAULT_STAGE2_SAMPLER = "euler"
+ProgressFn = Callable[[str, float], Awaitable[None]]
+
+
+class RenderStageError(Exception):
+    """A render stage failed; `code` is the wire error code for the host."""
+
+    def __init__(self, code: int | str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+_STAGE_CODES: dict[str, int] = {
+    "segment_missing": ErrorCodes.SEGMENT_MISSING,
+    "denoise_failed": ErrorCodes.DENOISE_FAILED,
+    "text_encode_failed": ErrorCodes.TEXT_ENCODE_FAILED,
+    "keyframe_encode_failed": ErrorCodes.KEYFRAME_ENCODE_FAILED,
+    "nvfp4_load_failed": ErrorCodes.NVFP4_LOAD_FAILED,
+    "decode_failed": ErrorCodes.DECODE_FAILED,
+    "encode_failed": ErrorCodes.ENCODE_FAILED,
+    "tail_extract_failed": ErrorCodes.TAIL_EXTRACT_FAILED,
+    "stitch_failed": ErrorCodes.STITCH_FAILED,
+    "post_failed": ErrorCodes.POST_FAILED,
+}
+
+
+def wire_error(code: int | str) -> tuple[int, str | None]:
+    """Numeric JSON-RPC code plus the string reason (None when `code` is numeric)."""
+    if isinstance(code, int):
+        return code, None
+    return _STAGE_CODES.get(code, ErrorCodes.INTERNAL_ERROR), code
+
+
+class SegmentCancelled(Exception):
+    """The run's cancel event was set between render stages."""
+
+
+@dataclass(frozen=True)
+class RenderRecipe:
+    """Everything a segment render derives from `advanced` + the prompt block."""
+
+    keyframe_strength: float
+    reference_strength: float
+    ref_on_stage1: bool
+    ref_on_stage2: bool
+    span_frames: int
+    span_strength: float
+    stage1_samp: dict[str, Any]
+    stage2_samp: dict[str, Any]
+    stage2_sigmas: tuple[float, ...] | None
+    negative: str
+    guided: bool
+    seed: int
+    gemma_resident_layers: int | None = None
+
+
+def _opt_float(advanced: dict[str, Any], key: str, default: float) -> float:
+    raw = advanced.get(key)
+    return default if raw is None else float(raw)
+
+
+def _opt_int(advanced: dict[str, Any], key: str) -> int | None:
+    raw = advanced.get(key)
+    return None if raw is None else int(raw)
+
+
+def _stage2_sigmas(advanced: dict[str, Any]) -> tuple[float, ...] | None:
+    """Explicit `stage2_sigmas`, else the shipped ladder cut at `stage2_start_sigma`."""
+    raw = advanced.get("stage2_sigmas")
+    if isinstance(raw, (list, tuple)) and raw:
+        try:
+            return tuple(float(x) for x in raw)
+        except (TypeError, ValueError):
+            pass
+    start_raw = advanced.get("stage2_start_sigma")
+    if start_raw is None:
+        return None
+    start = float(start_raw)
+    rungs = [s for s in _SHIPPED_STAGE2_SIGMAS if s < start] or [0.0]
+    if rungs[0] != start:
+        rungs = [start, *rungs]
+    return tuple(rungs)
+
+
+def _negative_prompt(raw_params: dict[str, Any], advanced: dict[str, Any]) -> str:
+    prompt = raw_params.get("prompt")
+    block_negative = prompt.get("negative") if isinstance(prompt, dict) else None
+    return str(
+        raw_params.get("negative_prompt")
+        or block_negative
+        or advanced.get("negative_prompt")
+        or ""
+    )
+
+
+def _first_int(candidates: Sequence[Any], default: int) -> int:
+    for raw in candidates:
+        if raw is not None and not isinstance(raw, bool):
+            return int(raw)
+    return default
+
+
+def resolve_recipe(raw_params: dict[str, Any], advanced: dict[str, Any]) -> RenderRecipe:
+    """Profile D, overridden key-by-key by explicit `advanced` values (0 included)."""
+    from . import pipeline_ltx2 as p2
+
+    samp = p2._resolve_sampling(advanced)
+    stage1 = {
+        **samp,
+        "sampler": str(advanced.get("sampler") or _DEFAULT_STAGE1_SAMPLER).strip().lower(),
+        "eta": _opt_float(advanced, "eta", _DEFAULT_ETA),
+        "s_noise": _opt_float(advanced, "s_noise", _DEFAULT_S_NOISE),
+    }
+    stage2 = {
+        **stage1,
+        "sampler": str(
+            advanced.get("stage2_sampler") or _DEFAULT_STAGE2_SAMPLER
+        ).strip().lower(),
+    }
+    reference = _opt_float(advanced, "reference_strength", _DEFAULT_REFERENCE_STRENGTH)
+    ref_stages = str(advanced.get("reference_stages") or "both").strip().lower()
+    span_raw = advanced.get("still_span_frames")
+    negative = _negative_prompt(raw_params, advanced)
+    guidance = float(samp.get("guidance_scale") or 1.0)
+    return RenderRecipe(
+        keyframe_strength=_opt_float(advanced, "keyframe_strength", _DEFAULT_KEYFRAME_STRENGTH),
+        reference_strength=reference,
+        ref_on_stage1=reference > 0.0 and ref_stages in ("both", "stage1", "s1"),
+        ref_on_stage2=reference > 0.0 and ref_stages in ("both", "stage2", "s2"),
+        span_frames=_DEFAULT_SPAN_FRAMES if span_raw is None else int(span_raw),
+        span_strength=_opt_float(advanced, "still_span_strength", _DEFAULT_SPAN_STRENGTH),
+        stage1_samp=stage1,
+        stage2_samp=stage2,
+        stage2_sigmas=_stage2_sigmas(advanced),
+        negative=negative,
+        guided=guidance > 1.0 + 1e-6 and bool(negative),
+        seed=_first_int((advanced.get("seed"), raw_params.get("seed")), _DEFAULT_SEED),
+        gemma_resident_layers=_opt_int(advanced, "gemma_resident_layers"),
+    )
+
+
+def resolve_render_geometry(
+    raw_params: dict[str, Any],
+    advanced: dict[str, Any],
+    num_frames: int | None = None,
+) -> dict[str, int]:
+    """Geometry by precedence advanced > `video` > `plan`/top-level > native bucket.
+
+    `num_frames` (a per-segment `frame_count`) beats `video.frames_per_segment`.
+    Snapping (64-px, 8n+1 frames) is `native.resolve_geometry`'s.
+    """
+    plan = raw_params.get("plan")
+    merged = dict(plan if isinstance(plan, dict) and plan else raw_params)
+    video = raw_params.get("video")
+    if isinstance(video, dict):
+        for src, dst in _VIDEO_GEOMETRY_KEYS:
+            if video.get(src) is not None:
+                merged[dst] = video[src]
+    if num_frames is not None:
+        merged["num_frames"] = num_frames
+    return native.resolve_geometry(merged, advanced)
 
 
 def _resolve_keep_resident(
     advanced: dict[str, Any], num_frames: int | None = None
 ) -> int:
-    """Honour an explicit `keep_resident_blocks`, else a frame-aware default.
+    """Explicit `keep_resident_blocks` (-1 = all 48), else a frame-aware default.
 
-    `0` means "offload everything" (slowest, lowest VRAM); `None`/48 means
-    "all resident" (fastest, but spills on this card).
-
-    The best value is NOT fixed: stage-2 activations scale with the token
-    count, so as the clip gets longer the block slice must shrink to leave
-    the activations room. Measured stage-2 forward at 361 pixel frames
-    (61824 tokens) on the 17.07 GB 5070 Ti, all of which spill:
-
-        keep=8  67 s | keep=16 123 s | keep=24 376 s | keep=32 664 s
-
-    i.e. at long lengths the LOWEST keep is ~10x faster, the exact reverse of
-    the 121-frame case where 32 beats 24. Past ~300 frames the activations
-    need ~13 GB and there is no room for a resident slice at all.
+    Stage-2 activations scale with tokens, so long clips need a SMALLER slice:
+    at 361 frames keep=8 ran 67 s vs 664 s at keep=32.
     """
     raw = advanced.get("keep_resident_blocks")
     if raw is None:
@@ -153,10 +226,41 @@ def _resolve_keep_resident(
         n = int(raw)
     except (TypeError, ValueError):
         return _DEFAULT_KEEP_RESIDENT
-    # -1 is a convenient "as many as fit" sentinel from the UI.
     if n < 0:
         return 48
     return min(48, n)
+
+
+def _resolve_keep_resident_stage2(advanced: dict[str, Any], keep_stage1: int) -> int:
+    """Refine-pass slice: unset or `-1` = stage-1 value (no rebalance), else 0..keep_stage1."""
+    raw = advanced.get("keep_resident_blocks_stage2")
+    try:
+        n = -1 if raw is None else int(raw)
+    except (TypeError, ValueError):
+        n = -1
+    if n < 0:
+        return keep_stage1
+    return max(0, min(n, keep_stage1))
+
+
+def _stage2_rebalancer(
+    stack: Any, device: Any, logger: Any, keep_stage1: int, keep_stage2: int
+) -> Callable[[], None]:
+    """Callback for `between_stages`: shrink the resident slice before the refine pass."""
+
+    def rebalance() -> None:
+        from .ltx25_nvfp4_loader import rebalance_block_offload
+
+        moved, freed = rebalance_block_offload(stack.transformer, device, keep_stage2)
+        logger.info(
+            "ltx25.stage2_rebalance",
+            keep_stage1=keep_stage1,
+            keep_stage2=keep_stage2,
+            moved=moved,
+            freed_gb=round(freed / 1e9, 2),
+        )
+
+    return rebalance
 
 
 def _input_image_path(raw_params: dict[str, Any]) -> str | None:
@@ -173,186 +277,171 @@ def _input_image_path(raw_params: dict[str, Any]) -> str | None:
     return str(path) if path else None
 
 
-async def run_render(
-    worker: Any,
-    rs: Any,
-    raw_params: dict[str, Any],
-    cache: dict[str, Any],
+def encode_prompts(
     *,
     paths: Any,
+    prompts: Sequence[str],
+    negative: str,
+    device: Any,
     logger: Any,
-    emit_error: Callable[..., Any],
-) -> None:
-    """Render one clip for the LTX-2.5 profile and emit the standard events.
+    resident_layers: int | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Embeds per unique prompt, from ONE Gemma load (torn down on return).
 
-    ``cache`` is the worker's per-process slot dict. The transformer is NOT
-    kept warm across runs yet (each render loads it and evicts it before the
-    VAE decode, because 14.7 GB resident + the decoder transient does not fit
-    on this card), so it is accepted for interface parity with the ltx2
-    pipeline and for a future warm-bundle path.
+    Hidden states are STACKED to `[1, T, D, L]` on CPU: `_build_video_context`
+    calls `.to(device)` on the whole value, which a per-layer tuple cannot do.
+    The connectors then run once and are freed; entries carry `video_context`.
     """
     import torch
 
-    from . import pipeline_ltx2 as p2
-
-    run_id = rs.run_id
-    advanced = (
-        (raw_params.get("advanced") or {}) if isinstance(raw_params, dict) else {}
+    unique = list(dict.fromkeys(prompts))
+    offload = {} if resident_layers is None else {"resident_layers": resident_layers}
+    encoded = native.encode_prompts_with_gemma(
+        paths.text_encoder,
+        unique + ([negative] if negative else []),
+        logger,
+        device=device,
+        **offload,
     )
 
-    # Geometry from the request, snapped to the VAE grid (8n+1 frames; 64-px
-    # dimensions so the two-stage half-res grid stays an exact integer).
-    geometry = native.resolve_geometry(
-        raw_params.get("plan") or raw_params, advanced
+    def pack(idx: int) -> tuple[Any, Any]:
+        hidden, mask = encoded[idx]
+        return torch.stack([h.to(torch.bfloat16).cpu() for h in hidden], dim=-1), mask
+
+    neg_hidden = neg_mask = None
+    if negative:
+        neg_hidden, neg_mask = pack(len(unique))
+    out: dict[str, dict[str, Any]] = {}
+    for idx, prompt in enumerate(unique):
+        pos_hidden, pos_mask = pack(idx)
+        out[prompt] = {
+            "pos_hidden": pos_hidden,
+            "pos_mask": pos_mask,
+            "neg_hidden": neg_hidden,
+            "neg_mask": neg_mask,
+        }
+    logger.info("ltx25.text_encoded", prompts=len(unique), guided=neg_hidden is not None)
+    return native.build_video_contexts(paths, out, device)
+
+
+@dataclass(frozen=True)
+class _Conditioning:
+    stage1: list[Any]
+    stage2: list[Any]
+
+
+def _raise_if_cancelled(rs: Any) -> None:
+    cancel = getattr(rs, "cancel", None)
+    if cancel is not None and cancel.is_set():
+        raise SegmentCancelled()
+
+
+async def run_stage(code: int | str, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """Run a blocking stage off-loop; any failure becomes `RenderStageError(code)`."""
+    try:
+        return await _to_thread(fn, *args, **kwargs)
+    except (RenderStageError, SegmentCancelled):
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise RenderStageError(code, str(exc)) from exc
+
+
+async def _encode_conditioning(
+    *,
+    paths: Any,
+    recipe: RenderRecipe,
+    geometry: dict[str, int],
+    image_path: str | None,
+    logger: Any,
+) -> _Conditioning:
+    """VAE-encode keyframe / still span / reference BEFORE the transformer loads."""
+    if not image_path:
+        logger.info("ltx25.keyframe_ready", mode="t2v")
+        return _Conditioning(stage1=[], stage2=[])
+    geo_half = {**geometry, "width": geometry["width"] // 2, "height": geometry["height"] // 2}
+    code = "keyframe_encode_failed"
+    vae = paths.video_vae
+    kf_half = await run_stage(
+        code, native.encode_keyframe, vae, image_path, geo_half, logger, recipe.keyframe_strength
+    )
+    kf_full = await run_stage(
+        code, native.encode_keyframe, vae, image_path, geometry, logger, recipe.keyframe_strength
+    )
+    still_half = still_full = ref_half = ref_full = None
+    if recipe.span_strength > 0.0 and recipe.span_frames > 1:
+        span_pixels = native.pixel_frames_for_latent_frames(recipe.span_frames)
+        still_half = await run_stage(
+            code, native.encode_reference_video, vae, image_path, geo_half, span_pixels, logger
+        )
+        still_full = await run_stage(
+            code, native.encode_reference_video, vae, image_path, geometry, span_pixels, logger
+        )
+    if recipe.ref_on_stage1:
+        ref_half = await run_stage(
+            code, native.encode_reference_video, vae, image_path, geo_half,
+            geo_half["num_frames"], logger,
+        )
+    if recipe.ref_on_stage2:
+        ref_full = await run_stage(
+            code, native.encode_reference_video, vae, image_path, geometry,
+            geometry["num_frames"], logger,
+        )
+    logger.info(
+        "ltx25.keyframe_ready",
+        mode="i2v",
+        half=[geo_half["width"], geo_half["height"]],
+        full=[geometry["width"], geometry["height"]],
+        reference=ref_half is not None or ref_full is not None,
     )
 
-    samp = p2._resolve_sampling(advanced)
-    seed = int(samp.get("seed") or raw_params.get("seed") or 42)
+    def assemble(kf: Any, still: Any, ref: Any, frames: int) -> list[Any]:
+        items = _span_conditions(
+            native, kf, still, recipe.span_frames, recipe.span_strength,
+            target_latent_frames=_latent_frames(frames),
+        )
+        if ref is None:
+            return items
+        return [*items, native.build_reference_condition(ref, recipe.reference_strength)]
 
-    # Sampler per stage, matching the official LTX-2.5 workflow: ancestral for
-    # stage 1 (the SDE noise injection is what makes things MOVE), plain euler
-    # for the stage-2 refine (so the refine does not re-randomise detail).
-    stage1_samp = dict(samp)
-    stage1_samp["sampler"] = str(
-        advanced.get("sampler") or _DEFAULT_STAGE1_SAMPLER
-    ).strip().lower()
-    stage1_samp["eta"] = float(advanced.get("eta", 1.0))
-    stage1_samp["s_noise"] = float(advanced.get("s_noise", 1.0))
-    stage2_samp = dict(stage1_samp)
-    stage2_samp["sampler"] = str(
-        advanced.get("stage2_sampler") or _DEFAULT_STAGE2_SAMPLER
-    ).strip().lower()
-
-    prompt_obj = raw_params.get("prompt") or {}
-    if isinstance(prompt_obj, str):
-        prompt = prompt_obj
-    else:
-        prompt = (
-            prompt_obj.get("action")
-            or prompt_obj.get("prompt")
-            or prompt_obj.get("text")
-            or ""
-        ).strip()
-    if not prompt:
-        await emit_error(worker, run_id, ErrorCodes.INVALID_PARAMS, "empty prompt")
-        return
-
-    negative = str(
-        raw_params.get("negative_prompt") or advanced.get("negative_prompt") or ""
-    )
-    guidance = float(samp.get("guidance_scale") or 1.0)
-    # The distilled checkpoint runs guidance 1.0, so the uncond branch is
-    # dead unless the caller asks for CFG (and supplies words for it).
-    guided = guidance > 1.0 + 1e-6 and bool(negative)
-
-    # Stage-2 renoise ladder. Defaults to the shipped distilled ladder; a
-    # gentler start (e.g. 0.72 instead of 0.909) keeps more stage-1 detail
-    # when the input is a still whose fine texture must survive.
-    s2_raw = advanced.get("stage2_sigmas")
-    stage2_sigmas: list[float] | None = None
-    if isinstance(s2_raw, (list, tuple)) and s2_raw:
-        try:
-            stage2_sigmas = [float(x) for x in s2_raw]
-        except (TypeError, ValueError):
-            stage2_sigmas = None
-    s2_start = advanced.get("stage2_start_sigma")
-    if stage2_sigmas is None and s2_start is not None:
-        # Start the refine at this sigma and keep the shipped ladder's
-        # remaining rungs below it, so the step count stays governed by the
-        # ladder and only the renoise depth changes. The shipped ladder's
-        # terminal 0.0 is carried through, never re-appended.
-        start = float(s2_start)
-        stage2_sigmas = [s for s in _SHIPPED_STAGE2_SIGMAS if s < start] or [0.0]
-        if stage2_sigmas[0] != start:
-            stage2_sigmas = [start, *stage2_sigmas]
-
-    # Opening-span pin. Measured problem: frame 0 matches the input to ~4/255
-    # and frame 5 has already jumped to ~42/255, because the single-frame
-    # keyframe protects exactly one pixel frame. A soft pin over the first
-    # `span_frames` latent frames holds the opening near the still while still
-    # letting flames inside the span move. 0 disables, restoring the plain
-    # frame-0 keyframe.
-    span_raw = advanced.get("still_span_frames")
-    span_frames = _DEFAULT_SPAN_FRAMES if span_raw is None else int(span_raw)
-    span_strength_raw = advanced.get("still_span_strength")
-    span_strength = (
-        _DEFAULT_SPAN_STRENGTH
-        if span_strength_raw is None
-        else float(span_strength_raw)
+    return _Conditioning(
+        stage1=assemble(kf_half, still_half, ref_half, geo_half["num_frames"]),
+        stage2=assemble(kf_full, still_full, ref_full, geometry["num_frames"]),
     )
 
-    image_path = _input_image_path(raw_params)
-    # Explicit is-not-None so a deliberate 0.0 (fully denoised frame 0) is not
-    # swallowed by `or 1.0`.
-    raw_strength = advanced.get("keyframe_strength")
-    # 0.85, not 1.0: at 1.0 frame 0 is left completely untouched while frames
-    # 1+ are generated, so the seam between them is a visible pop (measured max
-    # one-frame jump 30.3/255) and the clip comes out soft (detail 0.68 vs the
-    # input's 3.74). Letting frame 0 re-denoise a little lets it blend with its
-    # neighbours: at 0.85 the jump halves to 16.9 and detail rises to 0.97.
-    # Swept 0.55 / 0.70 / 0.85 / 1.00 — 0.85 keeps the most subject motion.
-    keyframe_strength = (
-        _DEFAULT_KEYFRAME_STRENGTH if raw_strength is None else float(raw_strength)
-    )
 
-    # IC-LoRA reference conditioning. ON by default for i2v: the frame-0
-    # keyframe pins only the first pixel frame, so without this the clip
-    # free-runs and the scene drifts off the input's look. Costs ~2x stage-1
-    # tokens (attention x4) but is the difference between "animates my picture"
-    # and "re-renders my picture".
-    #
-    # An explicit `reference_strength: 0` disables it; absent means the default.
-    ref_raw = advanced.get("reference_strength")
-    reference_strength = (
-        _DEFAULT_REFERENCE_STRENGTH if ref_raw is None else float(ref_raw)
-    )
-    reference_enabled = reference_strength > 0.0
-    # Which stages carry the reference. Stage 2 re-anchors ALREADY-refined
-    # frames, so a stage-2 reference measurably damps motion; stage 1 is where
-    # the look is actually established. `both` (default) is the most faithful,
-    # `stage1` the most alive.
-    ref_stages = str(advanced.get("reference_stages") or "both").strip().lower()
-    ref_on_stage1 = reference_enabled and ref_stages in ("both", "stage1", "s1")
-    ref_on_stage2 = reference_enabled and ref_stages in ("both", "stage2", "s2")
+def _driver_vram_gb(torch: Any) -> float:
+    """Card-wide usage from the DRIVER; the allocator misreads host-staged blocks."""
+    if not torch.cuda.is_available():
+        return 0.0
+    try:
+        free_b, total_b = torch.cuda.mem_get_info()
+        return round((total_b - free_b) / 1e9, 2)
+    except Exception:  # noqa: BLE001 — telemetry must never abort a render
+        return 0.0
 
-    # Segment lifecycle. The host drives a segment CHAIN and its VRAM
-    # supervisor keys its restart decision on `segment.completed` — without
-    # these the supervisor stays blind and a breach can never restart cleanly.
-    # This profile renders one segment per `render.start`, as the ltx2 path does.
-    seg_index = int(raw_params.get("segment_index") or 0)
-    seg_count = int(
-        raw_params.get("segment_count")
-        or (raw_params.get("video") or {}).get("segment_count")
-        or 1
-    )
-    await worker.emit_notification(
-        Notifications.SEGMENT_STARTED,
-        {
-            "run_id": run_id,
-            "segment_index": seg_index,
-            "segment_count": seg_count,
-            "effective_prompt": prompt,
-        },
-    )
 
-    def _step_cb(step_idx: int) -> None:
-        """Per-denoise-step heartbeat, emitted from a sampler (worker) thread.
+def _step_notifier(
+    worker: Any,
+    loop: asyncio.AbstractEventLoop,
+    *,
+    run_id: str,
+    segment_index: int,
+    segment_count: int,
+    total_steps: int,
+) -> Callable[[int], None]:
+    """Fire-and-forget SEGMENT_STEP from the sampler thread; never stalls a step."""
 
-        Deliberately FIRE-AND-FORGET: this runs inside the denoise loop, so it
-        must never stall a step. Waiting on the future would let a slow stdout
-        write add its latency to every step; dropping the wait costs only a
-        possibly-late step counter, which is telemetry.
-        """
+    def notify(step_idx: int) -> None:
         try:
             asyncio.run_coroutine_threadsafe(
                 worker.emit_notification(
                     Notifications.SEGMENT_STEP,
                     {
                         "run_id": run_id,
-                        "segment_index": seg_index,
-                        "segment_count": seg_count,
+                        "segment_index": segment_index,
+                        "segment_count": segment_count,
                         "step": step_idx + 1,
-                        "total_steps": int(samp.get("num_inference_steps") or 0),
+                        "total_steps": total_steps,
                     },
                 ),
                 loop,
@@ -360,220 +449,119 @@ async def run_render(
         except Exception:  # noqa: BLE001 — never abort a render for a heartbeat
             pass
 
-    loop = asyncio.get_running_loop()
+    return notify
 
-    keep = _resolve_keep_resident(advanced, geometry.get("num_frames"))
+
+async def render_segment(
+    worker: Any,
+    rs: Any,
+    *,
+    run_id: str,
+    paths: Any,
+    recipe: RenderRecipe,
+    geometry: dict[str, int],
+    advanced: dict[str, Any],
+    image_path: str | None,
+    embeds: dict[str, Any],
+    seed: int,
+    out_mp4: Path,
+    segment_index: int,
+    segment_count: int,
+    logger: Any,
+    on_progress: ProgressFn,
+) -> Path:
+    """Render one profile-D clip conditioned on `image_path` and write `out_mp4`.
+
+    Raises `RenderStageError` (wire code attached) or `SegmentCancelled`; the
+    caller owns error notifications. Cancellation is checked between stages.
+    """
+    import torch
+
+    from . import pipeline_ltx2 as p2
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    keep = _resolve_keep_resident(advanced, geometry.get("num_frames"))
+    keep2 = _resolve_keep_resident_stage2(advanced, keep)
+    generation = int(getattr(rs, "generation_count", 0) or 0)
 
-    # ------------------------------------------------------------ 1. keyframe
-    # Encoded BEFORE the transformer loads: the VAE encoder is ~0.7 GB and
-    # would otherwise contend with the resident slice.
-    geo_half = {
-        **geometry,
-        "width": geometry["width"] // 2,
-        "height": geometry["height"] // 2,
-    }
-    await worker.emit_notification(
-        Notifications.PROGRESS, {"run_id": run_id, "phase": "keyframe", "pct": 2.0}
-    )
+    stack = conditioning = grid_latent = frames = None
+    try:
+        _raise_if_cancelled(rs)
+        await on_progress("keyframe", 0.02)
+        conditioning = await _encode_conditioning(
+            paths=paths, recipe=recipe, geometry=geometry, image_path=image_path, logger=logger
+        )
 
-    kf_half = kf_full = ref_half = ref_full = still_half = still_full = None
-    if image_path:
-        try:
-            kf_half = await _to_thread(
-                native.encode_keyframe,
-                paths.video_vae,
-                image_path,
-                geo_half,
-                logger,
-                keyframe_strength,
-            )
-            kf_full = await _to_thread(
-                native.encode_keyframe,
-                paths.video_vae,
-                image_path,
-                geometry,
-                logger,
-                keyframe_strength,
-            )
-            # The opening-span pin: the still VAE-encoded ACROSS the span the
-            # keyframe can't protect. Encoded at the same resolution as the
-            # pass it conditions (the keyframe's own geometry).
-            #
-            # `span_frames` is in LATENT frames; the causal VAE needs a 1+8k
-            # PIXEL count or it silently crops to a single latent frame (which
-            # is why a naive 3 produced no span at all).
-            if span_strength > 0.0 and span_frames > 1:
-                span_pixels = native.pixel_frames_for_latent_frames(span_frames)
-                still_half = await _to_thread(
-                    native.encode_reference_video,
-                    paths.video_vae,
-                    image_path,
-                    geo_half,
-                    span_pixels,
-                    logger,
-                )
-                still_full = await _to_thread(
-                    native.encode_reference_video,
-                    paths.video_vae,
-                    image_path,
-                    geometry,
-                    span_pixels,
-                    logger,
-                )
-            if reference_enabled:
-                # Stage 1 ref at stage-1 geometry. NOTE: unlike upstream's
-                # ic_lora.py (which builds stage 2 with loras=()), our stage 2
-                # uses the SAME LoRA-fused model, so the reference belongs on
-                # BOTH passes — stage 2 is where the reinterpretation of fine
-                # detail (clothing, floor texture) otherwise happens unanchored.
-                ref_half = await _to_thread(
-                    native.encode_reference_video,
-                    paths.video_vae,
-                    image_path,
-                    geo_half,
-                    geo_half["num_frames"],
-                    logger,
-                )
-                ref_full = await _to_thread(
-                    native.encode_reference_video,
-                    paths.video_vae,
-                    image_path,
-                    geometry,
-                    geometry["num_frames"],
-                    logger,
-                )
-        except Exception as exc:  # noqa: BLE001
-            await emit_error(worker, run_id, "keyframe_encode_failed", str(exc))
-            return
+        _raise_if_cancelled(rs)
+        await on_progress("loading", 0.1)
+        t0 = time.time()
+        stack = await run_stage(
+            "nvfp4_load_failed", native.load_bundle, paths, logger, device=device, keep_resident=keep
+        )
         logger.info(
-            "ltx25.keyframe_ready",
-            mode="i2v",
-            half=[geo_half["width"], geo_half["height"]],
-            full=[geometry["width"], geometry["height"]],
-            reference=reference_enabled and ref_half is not None,
+            "ltx25.loaded",
+            sec=round(time.time() - t0, 1),
+            keep_resident=keep,
+            quantised_layers=stack.quantised_layers,
         )
-    else:
-        logger.info("ltx25.keyframe_ready", mode="t2v")
-
-    # -------------------------------------------------------- 2. text encode
-    await worker.emit_notification(
-        Notifications.PROGRESS, {"run_id": run_id, "phase": "encoding", "pct": 8.0}
-    )
-    try:
-        embeds = await _to_thread(
-            _encode_text,
-            paths=paths,
-            prompt=prompt,
-            negative=negative if guided else "",
-            device=device,
-            logger=logger,
-        )
-    except Exception as exc:  # noqa: BLE001
-        await emit_error(worker, run_id, "text_encode_failed", str(exc))
-        return
-
-    # ------------------------------------------------------------ 3. weights
-    await worker.emit_notification(
-        Notifications.PROGRESS, {"run_id": run_id, "phase": "loading", "pct": 14.0}
-    )
-    t0 = time.time()
-    try:
-        stack = await _to_thread(
-            native.load_bundle, paths, logger, device=device, keep_resident=keep
-        )
-    except Exception as exc:  # noqa: BLE001
-        await emit_error(worker, run_id, "nvfp4_load_failed", str(exc))
-        return
-    logger.info(
-        "ltx25.loaded",
-        sec=round(time.time() - t0, 1),
-        keep_resident=keep,
-        quantised_layers=stack.quantised_layers,
-    )
-    # Read the DRIVER's number, not the caching allocator's: with host-RAM
-    # staging and offloaded blocks the allocator's counter only describes
-    # reserved blocks, so it reads as the whole checkpoint even when most of
-    # it is parked in host RAM. The host watchdog wants the true card figure.
-    vram_gb = 0.0
-    if torch.cuda.is_available():
-        try:
-            free_b, total_b = torch.cuda.mem_get_info()
-            vram_gb = round((total_b - free_b) / 1e9, 2)
-        except Exception:  # noqa: BLE001 — telemetry must never abort a render
-            vram_gb = 0.0
-    await worker.emit_notification(
-        Notifications.WEIGHTS_RESIDENT,
-        {
-            "run_id": run_id,
-            "quantised_layers": stack.quantised_layers,
-            "device": str(device),
-            "keep_resident_blocks": keep,
-            "vram_gb": vram_gb,
-        },
-    )
-
-    # -------------------------------------------------------------- 4. denoise
-    await worker.emit_notification(
-        Notifications.PROGRESS, {"run_id": run_id, "phase": "denoising", "pct": 20.0}
-    )
-    t0 = time.time()
-    try:
-        grid_latent = await _to_thread(
-            _denoise,
-            stack=stack,
-            embeds=embeds,
-            geometry=geometry,
-            samp=stage1_samp,
-            stage2_samp=stage2_samp,
-            seed=seed,
-            step_cb=_step_cb,
-            # Stage 1: opening-span pin (soft, most of the span) FIRST, then the
-# full-clip IC-LoRA reference LAST — `clear_conditioning` strips extra tokens
-# off the END, so the reference must be last.
-            conditioning_stage1=(
-                _span_conditions(
-                    native, kf_half, still_half, span_frames, span_strength,
-                    target_latent_frames=_latent_frames(geo_half["num_frames"]),
-                )
-                + ([native.build_reference_condition(ref_half, reference_strength)]
-                   if ref_on_stage1 and ref_half is not None else [])
-            ),
-            conditioning_stage2=(
-                _span_conditions(
-                    native, kf_full, still_full, span_frames, span_strength,
-                    target_latent_frames=_latent_frames(geometry["num_frames"]),
-                )
-                + ([native.build_reference_condition(ref_full, reference_strength)]
-                   if ref_on_stage2 and ref_full is not None else [])
-            ),
-            stage2_sigmas=stage2_sigmas,
-            paths=paths,
-            logger=logger,
-        )
-    except Exception as exc:  # noqa: BLE001
-        await emit_error(worker, run_id, "denoise_failed", str(exc))
-        return
-    logger.info("ltx25.denoised", sec=round(time.time() - t0, 1))
-
-    # Feed the host's VRAM supervisor. Nothing else emits this on the 2.5 path,
-    # so without it a supervisor breach can never be detected and the run never
-    # gets the clean mid-chain restart the other profiles rely on.
-    try:
         await worker.emit_notification(
-            Notifications.MEMORY_STATS,
-            {"run_id": run_id, **memory_stats(int(getattr(rs, "generation_count", 0) or 0))},
+            Notifications.WEIGHTS_RESIDENT,
+            {
+                "run_id": run_id,
+                "segment_index": segment_index,
+                "quantised_layers": stack.quantised_layers,
+                "device": str(device),
+                "keep_resident_blocks": keep,
+                "keep_resident_blocks_stage2": keep2,
+                "vram_gb": _driver_vram_gb(torch),
+            },
         )
-    except Exception:  # noqa: BLE001 — telemetry must never abort a render
-        pass
 
-    # --------------------------------------------------------------- 5. decode
-    await worker.emit_notification(
-        Notifications.PROGRESS, {"run_id": run_id, "phase": "decoding", "pct": 85.0}
-    )
-    try:
-        p2.evict_transformer(stack)
-        frames = await _to_thread(
+        try:
+            _raise_if_cancelled(rs)
+            await on_progress("denoising", 0.15)
+            t0 = time.time()
+            step_cb = _step_notifier(
+                worker,
+                asyncio.get_running_loop(),
+                run_id=run_id,
+                segment_index=segment_index,
+                segment_count=segment_count,
+                total_steps=int(recipe.stage1_samp.get("num_inference_steps") or 0),
+            )
+            grid_latent = await run_stage(
+                "denoise_failed",
+                _denoise,
+                stack=stack,
+                embeds=embeds,
+                geometry=geometry,
+                samp=recipe.stage1_samp,
+                stage2_samp=recipe.stage2_samp,
+                seed=seed,
+                step_cb=step_cb,
+                conditioning_stage1=conditioning.stage1,
+                conditioning_stage2=conditioning.stage2,
+                stage2_sigmas=list(recipe.stage2_sigmas) if recipe.stage2_sigmas else None,
+                paths=paths,
+                logger=logger,
+                between_stages=_stage2_rebalancer(stack, device, logger, keep, keep2),
+            )
+            logger.info("ltx25.denoised", sec=round(time.time() - t0, 1))
+            try:
+                await worker.emit_notification(
+                    Notifications.MEMORY_STATS,
+                    {"run_id": run_id, "segment_index": segment_index, **memory_stats(generation)},
+                )
+            except Exception:  # noqa: BLE001 — telemetry must never abort a render
+                pass
+        finally:
+            p2.evict_transformer(stack)
+        stack = conditioning = None
+
+        _raise_if_cancelled(rs)
+        await on_progress("decoding", 0.85)
+        frames = await run_stage(
+            "decode_failed",
             p2.decode_grid_to_frames,
             grid_latent,
             paths,
@@ -582,115 +570,27 @@ async def run_render(
             geometry["num_frames"],
             p2._resolve_vae_tiling(advanced),
         )
-    except Exception as exc:  # noqa: BLE001
-        await emit_error(worker, run_id, "decode_failed", str(exc))
-        return
+        grid_latent = None
+        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+        await run_stage("encode_failed", p2._write_frames_as_mp4, frames, out_mp4, geometry["frame_rate"])
+        del frames
+        gc.collect()
+        await on_progress("written", 1.0)
+        return out_mp4
+    finally:
+        stack = conditioning = grid_latent = frames = None
+        _release_cache_quietly(logger)
 
-    # ---------------------------------------------------------------- 6. write
-    out_dir = Path(str(raw_params.get("output_dir") or "") or ".")
-    if str(raw_params.get("output_dir") or "") == "":
-        out_dir = Path(str(getattr(rs, "workdir", "") or "."))
-    out_dir.mkdir(parents=True, exist_ok=True)
-    mp4 = out_dir / f"{run_id}.mp4"
+
+def _release_cache_quietly(logger: Any) -> None:
     try:
-        await _to_thread(
-            p2._write_frames_as_mp4, frames, mp4, geometry["frame_rate"]
-        )
-    except Exception as exc:  # noqa: BLE001
-        await emit_error(worker, run_id, "encode_failed", str(exc))
-        return
-
-    sha = _sha256(mp4)
-
-    # ---- optional RIFE frame interpolation (ADDITIVE post-step) ----
-    # Runs on the finished mp4, after decode, so it cannot affect the denoise,
-    # the conditioning or the sampling — the working render is untouched. The
-    # model generates 24 fps; RIFE can take the output to 48/60 for smoother
-    # playback. Silently degrades: `try_interpolate` falls back to ffmpeg's own
-    # interpolation, and a total failure keeps the original file.
-    output_fps = int(advanced.get("output_fps") or 0)
-    if output_fps > geometry["frame_rate"]:
-        interpolated = out_dir / f"{run_id}.rife.mp4"
-        try:
-            applied = await _to_thread(
-                try_interpolate,
-                mp4,
-                interpolated,
-                geometry["frame_rate"],
-                output_fps,
-                logger,
-            )
-            if applied and interpolated.is_file():
-                interpolated.replace(mp4)
-                sha = _sha256(mp4)
-                logger.info(
-                    "ltx25.rife_interpolate.applied",
-                    base_fps=geometry["frame_rate"],
-                    output_fps=output_fps,
-                )
-                geometry = {**geometry, "frame_rate": output_fps}
-        except Exception as exc:  # noqa: BLE001 — never lose a good render
-            logger.info("ltx25.rife_interpolate.failed", err=str(exc))
-
-    await worker.emit_notification(
-        Notifications.SEGMENT_COMPLETED,
-        {
-            "run_id": run_id,
-            "segment_index": seg_index,
-            "segment_count": seg_count,
-            "path": str(mp4),
-            **memory_stats(int(getattr(rs, "generation_count", 0) or 0)),
-        },
-    )
-    await worker.emit_notification(
-        Notifications.ARTIFACT_CREATED,
-        {
-            "run_id": run_id,
-            "artifact_id": f"{run_id}-video",
-            "kind": "video",
-            "path": str(mp4),
-            "sha256": sha,
-            "num_frames": geometry["num_frames"],
-            "frame_rate": geometry["frame_rate"],
-            "width": geometry["width"],
-            "height": geometry["height"],
-        },
-    )
-    await worker.emit_notification(
-        Notifications.DONE,
-        {
-            "run_id": run_id,
-            # `final_path` is the key the host's done-handler REQUIRES
-            # (runner.rs: a missing final_path is a RenderFailed error). The
-            # sibling pipelines all send it too; `path` alone is not enough.
-            "final_path": str(mp4),
-            "path": str(mp4),
-            "sha256": sha,
-            "quantization": "nvfp4",
-            "keep_resident_blocks": keep,
-            "mode": "i2v" if image_path else "t2v",
-            "profile": "rtx50-ltx25-nvfp4",
-            "num_frames": geometry["num_frames"],
-            "frame_rate": geometry["frame_rate"],
-            "width": geometry["width"],
-            "height": geometry["height"],
-        },
-    )
-    rs.active = False
-    gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
-
-
-# --------------------------------------------------------------------- workers
-#
-# These run via `asyncio.to_thread` so the RPC loop stays responsive and the
-# blocking CUDA work does not stall the notification stream.
+        release_cuda_cache()
+    except Exception as exc:  # noqa: BLE001 — must not mask the render error
+        logger.warning("ltx25.cache_release_failed", error=str(exc))
 
 
 async def _to_thread(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-    import asyncio
-
+    """Blocking CUDA work off the RPC loop, so notifications keep streaming."""
     return await asyncio.to_thread(fn, *args, **kwargs)
 
 
@@ -708,23 +608,13 @@ def _denoise(
     logger: Any,
     stage2_sigmas: list[float] | None = None,
     stage2_samp: dict[str, Any] | None = None,
+    between_stages: Callable[[], None] | None = None,
 ) -> Any:
-    """Distilled two-stage denoise, or the single-stage fallback.
+    """Distilled two-stage denoise (half-res motion, 2x upsample, refine).
 
-    Two-stage is the distilled model's own regime: stage 1 coordinates motion
-    at half resolution (its trained regime), the 2x latent upsample doubles the
-    grid, and the stage-2 refine restores detail. `samp['two_stage']` off runs
-    one full-res pass instead.
-
-    `stage2_sigmas` overrides the stage-2 renoise ladder. The shipped ladder
-    starts at 0.9094, i.e. it re-noises a perfectly good stage-1 latent almost
-    completely and re-derives it — which is where fine detail (clothing
-    textures, a chalk sigil's lines) gets reinterpreted. Starting gentler
-    keeps more of what stage 1 already got right, at the cost of less
-    "restoration" of genuinely blurry areas.
-
-    `step_cb` fires per denoise step from these (worker) threads; it must be
-    cheap and must not raise, since it is called inside the sampler loop.
+    `samp['two_stage']` off runs one full-res pass. `stage2_sigmas` overrides
+    the refine ladder. `step_cb` fires per step from worker threads, so it must
+    be cheap and must not raise. `between_stages` runs after stage 1.
     """
     from . import ltx2_conditioning as cond
     from . import ltx2_upsampler as ups
@@ -756,51 +646,12 @@ def _denoise(
             conditioning_stage2=conditioning_stage2,
             stage2_sigmas=stage2_sigmas,
             stage2_samp=stage2_samp,
+            between_stages=between_stages,
         )
     finally:
         del upsampler, vae_encoder
         gc.collect()
     return grid_refined
-
-
-def _encode_text(
-    *,
-    paths: Any,
-    prompt: str,
-    negative: str,
-    device: Any,
-    logger: Any,
-) -> dict[str, Any]:
-    """Gemma 4 encode for the positive (and optionally negative) prompt.
-
-    Returns the `embeds` dict `pipeline_ltx2.run_native_denoise` consumes. The
-    hidden states are STACKED to a `[1, T, D, L]` tensor on CPU: the feature
-    extractor wants that layout, and `_build_video_context` calls `.to(device)`
-    on the whole thing — which a tuple of per-layer tensors cannot do.
-    """
-    prompts = [prompt] + ([negative] if negative else [])
-    encoded = native.encode_prompts_with_gemma(
-        paths.text_encoder, prompts, logger, device=device
-    )
-
-    def _pack(idx: int) -> tuple[Any, Any]:
-        import torch
-
-        hidden, mask = encoded[idx]
-        stacked = torch.stack([h.to(torch.bfloat16).cpu() for h in hidden], dim=-1)
-        return stacked, mask
-
-    pos_hidden, pos_mask = _pack(0)
-    neg_hidden = neg_mask = None
-    if len(encoded) > 1:
-        neg_hidden, neg_mask = _pack(1)
-    logger.info("ltx25.text_encoded", guided=neg_hidden is not None)
-    return {
-        "pos_hidden": pos_hidden,
-        "pos_mask": pos_mask,
-        "neg_hidden": neg_hidden,
-        "neg_mask": neg_mask,
-    }
 
 
 def _latent_frames(num_pixel_frames: int) -> int:
@@ -819,13 +670,9 @@ def _span_conditions(
 ) -> list[Any]:
     """Opening-span conditions, or the plain frame-0 keyframe as a fallback.
 
-    `ramp=True` (default) decays the anchor smoothly to zero across the span.
-    A FLAT span instead drops from `strength` to zero in one step, which just
-    MOVES the visible pop to the frame where the span ends (measured: flat-3
-    held frames 1-17 at ~8/255 then jumped to 29 at frame 18).
-
-    Falls back to the plain frame-0 keyframe when the span latent is missing, so
-    a failed encode degrades instead of dropping the anchor.
+    `ramp=True` decays the anchor smoothly across the span; a FLAT span just
+    moves the pop to the frame where the span ends. A missing span latent
+    degrades to the keyframe instead of dropping the anchor.
     """
     if still_span is not None and span_frames > 1 and span_strength > 0.0:
         if ramp:

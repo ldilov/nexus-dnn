@@ -1365,6 +1365,22 @@ def _build_video_context(
     return out.video_encoding, out.attention_mask
 
 
+def _video_context(
+    stack: _NativeStack,
+    embeds: dict[str, Any],
+    keys: tuple[str, str, str],
+    torch_mod: Any,
+) -> tuple[Any, Any]:
+    """Precomputed `(encoding, mask)` when the embeds carry one, else run the connector."""
+    ready_key, hidden_key, mask_key = keys
+    ready = embeds.get(ready_key)
+    if ready is not None:
+        return ready[0].to(stack.device), ready[1].to(stack.device)
+    if stack.embeddings_processor is None:
+        raise RuntimeError(f"embeds carry no {ready_key} and the stack has no embeddings processor")
+    return _build_video_context(stack, embeds[hidden_key], embeds[mask_key], torch_mod)
+
+
 _DISTILLED_SIGMAS_8STEP = (
     1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0,
 )
@@ -1433,6 +1449,21 @@ def _renoise_soft_conditioned_tokens(
         + sigma_eff * noise.to(torch.float32)
     ).to(latent.dtype)
     return torch.where(soft.unsqueeze(-1), reseeded, latent)
+
+
+def _repin_hard_conditioned_tokens(
+    latent: Any, clean_latent: Any, mask_flat: Any
+) -> Any:
+    """Restore hard-pinned (mask 0) tokens to their clean latent after a step.
+
+    A stochastic sampler injects fresh noise into every token, pinned or not.
+    Soft (0 < mask < 1) and free (mask 1) tokens are left untouched.
+    """
+    import torch
+
+    return torch.where(
+        (mask_flat == 0).unsqueeze(-1), clean_latent.to(latent.dtype), latent
+    )
 
 
 def _soft_pin_mask(denoise_mask: Any, soft_pin_scale: float) -> Any:
@@ -1516,13 +1547,13 @@ def run_native_denoise(
         steps = samp["num_inference_steps"]
     do_cfg = guidance > 1.0 + 1e-6 and embeds["neg_hidden"] is not None
 
-    pos_context, pos_context_mask = _build_video_context(
-        stack, embeds["pos_hidden"], embeds["pos_mask"], torch
+    pos_context, pos_context_mask = _video_context(
+        stack, embeds, ("video_context", "pos_hidden", "pos_mask"), torch
     )
     neg_context = neg_context_mask = None
     if do_cfg:
-        neg_context, neg_context_mask = _build_video_context(
-            stack, embeds["neg_hidden"], embeds["neg_mask"], torch
+        neg_context, neg_context_mask = _video_context(
+            stack, embeds, ("neg_video_context", "neg_hidden", "neg_mask"), torch
         )
 
     latent_frames = (num_frames - 1) // _VAE_TIME_SCALE + 1
@@ -1608,6 +1639,8 @@ def run_native_denoise(
             latent, clean_latent, denoise_mask, noise, sigma0
         )
     mask_flat = denoise_mask[..., 0]
+    if has_cond:
+        latent = _repin_hard_conditioned_tokens(latent, clean_latent, mask_flat)
     pin_mask = _soft_pin_mask(
         denoise_mask, samp.get("soft_pin_scale", _DEF_SOFT_PIN_SCALE)
     )
@@ -1724,6 +1757,10 @@ def run_native_denoise(
                 step_index=step_idx,
                 noise=step_noise,
             )
+            if has_cond:
+                latent = _repin_hard_conditioned_tokens(
+                    latent, clean_latent, mask_flat
+                )
 
             if step_heartbeat is not None:
                 try:
@@ -1761,22 +1798,13 @@ def run_two_stage_denoise(
             conditioning_stage2: list[Any] | None = None,
             stage2_sigmas: list[float] | None = None,
             stage2_samp: dict[str, Any] | None = None,
+            between_stages: Callable[[], None] | None = None,
         ) -> tuple[Any, Any]:
     """Distilled two-stage render: half-res stage 1 -> 2x upsample -> refine.
 
-    The distilled 19B coordinates motion in its trained regime — stage 1
-    at half the target resolution. ``LatentUpsampler`` then doubles the
-    grid latent spatially and a short ``STAGE_2`` refine restores detail
-    at full resolution. ``conditioning_stage1`` conditions the half-res
-    pass (keyframe at half res, or a scene-continuation tail);
-    ``conditioning_stage2`` conditions the refine (keyframe at full res,
-    or empty — a continuation scene's continuity is already carried in
-    the upsampled latent).
-
-    Geometry width/height are 64-snapped at resolution time so the half
-    grid is an exact integer half. Returns ``(refined_full_grid,
-    stage1_half_grid)`` — the caller decodes the full grid and may slice
-    the half grid for scene continuation.
+    Returns ``(refined_full_grid, stage1_half_grid)``. ``conditioning_stage1``
+    /``conditioning_stage2`` condition each pass; ``between_stages`` runs once
+    after stage 1, before the upsample (VRAM rebalancing hook).
     """
     import torch
 
@@ -1809,6 +1837,8 @@ def run_two_stage_denoise(
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+    if between_stages is not None:
+        between_stages()
     grid_up = ups.upsample_grid_latent(
         grid_half.to("cpu"), vae_encoder, upsampler
     )

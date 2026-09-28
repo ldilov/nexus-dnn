@@ -170,11 +170,10 @@ def test_span_conditions_falls_back_to_the_keyframe_without_a_span_latent():
 
 
 def test_defaults_are_in_latent_frames_and_cover_the_relight_window():
-    """Span default is OFF (1) — partial reference strength replaces it, because
-    a span adds a release cliff. The span mechanism must still work when raised,
-    and is expressed in LATENT frames."""
-    assert R._DEFAULT_SPAN_FRAMES >= 1
-    assert 0.0 < R._DEFAULT_SPAN_STRENGTH <= 1.0
+    """Profile D ships the span OFF (0). The mechanism must still work when
+    raised, and is expressed in LATENT frames."""
+    assert R._DEFAULT_SPAN_FRAMES == 0
+    assert R._DEFAULT_SPAN_STRENGTH == 1.0
     pixels = N.pixel_frames_for_latent_frames(6)
     assert pixels >= 25, "a 6-frame span must cover the measured re-light window"
 
@@ -189,11 +188,9 @@ def test_sampler_defaults_match_the_official_workflow():
     assert R._DEFAULT_STAGE2_SAMPLER == "euler"
 
 
-def test_reference_conditioning_defaults_on_and_is_measured():
-    """With the ANCESTRAL sampler the reference ADDS motion (it damped it under
-    the old deterministic sampler, which is why this flipped). Measured:
-    keyframe-only 3.43 motion vs reference+ramp 10.26."""
-    assert 0.0 < R._DEFAULT_REFERENCE_STRENGTH <= 1.0
+def test_reference_conditioning_defaults_to_profile_d_off():
+    """Profile D is keyframe-only: reference strength 0.0, explicit values still win."""
+    assert R._DEFAULT_REFERENCE_STRENGTH == 0.0
 
 
 def test_ancestral_step_exists_and_needs_noise():
