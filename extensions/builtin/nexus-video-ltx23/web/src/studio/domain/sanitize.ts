@@ -1,0 +1,88 @@
+import { MAX_DURATION_S, MIN_DURATION_S } from "./length";
+import { DEFAULT_STUDIO_STATE } from "./profile_d";
+import type { Ltx25Knobs, SegmentOverride, StudioState } from "./types";
+
+type Rec = Record<string, unknown>;
+
+const SAMPLERS = ["euler", "euler_ancestral"];
+const UPSCALE_TARGETS = ["1080p", "1440p", "2160p"];
+const SEAM_MODES = ["cut", "rife_bridge"];
+const OUTPUT_FPS = [48, 60];
+
+function inRange(v: unknown, lo: number, hi: number, integer = false): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi && (!integer || Number.isInteger(v));
+}
+
+function oneOf<T>(v: unknown, allowed: readonly unknown[], fallback: T): T {
+  return allowed.includes(v) ? (v as T) : fallback;
+}
+
+function num(v: unknown, lo: number, hi: number, fallback: number, integer = false): number {
+  return inRange(v, lo, hi, integer) ? v : fallback;
+}
+
+export function sanitizeOverrides(v: unknown): SegmentOverride[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((o): SegmentOverride[] => {
+    const r = o as Rec | null;
+    const ok =
+      typeof r === "object" && r !== null && inRange(r.index, 0, Number.MAX_SAFE_INTEGER, true) && typeof r.action === "string";
+    return ok ? [{ index: r.index as number, action: r.action as string }] : [];
+  });
+}
+
+export function sanitizeKnobs(raw: Rec): Ltx25Knobs {
+  const d = DEFAULT_STUDIO_STATE.knobs;
+  return {
+    keyframeStrength: num(raw.keyframeStrength, 0, 1, d.keyframeStrength),
+    referenceStrength: num(raw.referenceStrength, 0, 1, d.referenceStrength),
+    stillSpanFrames: num(raw.stillSpanFrames, 0, 16, d.stillSpanFrames, true),
+    sampler: oneOf(raw.sampler, SAMPLERS, d.sampler),
+    stage2Sampler: oneOf(raw.stage2Sampler, SAMPLERS, d.stage2Sampler),
+    eta: num(raw.eta, 0, 2, d.eta),
+    sNoise: num(raw.sNoise, 0, 2, d.sNoise),
+    keepResidentBlocks: num(raw.keepResidentBlocks, -1, 48, d.keepResidentBlocks, true),
+  };
+}
+
+export function sanitizeState(raw: Rec): StudioState {
+  const d = DEFAULT_STUDIO_STATE;
+  const str = (v: unknown, f: string) => (typeof v === "string" ? v : f);
+  const bool = (v: unknown, f: boolean) => (typeof v === "boolean" ? v : f);
+  const knobs = typeof raw.knobs === "object" && raw.knobs !== null ? (raw.knobs as Rec) : {};
+  return {
+    imageArtifactId: typeof raw.imageArtifactId === "string" ? raw.imageArtifactId : null,
+    prompt: str(raw.prompt, d.prompt),
+    negativePrompt: str(raw.negativePrompt, d.negativePrompt),
+    durationSeconds: num(raw.durationSeconds, MIN_DURATION_S, MAX_DURATION_S, d.durationSeconds),
+    seed: num(raw.seed, 0, Number.MAX_SAFE_INTEGER, d.seed, true),
+    overrides: sanitizeOverrides(raw.overrides),
+    rife: bool(raw.rife, d.rife),
+    outputFps: oneOf(raw.outputFps, OUTPUT_FPS, d.outputFps),
+    upscale: bool(raw.upscale, d.upscale),
+    upscaleTarget: oneOf(raw.upscaleTarget, UPSCALE_TARGETS, d.upscaleTarget),
+    seamMode: oneOf(raw.seamMode, SEAM_MODES, d.seamMode),
+    colorLock: bool(raw.colorLock, d.colorLock),
+    presetId: str(raw.presetId, d.presetId),
+    knobs: sanitizeKnobs(knobs),
+  };
+}
+
+function clamp(v: unknown, lo: number, hi: number, fallback: number, integer = false): number {
+  if (typeof v !== "number" || !Number.isFinite(v)) return fallback;
+  const c = Math.min(hi, Math.max(lo, v));
+  return integer ? Math.round(c) : c;
+}
+
+export function clampKnobs(raw: Rec): Ltx25Knobs {
+  const d = sanitizeKnobs(raw);
+  return {
+    ...d,
+    keyframeStrength: clamp(raw.keyframeStrength, 0, 1, d.keyframeStrength),
+    referenceStrength: clamp(raw.referenceStrength, 0, 1, d.referenceStrength),
+    stillSpanFrames: clamp(raw.stillSpanFrames, 0, 16, d.stillSpanFrames, true),
+    eta: clamp(raw.eta, 0, 2, d.eta),
+    sNoise: clamp(raw.sNoise, 0, 2, d.sNoise),
+    keepResidentBlocks: clamp(raw.keepResidentBlocks, -1, 48, d.keepResidentBlocks, true),
+  };
+}

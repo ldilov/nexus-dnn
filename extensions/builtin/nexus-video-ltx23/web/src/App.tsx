@@ -28,6 +28,9 @@ import {
   FOUNDRY_HREF,
 } from "./api";
 import { InputImagePicker } from "./InputImagePicker";
+import { StudioApp } from "./studio/StudioApp";
+import { StudioErrorBoundary } from "./studio/components/StudioErrorBoundary";
+import { type AppView, ViewSwitch, loadView, saveView } from "./studio/components/ViewSwitch";
 import * as s from "./styles.css";
 
 const initialRequest: CreateRenderRequest = {
@@ -38,6 +41,28 @@ const initialRequest: CreateRenderRequest = {
 };
 
 export function App(): ReactElement {
+  const [view, setView] = useState<AppView>(loadView);
+  const changeView = useCallback((next: AppView) => {
+    saveView(next);
+    setView(next);
+  }, []);
+  const viewSwitch = <ViewSwitch view={view} onChange={changeView} />;
+  if (view === "studio") {
+    return (
+      <StudioErrorBoundary onOpenLegacy={() => changeView("legacy")}>
+        <StudioApp viewSwitch={viewSwitch} />
+      </StudioErrorBoundary>
+    );
+  }
+  return (
+    <>
+      {viewSwitch}
+      <LegacyApp />
+    </>
+  );
+}
+
+function LegacyApp(): ReactElement {
   const [draft, setDraft] = useState<CreateRenderRequest>(initialRequest);
   const [plan, setPlan] = useState<RenderPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);

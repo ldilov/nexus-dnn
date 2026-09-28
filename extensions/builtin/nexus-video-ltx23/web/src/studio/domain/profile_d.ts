@@ -1,0 +1,31 @@
+import type { Ltx25Knobs, StudioState } from "./types";
+
+export const PROFILE_D_ID = "ltx25-i2v-official";
+
+export const PROFILE_D_KNOBS: Ltx25Knobs = {
+  keyframeStrength: 1.0,
+  referenceStrength: 0,
+  stillSpanFrames: 0,
+  sampler: "euler_ancestral",
+  stage2Sampler: "euler",
+  eta: 1,
+  sNoise: 1,
+  keepResidentBlocks: 32,
+};
+
+export const DEFAULT_STUDIO_STATE: StudioState = {
+  imageArtifactId: null,
+  prompt: "",
+  negativePrompt: "",
+  durationSeconds: 10,
+  seed: 42,
+  overrides: [],
+  rife: false,
+  outputFps: 48,
+  upscale: false,
+  upscaleTarget: "1080p",
+  seamMode: "cut",
+  colorLock: false,
+  presetId: PROFILE_D_ID,
+  knobs: PROFILE_D_KNOBS,
+};

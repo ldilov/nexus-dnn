@@ -110,6 +110,20 @@ export interface AdvancedSettings {
   seam_blend_frames?: number;
   /** Seam: Reinhard colour match across the boundary. Default true. */
   seam_color_match?: boolean;
+  keyframe_strength?: number;
+  reference_strength?: number;
+  still_span_frames?: number;
+  still_span_strength?: number;
+  sampler?: "euler" | "euler_ancestral";
+  stage2_sampler?: "euler" | "euler_ancestral";
+  eta?: number;
+  s_noise?: number;
+  stage2_start_sigma?: number;
+  keep_resident_blocks?: number;
+  upscale_engine?: "off" | "realesrgan";
+  upscale_target?: "1080p" | "1440p" | "2160p";
+  seam_mode?: "cut" | "rife_bridge";
+  color_lock?: boolean;
 }
 
 /** Scene-boundary interpolation methods (matches the Rust
@@ -250,6 +264,7 @@ export interface RenderRunSegment {
   duration_seconds: number;
   started_at?: string | null;
   completed_at?: string | null;
+  tail_frame_url?: string | null;
 }
 
 export interface RenderRun {
@@ -273,6 +288,9 @@ export interface RenderRun {
   started_at?: string | null;
   completed_at?: string | null;
   segments: RenderRunSegment[];
+  current_step?: number | null;
+  total_steps?: number | null;
+  post_fallbacks?: string[];
   /** Rung 7L observability: number of transparent VRAM-supervisor
    * restarts that have happened so far on this run. 0 for clean runs. */
   restart_count: number;
@@ -298,7 +316,13 @@ async function jsonRequest<T>(
     const body = await res.text();
     throw new Error(`${res.status} ${res.statusText}: ${body}`);
   }
-  return (await res.json()) as T;
+  const text = await res.text();
+  if (res.status === 204 || text.trim() === "") return undefined as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return undefined as T;
+  }
 }
 
 export const ltxApi = {
