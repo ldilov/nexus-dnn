@@ -1,4 +1,5 @@
-import type { SegmentPlan } from "./types";
+import { MAX_FRAME_AREA } from "./frame";
+import type { FrameDims, SegmentPlan, UpscaleTarget } from "./types";
 
 export const SEGMENT_SECONDS = 5;
 export const FRAMES_PER_SEGMENT = 121;
@@ -7,9 +8,37 @@ export const LENGTH_PRESETS_S: readonly number[] = [5, 10, 20, 30, 60];
 
 export const MIN_DURATION_S = 5;
 export const MAX_DURATION_S = 300;
-const MIN_PER_SEGMENT = { low: 7, high: 8.5 };
-const RIFE_PER_SEGMENT = { low: 0.3, high: 0.5 };
-const UPSCALE_PER_SEGMENT = { low: 0.8, high: 1.2 };
+/* RTX 5070 Ti, 1536x896 two-stage, 121 f, after the VRAM fixes: load 8-40 s, denoise 50-66 s, decode+write 30-40 s. */
+const MIN_PER_SEGMENT = { low: 1.7, high: 2.5 };
+const FIXED_PER_SEGMENT = { low: 0.15, high: 0.65 };
+/* One-time per run: Gemma text encode 60-80 s plus final stitch 10-20 s. */
+const ONCE_PER_RUN = { low: 1.17, high: 1.68 };
+const RIFE_PER_SEGMENT = { low: 0.14, high: 0.2 };
+const UPSCALE_PER_SEGMENT = { low: 3.6, high: 4.3 };
+const UHD_ENCODE_FACTOR = 1.1;
+const UHD_TARGET: UpscaleTarget = "2160p";
+
+export interface MinutesRange {
+  low: number;
+  high: number;
+}
+
+export type PostToggle = "rife" | "upscale";
+
+export interface RenderEtaOptions {
+  rife: boolean;
+  upscale: boolean;
+  frame?: FrameDims | null;
+  outputFps?: number;
+  upscaleTarget?: UpscaleTarget;
+}
+
+/** Segment denoising, then one finishing pass (RIFE, then upscale) over the stitched video. */
+export interface RenderPhases {
+  segments: MinutesRange;
+  finishing: MinutesRange;
+  total: MinutesRange;
+}
 
 export function clampDuration(durationS: number): number {
   const finite = Number.isFinite(durationS) ? durationS : MIN_DURATION_S;
@@ -22,20 +51,67 @@ export function deriveSegments(durationS: number): SegmentPlan {
   return { segmentCount, totalFrames, actualSeconds: totalFrames / BASE_FPS };
 }
 
-export function estimateRenderMinutes(
-  segmentCount: number,
-  opts: { rife: boolean; upscale: boolean },
-): { low: number; high: number } {
+/** Pixel area relative to the Standard 16:9 frame the timings were measured on; 1 when unknown. */
+export function frameAreaScale(frame: FrameDims | null | undefined): number {
+  if (!frame || !(frame.width > 0) || !(frame.height > 0)) return 1;
+  return (frame.width * frame.height) / MAX_FRAME_AREA;
+}
+
+function segmentRaw(k: number): MinutesRange {
+  return {
+    low: FIXED_PER_SEGMENT.low + (MIN_PER_SEGMENT.low - FIXED_PER_SEGMENT.low) * k,
+    high: FIXED_PER_SEGMENT.high + (MIN_PER_SEGMENT.high - FIXED_PER_SEGMENT.high) * k,
+  };
+}
+
+/** Per-segment finishing cost; upscale runs after RIFE, so it processes the interpolated frame count. */
+function finishingRaw(opts: RenderEtaOptions, k: number): MinutesRange {
+  const fps = opts.outputFps ?? 2 * BASE_FPS;
+  const rifeFactor = opts.rife ? Math.max(0, fps / BASE_FPS - 1) : 0;
+  const frameFactor = opts.rife ? fps / BASE_FPS : 1;
+  const encode = opts.upscaleTarget === UHD_TARGET ? UHD_ENCODE_FACTOR : 1;
+  const upscaleFactor = opts.upscale ? frameFactor * encode : 0;
+  return {
+    low: (RIFE_PER_SEGMENT.low * rifeFactor + UPSCALE_PER_SEGMENT.low * upscaleFactor) * k,
+    high: (RIFE_PER_SEGMENT.high * rifeFactor + UPSCALE_PER_SEGMENT.high * upscaleFactor) * k,
+  };
+}
+
+function scaled(raw: MinutesRange, n: number, once: MinutesRange = { low: 0, high: 0 }): MinutesRange {
+  const fixed = n > 0 ? once : { low: 0, high: 0 };
+  return {
+    low: Math.max(0, Math.floor(raw.low * n + fixed.low + 1e-9)),
+    high: Math.max(0, Math.ceil(raw.high * n + fixed.high - 1e-9)),
+  };
+}
+
+/** Wall-clock phases for a chain; the model load and one-time encode/stitch do not scale with pixels. */
+export function estimateRenderPhases(segmentCount: number, opts: RenderEtaOptions): RenderPhases {
   const n = Math.max(0, segmentCount);
-  let low = MIN_PER_SEGMENT.low;
-  let high = MIN_PER_SEGMENT.high;
-  if (opts.rife) {
-    low += RIFE_PER_SEGMENT.low;
-    high += RIFE_PER_SEGMENT.high;
-  }
-  if (opts.upscale) {
-    low += UPSCALE_PER_SEGMENT.low;
-    high += UPSCALE_PER_SEGMENT.high;
-  }
-  return { low: Math.floor(low * n), high: Math.ceil(high * n) };
+  const k = frameAreaScale(opts.frame);
+  const seg = segmentRaw(k);
+  const fin = finishingRaw(opts, k);
+  return {
+    segments: scaled(seg, n, ONCE_PER_RUN),
+    finishing: scaled(fin, n),
+    total: scaled({ low: seg.low + fin.low, high: seg.high + fin.high }, n, ONCE_PER_RUN),
+  };
+}
+
+export function estimateRenderMinutes(segmentCount: number, opts: RenderEtaOptions): MinutesRange {
+  return estimateRenderPhases(segmentCount, opts).total;
+}
+
+/** Marginal minutes one toggle adds given the others (RIFE also multiplies the upscale's frame count). */
+export function toggleCostMinutes(
+  segmentCount: number,
+  toggle: PostToggle,
+  opts: Omit<RenderEtaOptions, "rife" | "upscale"> & { rife?: boolean; upscale?: boolean } = {},
+): MinutesRange {
+  const n = Math.max(0, segmentCount);
+  const k = frameAreaScale(opts.frame);
+  const base = { ...opts, rife: opts.rife ?? false, upscale: opts.upscale ?? false };
+  const on = finishingRaw({ ...base, [toggle]: true }, k);
+  const off = finishingRaw({ ...base, [toggle]: false }, k);
+  return scaled({ low: on.low - off.low, high: on.high - off.high }, n);
 }

@@ -13,7 +13,9 @@ export const stage = style({
   position: "relative",
   display: "grid",
   placeItems: "center",
+  alignSelf: "center",
   width: "100%",
+  maxWidth: "100%",
   aspectRatio: "1536 / 896",
   padding: 0,
   border: "none",
@@ -33,7 +35,7 @@ export const stage = style({
 
 export const stageDragging = style({ boxShadow: `inset 0 0 0 2px ${c.accent}`, background: c.accentWash });
 
-export const image = style({ width: "100%", height: "100%", objectFit: "contain", display: "block" });
+export const image = style({ width: "100%", height: "100%", objectFit: "cover", display: "block" });
 
 export const frameGuide = style({
   position: "absolute",

@@ -55,6 +55,12 @@ describe("persist", () => {
     storage.setItem(STORAGE_KEY, JSON.stringify({ seed: "abc", rife: "yes", overrides: 3 }));
     expect(loadStudioState(storage)).toEqual(DEFAULT_STUDIO_STATE);
   });
+  it("keeps valid aspect and tier and drops unknown ones", () => {
+    storage.setItem(STORAGE_KEY, JSON.stringify({ aspect: "9:16", tier: "draft" }));
+    expect(loadStudioState(storage)).toMatchObject({ aspect: "9:16", tier: "draft" });
+    storage.setItem(STORAGE_KEY, JSON.stringify({ aspect: "2:1", tier: "ultra" }));
+    expect(loadStudioState(storage)).toMatchObject({ aspect: "auto", tier: "standard" });
+  });
   it("does not throw when storage throws", () => {
     const bad = {
       getItem: () => {

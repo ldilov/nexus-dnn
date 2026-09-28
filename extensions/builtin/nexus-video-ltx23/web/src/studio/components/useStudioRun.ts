@@ -1,57 +1,97 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { type CreateRenderRequest, type RenderRun, ltxApi } from "../../api";
 import { errorText } from "./format";
-import { isTerminal, loadActiveRunId, saveActiveRunId } from "./run_model";
+import { type RecentRun, adoptRecentRun, excerpt } from "./recent_runs";
+import { FINALIZE_EXPIRED, isFinalizeResume, isTerminal, loadActiveRunId, pollIntervalMs, saveActiveRunId, studioRunKey } from "./run_model";
+import { shrinkDataUrl } from "./source_image_cache";
+import { useRecentRuns } from "./useRecentRuns";
+
+const RESUME_SETTLE_MS = 15_000;
+const RECENT_THUMB_EDGE = 96;
+
+export type SubmitMeta = Omit<RecentRun, "id" | "createdAt" | "thumb"> & { thumbSource: string | null };
 
 export interface StudioRun {
   runId: string | null;
   run: RenderRun | undefined;
+  current: RecentRun | null;
+  recent: RecentRun[];
   submitting: boolean;
   cancelling: boolean;
-  retryingIndex: number | null;
+  resumingIndex: number | null;
   error: string | null;
   busy: boolean;
-  submit: (req: CreateRenderRequest) => Promise<void>;
+  submit: (req: CreateRenderRequest, meta: SubmitMeta) => Promise<boolean>;
   cancel: () => Promise<void>;
-  retry: (index: number) => Promise<void>;
+  resume: (index: number) => Promise<void>;
+  attach: (id: string) => void;
+  forget: (id: string) => void;
   dismiss: () => void;
 }
 
-const POLL_MS = 2000;
-const FIRST_POLL_MS = 1000;
-
-/** Owns the active render: create, poll (stops on terminal), cancel, per-segment retry, re-attach after reload. */
+/** Owns the monitored render: create, poll, cancel, resume, re-attach, plus the recent-renders memory. */
 export function useStudioRun(): StudioRun {
   const [runId, setRunId] = useState<string | null>(loadActiveRunId);
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  const [retryingIndex, setRetryingIndex] = useState<number | null>(null);
+  const [resumingIndex, setResumingIndex] = useState<number | null>(null);
+  const resumeLock = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [pollEpoch, setPollEpoch] = useState(0);
+  const recentRuns = useRecentRuns();
 
-  const { data: run, error: pollError, mutate } = useSWR<RenderRun>(
-    runId ? `ltx:studio:renders:${runId}` : null,
+  const { data, error: pollError, mutate } = useSWR<RenderRun>(
+    studioRunKey(runId, pollEpoch),
     () => ltxApi.getRender(runId ?? ""),
-    {
-      refreshInterval: (latest) => (!latest ? FIRST_POLL_MS : isTerminal(latest.status) ? 0 : POLL_MS),
-      revalidateOnFocus: false,
-    },
+    { refreshInterval: pollIntervalMs, revalidateOnFocus: false, keepPreviousData: true },
   );
 
+  const run = data && data.id === runId ? data : undefined;
+  const segmentCount = run?.segment_count;
   useEffect(() => saveActiveRunId(runId), [runId]);
 
-  const submit = useCallback(async (req: CreateRenderRequest) => {
-    setSubmitting(true);
-    setError(null);
-    try {
-      const created = await ltxApi.createRender(req);
-      setRunId(created.id);
-    } catch (e) {
-      setError(`Could not start the render: ${errorText(e)}`);
-    } finally {
-      setSubmitting(false);
+  useEffect(() => {
+    if (resumingIndex === null) return;
+    if (run && !isTerminal(run.status)) {
+      resumeLock.current = false;
+      setResumingIndex(null);
+      return;
     }
-  }, []);
+    const timer = window.setTimeout(() => {
+      resumeLock.current = false;
+      setResumingIndex(null);
+    }, RESUME_SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [run, resumingIndex]);
+
+  const { record, patch, list } = recentRuns;
+  useEffect(() => {
+    if (run && run.id === runId && !list.some((r) => r.id === run.id)) record(adoptRecentRun(run));
+  }, [run, runId, list, record]);
+
+  const submit = useCallback(
+    async (req: CreateRenderRequest, meta: SubmitMeta): Promise<boolean> => {
+      setSubmitting(true);
+      setError(null);
+      try {
+        const created = await ltxApi.createRender(req);
+        const { thumbSource, ...rest } = meta;
+        record({ ...rest, prompt: excerpt(rest.prompt), id: created.id, createdAt: new Date().toISOString(), thumb: null });
+        setRunId(created.id);
+        if (thumbSource) {
+          void shrinkDataUrl(thumbSource, RECENT_THUMB_EDGE).then((thumb) => thumb && patch(created.id, { thumb }));
+        }
+        return true;
+      } catch (e) {
+        setError(`Could not start the render: ${errorText(e)}`);
+        return false;
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [record, patch],
+  );
 
   const cancel = useCallback(async () => {
     if (!runId) return;
@@ -67,22 +107,33 @@ export function useStudioRun(): StudioRun {
     }
   }, [runId, mutate]);
 
-  const retry = useCallback(
+  const resume = useCallback(
     async (index: number) => {
-      if (!runId) return;
-      setRetryingIndex(index);
+      if (!runId || resumeLock.current) return;
+      resumeLock.current = true;
+      setResumingIndex(index);
       setError(null);
       try {
         await ltxApi.retrySegment(runId, index);
-        await mutate();
+        setPollEpoch((epoch) => epoch + 1);
       } catch (e) {
-        setError(`Retry of segment ${index + 1} failed: ${errorText(e)}`);
-      } finally {
-        setRetryingIndex(null);
+        const finalize = segmentCount !== undefined && isFinalizeResume(index, segmentCount);
+        if (finalize && errorText(e).startsWith("409")) setError(FINALIZE_EXPIRED);
+        else setError(`${finalize ? "Finish" : `Resume from segment ${index + 1}`} failed: ${errorText(e)}`);
+        resumeLock.current = false;
+        setResumingIndex(null);
       }
     },
-    [runId, mutate],
+    [runId, segmentCount],
   );
+
+  const attach = useCallback((id: string) => {
+    resumeLock.current = false;
+    setResumingIndex(null);
+    setError(null);
+    setRunId(id);
+    setPollEpoch((epoch) => epoch + 1);
+  }, []);
 
   const dismiss = useCallback(() => {
     setRunId(null);
@@ -93,14 +144,18 @@ export function useStudioRun(): StudioRun {
   return {
     runId,
     run,
+    current: list.find((r) => r.id === runId) ?? null,
+    recent: list,
     submitting,
     cancelling,
-    retryingIndex,
+    resumingIndex,
     error: error ?? pollText,
     busy: submitting || (runId !== null && (run === undefined ? !pollError : !isTerminal(run.status))),
     submit,
     cancel,
-    retry,
+    resume,
+    attach,
+    forget: recentRuns.forget,
     dismiss,
   };
 }

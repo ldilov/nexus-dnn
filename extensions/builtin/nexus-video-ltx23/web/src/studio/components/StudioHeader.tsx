@@ -21,7 +21,8 @@ export function StudioHeader({ readiness, viewSwitch }: StudioHeaderProps): Reac
         </h1>
         <p className={h.lede}>
           One source frame, one direction, chained into a single shot. Each 5 s segment starts from the
-          last frame of the one before it, rendered at the LTX-2.5 profile D recipe.
+          last frame of the one before it, rendered with the recommended LTX-2.5 recipe tuned for smooth long
+          shots.
         </p>
       </div>
       <ProfileReadinessCard readiness={readiness} />

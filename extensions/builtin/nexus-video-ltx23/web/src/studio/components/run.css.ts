@@ -137,7 +137,7 @@ export const result = style({ display: "flex", flexDirection: "column", gap: d[3
 
 export const video = style({
   width: "100%",
-  aspectRatio: "1536 / 896",
+  maxHeight: "min(70vh, 640px)",
   borderRadius: r.card,
   background: c.floor,
   display: "block",
@@ -145,11 +145,14 @@ export const video = style({
 
 export const resultBar = style({ display: "flex", alignItems: "center", gap: d[3], flexWrap: "wrap" });
 
+export const resultMeta = style({ display: "flex", flexDirection: "column", gap: "2px", flex: "1 1 160px", minWidth: 0 });
+
+export const resultSpec = style({ fontSize: "11px", color: c.textSoft });
+
 export const resultId = style({
-  flex: "1 1 160px",
   minWidth: 0,
-  fontSize: "11px",
-  color: c.textMuted,
+  fontSize: "11.5px",
+  color: c.text,
   overflow: "hidden",
   textOverflow: "ellipsis",
   whiteSpace: "nowrap",

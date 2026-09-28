@@ -1,13 +1,19 @@
 import type { ReactElement } from "react";
 import {
+  type FrameDims,
   type OutputFps,
+  type OutputSpec,
   type StudioState,
   type UpscaleTarget,
   computeOutputSpec,
   deriveSegments,
   estimateFileSizeMb,
+  toggleCostMinutes,
+  upscaleApplies,
+  upscaleDims,
 } from "../domain";
 import * as s from "../studio.css";
+import { formatCost } from "./eta";
 import { formatMegabytes } from "./format";
 import * as css from "./output.css";
 import { Section, Segmented, Toggle } from "./primitives";
@@ -16,6 +22,9 @@ type OutputFields = Pick<StudioState, "rife" | "outputFps" | "upscale" | "upscal
 
 interface OutputSectionProps {
   value: OutputFields;
+  frame: FrameDims;
+  segmentCount: number;
+  eta: string;
   onChange: (patch: Partial<OutputFields>) => void;
 }
 
@@ -30,7 +39,20 @@ const TARGET_OPTIONS: readonly { value: UpscaleTarget; label: string }[] = [
   { value: "2160p", label: "4K" },
 ];
 
-export function OutputSection({ value, onChange }: OutputSectionProps): ReactElement {
+function upscaleHint(frame: FrameDims, target: UpscaleTarget): string {
+  const out = upscaleDims(frame, target);
+  return `Real-ESRGAN, then a resize so the short side meets the target: this frame becomes ${out.width}×${out.height}.`;
+}
+
+export function OutputSection({ value, frame, segmentCount, eta, onChange }: OutputSectionProps): ReactElement {
+  const spec = computeOutputSpec(value, frame);
+  const upscaleSkipped = value.upscale && !upscaleApplies(frame, value.upscaleTarget);
+  const upscaleOn = value.upscale && !upscaleSkipped;
+  const costOpts = { frame, outputFps: value.outputFps, upscaleTarget: value.upscaleTarget };
+  const rifeCost = formatCost(toggleCostMinutes(segmentCount, "rife", { ...costOpts, upscale: upscaleOn }));
+  const upscaleCost = upscaleApplies(frame, value.upscaleTarget)
+    ? formatCost(toggleCostMinutes(segmentCount, "upscale", { ...costOpts, rife: value.rife }))
+    : "+0 min";
   return (
     <Section index="04" title="Output">
       <div className={css.grid}>
@@ -41,6 +63,10 @@ export function OutputSection({ value, onChange }: OutputSectionProps): ReactEle
             checked={value.rife}
             onChange={(rife) => onChange({ rife })}
           />
+          <span className={css.cost}>
+            {rifeCost}
+            <span className={s.srOnly}> of render time</span>
+          </span>
           {value.rife ? (
             <Segmented
               label="Output frame rate"
@@ -53,10 +79,14 @@ export function OutputSection({ value, onChange }: OutputSectionProps): ReactEle
         <div className={css.option}>
           <Toggle
             label="Upscale"
-            description="Real-ESRGAN, then an aspect-fit resize to the target."
+            description={upscaleHint(frame, value.upscaleTarget)}
             checked={value.upscale}
             onChange={(upscale) => onChange({ upscale })}
           />
+          <span className={css.cost}>
+            {upscaleCost}
+            <span className={s.srOnly}> of render time</span>
+          </span>
           {value.upscale ? (
             <Segmented
               label="Upscale target"
@@ -65,15 +95,20 @@ export function OutputSection({ value, onChange }: OutputSectionProps): ReactEle
               onChange={(upscaleTarget) => onChange({ upscaleTarget })}
             />
           ) : null}
+          {upscaleSkipped ? (
+            <p className={s.hint}>
+              The {frame.width}×{frame.height} frame already meets {value.upscaleTarget} on its short side, so the
+              upscale is skipped.
+            </p>
+          ) : null}
         </div>
       </div>
-      <OutputSpecBar value={value} />
+      <OutputSpecBar value={value} spec={spec} eta={eta} />
     </Section>
   );
 }
 
-function OutputSpecBar({ value }: { value: OutputFields }): ReactElement {
-  const spec = computeOutputSpec(value);
+function OutputSpecBar({ value, spec, eta }: { value: OutputFields; spec: OutputSpec; eta: string }): ReactElement {
   const seconds = deriveSegments(value.durationSeconds).actualSeconds;
   const size = estimateFileSizeMb(spec, seconds);
   const items: readonly [string, string][] = [
@@ -81,6 +116,7 @@ function OutputSpecBar({ value }: { value: OutputFields }): ReactElement {
     ["frame rate", `${spec.fps} fps`],
     ["length", `${seconds.toFixed(1)} s`],
     ["est. size", `~${formatMegabytes(size)}`],
+    ["est. render time", eta],
   ];
   return (
     <div className={css.specBar} aria-label="Output specification">

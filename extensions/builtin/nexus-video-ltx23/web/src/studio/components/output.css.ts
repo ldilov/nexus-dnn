@@ -9,6 +9,14 @@ export const grid = style({
 
 export const option = style({ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: d[2] });
 
+export const cost = style({
+  marginLeft: `calc(${d[3]} * 2 + 34px)`,
+  fontFamily: font.mono,
+  fontSize: "11px",
+  fontVariantNumeric: "tabular-nums",
+  color: c.textSoft,
+});
+
 export const specBar = style({
   display: "flex",
   alignItems: "center",

@@ -11,6 +11,7 @@ export const PROFILE_D_KNOBS: Ltx25Knobs = {
   eta: 1,
   sNoise: 1,
   keepResidentBlocks: 32,
+  keepResidentBlocksStage2: -1,
 };
 
 export const DEFAULT_STUDIO_STATE: StudioState = {
@@ -18,7 +19,10 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   prompt: "",
   negativePrompt: "",
   durationSeconds: 10,
+  aspect: "auto",
+  tier: "standard",
   seed: 42,
+  seedMode: "keep",
   overrides: [],
   rife: false,
   outputFps: 48,

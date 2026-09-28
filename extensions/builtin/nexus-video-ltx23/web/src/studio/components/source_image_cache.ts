@@ -1,8 +1,5 @@
-export const RENDER_WIDTH = 1536;
-export const RENDER_HEIGHT = 896;
 const CACHE_KEY = "nexus.ltx23.studio.source";
 const THUMB_EDGE = 480;
-const ASPECT_TOLERANCE = 0.03;
 
 export interface SourcePreview {
   artifactId: string;
@@ -46,19 +43,21 @@ export async function makeThumbnail(file: File): Promise<{ dataUrl: string; widt
   return result;
 }
 
-export interface AspectVerdict {
-  matches: boolean;
-  ratioLabel: string;
-  deviationPercent: number;
-}
-
-export function compareAspect(width: number, height: number): AspectVerdict {
-  const target = RENDER_WIDTH / RENDER_HEIGHT;
-  const ratio = height > 0 ? width / height : target;
-  const deviation = Math.abs(ratio / target - 1);
-  return {
-    matches: deviation <= ASPECT_TOLERANCE,
-    ratioLabel: `${ratio.toFixed(2)}:1`,
-    deviationPercent: Math.round(deviation * 100),
-  };
+/** Re-encode a cached preview as a tiny JPEG for the recent-renders list; null when decoding fails. */
+export function shrinkDataUrl(dataUrl: string, edge: number): Promise<string | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, edge / Math.max(img.naturalWidth, img.naturalHeight, 1));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return resolve(null);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL("image/jpeg", 0.72));
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
 }

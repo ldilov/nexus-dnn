@@ -22,7 +22,17 @@ export const text = style({ display: "flex", flexDirection: "column", gap: "2px"
 
 export const summary = style({ fontSize: "12px", color: c.text });
 
+export const eta = style({ fontSize: "12px", color: c.accent });
+
 export const ready = style({ fontSize: "12px", color: c.textMuted });
+
+export const actions = style({
+  display: "flex",
+  alignItems: "center",
+  gap: d[2],
+  flexWrap: "wrap",
+  "@media": { "(max-width: 480px)": { flex: "1 1 100%" } },
+});
 
 export const blocker = style({ fontSize: "12px", color: c.warnText });
 
@@ -44,10 +54,10 @@ export const generate = style({
   outline: "none",
   transition: `box-shadow ${motion.fast} ${motion.ease}, background ${motion.fast} ${motion.ease}`,
   selectors: {
-    "&:hover:not(:disabled)": { boxShadow: "0 0 18px rgba(255, 132, 57, 0.35)" },
-    "&:active:not(:disabled)": { background: c.magmaDim },
+    "&:hover:not(:disabled):not([aria-disabled='true'])": { boxShadow: `0 0 18px ${c.magmaGlow}` },
+    "&:active:not(:disabled):not([aria-disabled='true'])": { background: c.magmaDim },
     "&:focus-visible": { boxShadow: `0 0 0 2px ${c.surface}, 0 0 0 4px ${c.magma}` },
-    "&:disabled": { opacity: 0.4, cursor: "not-allowed" },
+    "&:disabled, &[aria-disabled='true']": { opacity: 0.4, cursor: "not-allowed" },
   },
   "@media": { "(max-width: 480px)": { flex: "1 1 100%" } },
 });

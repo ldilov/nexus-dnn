@@ -92,6 +92,7 @@ export function ProfileReadinessCard({ readiness }: { readiness: ProfileReadines
   const { state, install, summary, actionError, startInstall } = readiness;
   const detail = install?.last_error ?? (state === "degraded" ? summary?.status_message : null);
   const phase = install?.phase ?? null;
+  const latest = install?.recent_progress?.at(-1) ?? null;
   return (
     <div className={h.readiness} aria-live="polite">
       <div className={h.readinessHead}>
@@ -100,6 +101,7 @@ export function ProfileReadinessCard({ readiness }: { readiness: ProfileReadines
         <span className={`${s.mono} ${h.readinessId}`}>{STUDIO_PROFILE_ID}</span>
       </div>
       {state === "installing" && phase ? <span className={`${s.mono} ${h.readinessMeta}`}>{phase}</span> : null}
+      {state === "installing" && latest ? <span className={`${s.mono} ${h.readinessMeta}`}>{latest}</span> : null}
       {detail ? <span className={h.readinessError}>{detail}</span> : null}
       {actionError ? <span className={h.readinessError}>{actionError}</span> : null}
       {state === "missing" ? (

@@ -120,6 +120,7 @@ export interface AdvancedSettings {
   s_noise?: number;
   stage2_start_sigma?: number;
   keep_resident_blocks?: number;
+  keep_resident_blocks_stage2?: number;
   upscale_engine?: "off" | "realesrgan";
   upscale_target?: "1080p" | "1440p" | "2160p";
   seam_mode?: "cut" | "rife_bridge";
@@ -302,6 +303,35 @@ export interface RenderRun {
    * for runs that never tripped the supervisor. UI renders this as
    * the restart badge's tooltip. */
   last_breach_reason?: string | null;
+  /** Contract C8: the original request (plus the frame width/height); null for runs stored before C8. */
+  request?: (CreateRenderRequest & { width?: number; height?: number }) | null;
+}
+
+/** Contract C8: one row of `GET /renders?limit=N&before=<next_before>`, newest first. */
+export interface RenderRunSummary {
+  id: string;
+  status: string;
+  runtime_profile: string | null;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  cancelled_at: string | null;
+  requested_duration_seconds: number;
+  width: number;
+  height: number;
+  output_fps: number;
+  segment_count: number;
+  completed_segments: number;
+  prompt_excerpt: string;
+  input_image_artifact_id: string | null;
+  final_artifact_id: string | null;
+  error_code: string | null;
+}
+
+/** Contract C8: page of run summaries; pass `next_before` back as `before` for the next page. */
+export interface RenderRunList {
+  runs: RenderRunSummary[];
+  next_before: string | null;
 }
 
 async function jsonRequest<T>(
@@ -345,6 +375,10 @@ export const ltxApi = {
       { method: "POST", body: JSON.stringify(req) },
     ),
   getRender: (runId: string) => jsonRequest<RenderRun>(`/renders/${runId}`),
+  listRenders: (limit: number, before?: string | null) =>
+    jsonRequest<RenderRunList>(
+      `/renders?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`,
+    ),
   cancel: (runId: string) =>
     jsonRequest<void>(`/renders/${runId}/cancel`, { method: "POST" }),
   retrySegment: (runId: string, segmentIndex: number) =>
@@ -373,6 +407,11 @@ export const ltxApi = {
 
 export function artifactUrl(artifactId: string): string {
   return `${API_BASE}/artifacts/${artifactId}`;
+}
+
+/** Contract C8: the uploaded source image behind `input_image_artifact_id`. */
+export function inputImageUrl(artifactId: string): string {
+  return `${API_BASE}/input-images/${encodeURIComponent(artifactId)}`;
 }
 
 const HOST_BASE = "/api/v1";

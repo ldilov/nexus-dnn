@@ -21,6 +21,7 @@ export const c = {
   magma: "var(--tertiary, #ff8439)",
   magmaDim: "var(--tertiary-dim, #fd761a)",
   onMagma: "var(--on-tertiary, #471a00)",
+  magmaGlow: "var(--tertiary-glow, rgba(255, 132, 57, 0.35))",
   magmaWash: "color-mix(in oklab, var(--tertiary, #ff8439) 10%, transparent)",
   live: "var(--acid-green, #22c55e)",
   warn: "var(--warning, #f59e0b)",

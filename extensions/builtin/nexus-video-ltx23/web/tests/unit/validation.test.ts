@@ -34,7 +34,7 @@ describe("persist validation", () => {
       storageWith({
         durationSeconds: 9999,
         seed: -5,
-        knobs: { keyframeStrength: 2, stillSpanFrames: 1.5, eta: 3, sNoise: 0.5, keepResidentBlocks: 99 },
+        knobs: { keyframeStrength: 2, stillSpanFrames: 1.5, eta: 3, sNoise: 0.5, keepResidentBlocks: 99, keepResidentBlocksStage2: 99 },
       }),
     );
     expect(s.durationSeconds).toBe(10);
@@ -44,6 +44,7 @@ describe("persist validation", () => {
     expect(s.knobs.eta).toBe(1);
     expect(s.knobs.sNoise).toBe(0.5);
     expect(s.knobs.keepResidentBlocks).toBe(32);
+    expect(s.knobs.keepResidentBlocksStage2).toBe(-1);
     expect(STORAGE_KEY).toBeTruthy();
   });
 });
@@ -61,6 +62,7 @@ describe("buildLtx25Request defensive", () => {
         eta: 9,
         sNoise: -2,
         keepResidentBlocks: 500,
+        keepResidentBlocksStage2: 500,
       },
       overrides: [null as never],
     });
@@ -71,6 +73,7 @@ describe("buildLtx25Request defensive", () => {
     expect(a.eta).toBe(2);
     expect(a.s_noise).toBe(0);
     expect(a.keep_resident_blocks).toBe(48);
+    expect(a.keep_resident_blocks_stage2).toBe(48);
     expect(req.seed).toBe(0);
   });
 });

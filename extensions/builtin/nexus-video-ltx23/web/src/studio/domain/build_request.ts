@@ -1,11 +1,19 @@
 import type { AdvancedSettings, CreateRenderRequest } from "../../api";
+import { resolveFrame } from "./frame";
 import { clampDuration, deriveSegments } from "./length";
 import { computeOutputSpec } from "./output";
 import { clampKnobs, sanitizeOverrides } from "./sanitize";
 import { overridesToScenes } from "./timeline";
-import type { StudioState } from "./types";
+import type { FrameDims, StudioState } from "./types";
 
 export const LTX25_RUNTIME_PROFILE = "rtx50-ltx25-nvfp4";
+
+/** True for the short profile id and the host-stored full id (`nexus.video.ltx23.<id>`). */
+export function isLtx25Profile(id: string | null | undefined): boolean {
+  return typeof id === "string" && id.includes("ltx25");
+}
+
+export type Ltx25RenderRequest = CreateRenderRequest & FrameDims;
 
 function buildAdvanced(s: StudioState): AdvancedSettings {
   const k = clampKnobs(s.knobs as unknown as Record<string, unknown>);
@@ -18,6 +26,7 @@ function buildAdvanced(s: StudioState): AdvancedSettings {
     eta: k.eta,
     s_noise: k.sNoise,
     keep_resident_blocks: k.keepResidentBlocks,
+    keep_resident_blocks_stage2: k.keepResidentBlocksStage2,
     output_fps: computeOutputSpec(s).fps,
     upscale_engine: s.upscale ? "realesrgan" : "off",
     upscale_target: s.upscaleTarget,
@@ -26,18 +35,21 @@ function buildAdvanced(s: StudioState): AdvancedSettings {
   };
 }
 
-export function buildLtx25Request(s: StudioState): CreateRenderRequest {
+/** `source` resolves the "auto" aspect; without it auto falls back to 16:9. */
+export function buildLtx25Request(s: StudioState, source?: FrameDims | null): Ltx25RenderRequest {
+  const { width, height } = resolveFrame(s.aspect, s.tier, source);
   const { segmentCount } = deriveSegments(s.durationSeconds);
   const scenes = overridesToScenes(sanitizeOverrides(s.overrides), segmentCount);
-  const req: CreateRenderRequest = {
+  const req: Ltx25RenderRequest = {
     prompt: s.prompt,
     duration_seconds: clampDuration(s.durationSeconds),
     runtime_profile: LTX25_RUNTIME_PROFILE,
     quality_preset: "high",
+    width,
+    height,
     seed: Number.isInteger(s.seed) && s.seed >= 0 ? s.seed : 0,
     advanced: buildAdvanced(s),
   };
-  if (s.negativePrompt) req.negative_prompt = s.negativePrompt;
   if (scenes.length > 0) req.scenes = scenes;
   if (s.imageArtifactId) req.input_image_artifact_id = s.imageArtifactId;
   return req;

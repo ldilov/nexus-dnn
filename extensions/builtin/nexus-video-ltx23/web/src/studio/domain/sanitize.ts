@@ -1,5 +1,7 @@
+import { FRAME_ASPECTS, FRAME_TIERS } from "./frame";
 import { MAX_DURATION_S, MIN_DURATION_S } from "./length";
 import { DEFAULT_STUDIO_STATE } from "./profile_d";
+import { MAX_SEED, SEED_MODES } from "./seed";
 import type { Ltx25Knobs, SegmentOverride, StudioState } from "./types";
 
 type Rec = Record<string, unknown>;
@@ -8,6 +10,7 @@ const SAMPLERS = ["euler", "euler_ancestral"];
 const UPSCALE_TARGETS = ["1080p", "1440p", "2160p"];
 const SEAM_MODES = ["cut", "rife_bridge"];
 const OUTPUT_FPS = [48, 60];
+const ASPECT_CHOICES = ["auto", ...FRAME_ASPECTS];
 
 function inRange(v: unknown, lo: number, hi: number, integer = false): v is number {
   return typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi && (!integer || Number.isInteger(v));
@@ -42,6 +45,7 @@ export function sanitizeKnobs(raw: Rec): Ltx25Knobs {
     eta: num(raw.eta, 0, 2, d.eta),
     sNoise: num(raw.sNoise, 0, 2, d.sNoise),
     keepResidentBlocks: num(raw.keepResidentBlocks, -1, 48, d.keepResidentBlocks, true),
+    keepResidentBlocksStage2: num(raw.keepResidentBlocksStage2, -1, 48, d.keepResidentBlocksStage2, true),
   };
 }
 
@@ -55,7 +59,10 @@ export function sanitizeState(raw: Rec): StudioState {
     prompt: str(raw.prompt, d.prompt),
     negativePrompt: str(raw.negativePrompt, d.negativePrompt),
     durationSeconds: num(raw.durationSeconds, MIN_DURATION_S, MAX_DURATION_S, d.durationSeconds),
-    seed: num(raw.seed, 0, Number.MAX_SAFE_INTEGER, d.seed, true),
+    aspect: oneOf(raw.aspect, ASPECT_CHOICES, d.aspect),
+    tier: oneOf(raw.tier, FRAME_TIERS, d.tier),
+    seed: num(raw.seed, 0, MAX_SEED, d.seed, true),
+    seedMode: oneOf(raw.seedMode, SEED_MODES, d.seedMode),
     overrides: sanitizeOverrides(raw.overrides),
     rife: bool(raw.rife, d.rife),
     outputFps: oneOf(raw.outputFps, OUTPUT_FPS, d.outputFps),
@@ -84,5 +91,6 @@ export function clampKnobs(raw: Rec): Ltx25Knobs {
     eta: clamp(raw.eta, 0, 2, d.eta),
     sNoise: clamp(raw.sNoise, 0, 2, d.sNoise),
     keepResidentBlocks: clamp(raw.keepResidentBlocks, -1, 48, d.keepResidentBlocks, true),
+    keepResidentBlocksStage2: clamp(raw.keepResidentBlocksStage2, -1, 48, d.keepResidentBlocksStage2, true),
   };
 }

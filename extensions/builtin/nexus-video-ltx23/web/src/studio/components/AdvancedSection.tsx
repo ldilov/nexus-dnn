@@ -13,7 +13,7 @@ import * as css from "./advanced.css";
 import { KnobSlider } from "./KnobSlider";
 import { Icon, Segmented, Toggle } from "./primitives";
 
-type AdvancedFields = Pick<StudioState, "presetId" | "seed" | "negativePrompt" | "seamMode" | "colorLock" | "knobs">;
+type AdvancedFields = Pick<StudioState, "presetId" | "negativePrompt" | "seamMode" | "colorLock" | "knobs">;
 
 interface AdvancedSectionProps {
   value: AdvancedFields;
@@ -30,11 +30,19 @@ const SEAMS: readonly { value: SeamMode; label: string }[] = [
   { value: "rife_bridge", label: "RIFE bridge" },
 ];
 
-const MAX_SEED = 2 ** 31 - 1;
+const RECIPE_RESET: AdvancedFields = {
+  presetId: PROFILE_D_ID,
+  negativePrompt: DEFAULT_STUDIO_STATE.negativePrompt,
+  seamMode: DEFAULT_STUDIO_STATE.seamMode,
+  colorLock: DEFAULT_STUDIO_STATE.colorLock,
+  knobs: PROFILE_D_KNOBS,
+};
+
 const two = (v: number): string => v.toFixed(2);
 const blocks = (v: number): string => (v < 0 ? "all" : String(v));
 
-export function isProfileD(v: AdvancedFields): boolean {
+/** Every field Advanced owns still matches the recommended recipe (the inert negative prompt excluded). */
+export function isRecommendedRecipe(v: AdvancedFields): boolean {
   const knobKeys = Object.keys(PROFILE_D_KNOBS) as (keyof Ltx25Knobs)[];
   return (
     v.presetId === PROFILE_D_ID &&
@@ -46,69 +54,33 @@ export function isProfileD(v: AdvancedFields): boolean {
 
 export function AdvancedSection({ value, onChange }: AdvancedSectionProps): ReactElement {
   const regionId = useId();
-  const seedId = useId();
   const negId = useId();
+  const negHintId = useId();
   const [open, setOpen] = useState(false);
-  const pristine = isProfileD(value);
+  const pristine = isRecommendedRecipe(value);
   const knob = <K extends keyof Ltx25Knobs>(key: K, next: Ltx25Knobs[K]): void =>
     onChange({ knobs: { ...value.knobs, [key]: next } });
 
   return (
-    <section className={css.shell} aria-label="Advanced settings">
-      <button
-        type="button"
-        className={css.head}
-        aria-expanded={open}
-        aria-controls={regionId}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span className={s.stepIndex} aria-hidden="true">
-          05
-        </span>
-        <span className={css.headTitle}>Advanced</span>
-        <span className={s.chip}>
-          <span className={s.dot[pristine ? "ok" : "warn"]} aria-hidden="true" />
-          {pristine ? "profile D" : "modified"}
-        </span>
-        <Icon name={open ? "expand_less" : "expand_more"} />
-      </button>
+    <section className={css.shell} aria-labelledby={`${regionId}-h`}>
+      <h2 className={s.headingReset} id={`${regionId}-h`}>
+        <button type="button" className={css.head} aria-expanded={open} aria-controls={regionId} onClick={() => setOpen((v) => !v)}>
+          <span className={s.stepIndex} aria-hidden="true">
+            05
+          </span>
+          <span className={css.headTitle}>Advanced</span>
+          <span className={s.chip} title={`Preset ${PROFILE_D_ID} (profile D)`}>
+            <span className={s.dot[pristine ? "ok" : "idle"]} aria-hidden="true" />
+            {pristine ? "Recommended recipe" : "Custom"}
+          </span>
+          <Icon name={open ? "expand_less" : "expand_more"} />
+        </button>
+      </h2>
       <div id={regionId} className={css.body} hidden={!open}>
-        <div className={css.presetRow}>
-          <div className={s.field}>
-            <span className={s.label}>Preset</span>
-            <span className={`${s.mono} ${css.preset}`}>
-              <Icon name="lock" />
-              {PROFILE_D_ID}
-            </span>
-          </div>
-          <div className={s.field}>
-            <label className={s.label} htmlFor={seedId}>
-              Seed
-            </label>
-            <div className={s.row}>
-              <input
-                id={seedId}
-                className={`${s.monoInput} ${css.seed}`}
-                type="number"
-                min={0}
-                max={MAX_SEED}
-                value={value.seed}
-                onChange={(e) => {
-                  const next = Math.trunc(Number(e.target.value));
-                  if (e.target.value !== "" && Number.isFinite(next) && next >= 0 && next <= MAX_SEED) onChange({ seed: next });
-                }}
-              />
-              <button
-                type="button"
-                className={s.button.icon}
-                aria-label="Randomize seed"
-                onClick={() => onChange({ seed: Math.floor(Math.random() * MAX_SEED) })}
-              >
-                <Icon name="casino" />
-              </button>
-            </div>
-          </div>
-        </div>
+        <p className={s.hint}>
+          The recommended recipe (profile D, preset <span className={s.mono}>{PROFILE_D_ID}</span>) is validated for
+          smooth long shots on RTX 50. Changing these knobs can cause drift or visible seams.
+        </p>
         <div className={s.field}>
           <label className={s.label} htmlFor={negId}>
             Negative prompt
@@ -116,10 +88,15 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
           <input
             id={negId}
             className={s.input}
-            value={value.negativePrompt}
-            placeholder="Profile D runs at guidance 1.0 with no negative prompt"
-            onChange={(e) => onChange({ negativePrompt: e.target.value })}
+            value=""
+            disabled
+            placeholder="Off for this recipe"
+            aria-describedby={negHintId}
+            readOnly
           />
+          <p className={s.hint} id={negHintId}>
+            Not used: the recipe renders at guidance 1.0, where a negative prompt has no effect.
+          </p>
         </div>
         <div className={css.pair}>
           <div className={s.field}>
@@ -144,31 +121,19 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
           </div>
         </div>
         <div className={css.knobs}>
-          <KnobSlider label="Keyframe strength" value={value.knobs.keyframeStrength} min={0} max={1} step={0.05} profileValue={PROFILE_D_KNOBS.keyframeStrength} format={two} onChange={(v) => knob("keyframeStrength", v)} />
-          <KnobSlider label="Reference strength" value={value.knobs.referenceStrength} min={0} max={1} step={0.05} profileValue={PROFILE_D_KNOBS.referenceStrength} format={two} onChange={(v) => knob("referenceStrength", v)} />
-          <KnobSlider label="Still span frames" value={value.knobs.stillSpanFrames} min={0} max={16} step={1} profileValue={PROFILE_D_KNOBS.stillSpanFrames} onChange={(v) => knob("stillSpanFrames", v)} />
-          <KnobSlider label="Eta" value={value.knobs.eta} min={0} max={2} step={0.05} profileValue={PROFILE_D_KNOBS.eta} format={two} onChange={(v) => knob("eta", v)} />
-          <KnobSlider label="Noise scale" value={value.knobs.sNoise} min={0} max={2} step={0.05} profileValue={PROFILE_D_KNOBS.sNoise} format={two} onChange={(v) => knob("sNoise", v)} />
-          <KnobSlider label="Resident blocks" value={value.knobs.keepResidentBlocks} min={-1} max={48} step={1} profileValue={PROFILE_D_KNOBS.keepResidentBlocks} format={blocks} onChange={(v) => knob("keepResidentBlocks", v)} />
+          <KnobSlider label="Keyframe strength" hint="How firmly frame 0 holds the seed image. Lower lets the start drift." value={value.knobs.keyframeStrength} min={0} max={1} step={0.05} profileValue={PROFILE_D_KNOBS.keyframeStrength} format={two} onChange={(v) => knob("keyframeStrength", v)} />
+          <KnobSlider label="Reference strength" hint="Extra pull toward the seed image across the clip. Higher = steadier look, less motion." value={value.knobs.referenceStrength} min={0} max={1} step={0.05} profileValue={PROFILE_D_KNOBS.referenceStrength} format={two} onChange={(v) => knob("referenceStrength", v)} />
+          <KnobSlider label="Still span frames" hint="Leading frames conditioned toward a still. Higher = slower take-off." value={value.knobs.stillSpanFrames} min={0} max={16} step={1} profileValue={PROFILE_D_KNOBS.stillSpanFrames} onChange={(v) => knob("stillSpanFrames", v)} />
+          <KnobSlider label="Eta" hint="Fresh noise per ancestral step. Higher = livelier motion, more drift." value={value.knobs.eta} min={0} max={2} step={0.05} profileValue={PROFILE_D_KNOBS.eta} format={two} onChange={(v) => knob("eta", v)} />
+          <KnobSlider label="Noise scale" hint="Size of that injected noise. Above 1 adds grain and drift." value={value.knobs.sNoise} min={0} max={2} step={0.05} profileValue={PROFILE_D_KNOBS.sNoise} format={two} onChange={(v) => knob("sNoise", v)} />
+          <KnobSlider label="Resident blocks" hint="VRAM placement only; the output stays byte-identical." value={value.knobs.keepResidentBlocks} min={-1} max={48} step={1} profileValue={PROFILE_D_KNOBS.keepResidentBlocks} format={blocks} onChange={(v) => knob("keepResidentBlocks", v)} />
+          <KnobSlider label="GPU blocks · refine pass" hint="Fewer = less VRAM in the 1536×896 pass, slightly slower. -1 = same as above." value={value.knobs.keepResidentBlocksStage2} min={-1} max={48} step={1} profileValue={PROFILE_D_KNOBS.keepResidentBlocksStage2} format={blocks} onChange={(v) => knob("keepResidentBlocksStage2", v)} />
         </div>
         <div className={css.foot}>
-          <p className={s.hint}>Resident blocks change VRAM placement only; output stays byte-identical.</p>
-          <button
-            type="button"
-            className={s.button.ghost}
-            disabled={pristine && value.seed === DEFAULT_STUDIO_STATE.seed}
-            onClick={() =>
-              onChange({
-                presetId: PROFILE_D_ID,
-                knobs: PROFILE_D_KNOBS,
-                seed: DEFAULT_STUDIO_STATE.seed,
-                seamMode: DEFAULT_STUDIO_STATE.seamMode,
-                colorLock: DEFAULT_STUDIO_STATE.colorLock,
-              })
-            }
-          >
+          <p className={s.hint}>Reset restores every setting in this panel. Seed lives under Length and seed.</p>
+          <button type="button" className={s.button.ghost} aria-disabled={pristine} onClick={pristine ? undefined : () => onChange(RECIPE_RESET)}>
             <Icon name="restart_alt" />
-            Reset to profile D
+            Reset to recommended
           </button>
         </div>
       </div>

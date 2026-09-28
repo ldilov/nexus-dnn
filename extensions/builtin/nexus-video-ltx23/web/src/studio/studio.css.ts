@@ -15,7 +15,7 @@ export const root = style({
   fontFamily: font.ui,
   fontSize: "14px",
   lineHeight: 1.5,
-  overflowX: "hidden",
+  overflowX: "clip",
   "::before": {
     content: '""',
     position: "absolute",
@@ -62,7 +62,16 @@ export const composeColumn = style({ display: "flex", flexDirection: "column", g
 
 export const runColumn = style({
   minWidth: 0,
-  "@media": { [wide]: { position: "sticky", top: d[5] } },
+  "@media": {
+    [wide]: {
+      position: "sticky",
+      top: d[5],
+      maxHeight: `calc(100vh - 2 * ${d[5]})`,
+      overflowY: "auto",
+      overscrollBehavior: "contain",
+      borderRadius: r.container,
+    },
+  },
 });
 
 export const section = style({
@@ -166,7 +175,7 @@ const buttonBase = style({
   whiteSpace: "nowrap",
   selectors: {
     "&:focus-visible": { boxShadow: shadow.focus },
-    "&:disabled": { opacity: 0.45, cursor: "not-allowed" },
+    "&:disabled, &[aria-disabled='true']": { opacity: 0.45, cursor: "not-allowed" },
   },
 });
 
@@ -204,6 +213,18 @@ export const button = styleVariants({
       background: "transparent",
       color: c.textMuted,
       selectors: { "&:hover:not(:disabled)": { background: "rgba(255,255,255,0.04)", color: c.text } },
+    },
+  ],
+  write: [
+    buttonBase,
+    {
+      background: c.magma,
+      color: c.onMagma,
+      fontWeight: 600,
+      selectors: {
+        "&:hover:not(:disabled):not([aria-disabled='true'])": { boxShadow: `0 0 16px ${c.magmaGlow}` },
+        "&:focus-visible": { boxShadow: `0 0 0 2px ${c.surface}, 0 0 0 4px ${c.magma}` },
+      },
     },
   ],
   danger: [
@@ -297,6 +318,8 @@ export const bannerTone = styleVariants({
   error: { color: c.errorText },
   info: {},
 });
+
+export const headingReset = style({ margin: 0, fontWeight: 400 });
 
 export const srOnly = style({
   position: "absolute",

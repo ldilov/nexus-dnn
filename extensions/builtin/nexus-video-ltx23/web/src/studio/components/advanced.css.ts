@@ -73,6 +73,8 @@ export const knobValueDrift = style({ fontSize: "12.5px", color: c.magma });
 
 export const knobFoot = style({ fontSize: "10.5px", color: c.textMuted });
 
+export const knobHint = style({ fontSize: "11.5px", lineHeight: 1.4, color: c.textSoft });
+
 export const range = style({
   appearance: "none",
   width: "100%",

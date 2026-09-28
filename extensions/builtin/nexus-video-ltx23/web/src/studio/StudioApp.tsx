@@ -1,96 +1,174 @@
-import { type ReactElement, type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactElement, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AdvancedSection } from "./components/AdvancedSection";
-import { formatMinutesRange } from "./components/format";
+import { formatEstimate, formatTotal } from "./components/eta";
+import { FrameControls } from "./components/FrameSection";
 import { GenerateBar } from "./components/GenerateBar";
+import type { HistoryRow } from "./components/history_model";
 import { LengthSection } from "./components/LengthSection";
+import { LoadNoticeBanner } from "./components/LoadNoticeBanner";
 import { OutputSection } from "./components/OutputSection";
-import { type ProfileReadiness, useProfileReadiness } from "./components/ProfileReadiness";
+import { useProfileReadiness } from "./components/ProfileReadiness";
 import { PromptSection } from "./components/PromptSection";
+import { RecentRuns } from "./components/RecentRuns";
 import { RunPanel } from "./components/RunPanel";
+import { RunStatusStrip } from "./components/RunStatusStrip";
+import { SeedControl } from "./components/SeedControl";
 import { SourceImageCard } from "./components/SourceImageCard";
+import { readCachedPreview } from "./components/source_image_cache";
 import { StudioHeader } from "./components/StudioHeader";
+import { useNow } from "./components/useNow";
+import { useRunSignals } from "./components/useRunSignals";
+import { loadFailure, useRunSettingsLoader } from "./components/useRunSettingsLoader";
 import { useStudioRun } from "./components/useStudioRun";
+import { blockersFor, composePlan, resumeOffer, runEstimate, runtimeWarning } from "./compose_model";
 import {
+  type FrameDims,
   type StudioState,
   buildLtx25Request,
-  computeOutputSpec,
-  deriveSegments,
-  estimateRenderMinutes,
   loadStudioState,
   saveStudioState,
+  seedForSubmit,
 } from "./domain";
 import * as s from "./studio.css";
 
-function blockersFor(state: StudioState, readiness: ProfileReadiness, busy: boolean): string[] {
-  const out: string[] = [];
-  if (!state.imageArtifactId) out.push("Add a source frame");
-  if (!state.prompt.trim()) out.push("Write a prompt");
-  if (readiness.state === "missing") out.push("Install the runtime");
-  if (readiness.state === "installing") out.push("Runtime is installing");
-  if (busy) out.push("A render is in progress");
-  return out;
+const CLOCK_TICK_MS = 30_000;
+
+function cachedSourceDims(artifactId: string | null): FrameDims | null {
+  const preview = readCachedPreview(artifactId);
+  return preview ? { width: preview.width, height: preview.height } : null;
 }
 
 /** LTX-2.5 long image-to-video studio: compose on the left, monitor the chained render on the right. */
 export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElement {
   const [state, setState] = useState<StudioState>(() => loadStudioState());
+  const [sourceDims, setSourceDims] = useState<FrameDims | null>(() => cachedSourceDims(state.imageArtifactId));
   const readiness = useProfileReadiness();
   const studioRun = useStudioRun();
+  const signals = useRunSignals(studioRun.run, studioRun.current?.prompt || "LTX-2.5 render");
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const now = useNow(true, CLOCK_TICK_MS);
 
   useEffect(() => saveStudioState(state), [state]);
   const patch = useCallback((next: Partial<StudioState>) => setState((prev) => ({ ...prev, ...next })), []);
+  const applyLoaded = useCallback((next: StudioState, dims: FrameDims | null) => {
+    setState(next);
+    setSourceDims(dims);
+  }, []);
+  const loader = useRunSettingsLoader(studioRun.run, state, sourceDims, applyLoaded);
+  const { attach } = studioRun;
+  const { request: requestLoad } = loader;
+  const openRun = useCallback(
+    (row: HistoryRow) => {
+      attach(row.id);
+      if (!row.legacy) requestLoad(row.id);
+    },
+    [attach, requestLoad],
+  );
+  const monitored = studioRun.run;
+  const loadMonitored = monitored && !loadFailure(monitored) ? () => requestLoad(monitored.id) : undefined;
 
-  const plan = deriveSegments(state.durationSeconds);
-  const eta = estimateRenderMinutes(plan.segmentCount, { rife: state.rife, upscale: state.upscale });
-  const spec = computeOutputSpec(state);
-  const blockers = blockersFor(state, readiness, studioRun.busy);
-  const segmentMs = plan.segmentCount > 0 ? (((eta.low + eta.high) / 2) * 60_000) / plan.segmentCount : 0;
-  const summary = [
-    `${plan.segmentCount} seg`,
-    `${plan.actualSeconds.toFixed(1)} s`,
-    `${spec.width}×${spec.height} @ ${spec.fps} fps`,
-    `≈ ${formatMinutesRange(eta.low, eta.high)}`,
-  ].join(" · ");
+  const compose = composePlan(state, sourceDims);
+  const blockers = blockersFor(state, readiness.state, studioRun.busy);
+  const offer = resumeOffer(studioRun.run, studioRun.busy, readiness.state, studioRun.resumingIndex);
+  const estimate = studioRun.run
+    ? runEstimate(studioRun.run, studioRun.current)
+    : { segmentMs: compose.segmentMs, finishingMs: compose.finishingMs };
 
-  const generate = useCallback(() => {
+  const focusMonitor = useCallback((scroll: boolean) => {
+    const heading = headingRef.current;
+    if (!heading) return;
+    heading.focus({ preventScroll: true });
+    if (scroll) heading.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, []);
+
+  const generate = useCallback(async () => {
     if (blockers.length > 0 || studioRun.submitting) return;
-    void studioRun.submit(buildLtx25Request(state));
-  }, [blockers.length, state, studioRun]);
+    const seed = seedForSubmit(state);
+    if (seed !== state.seed) patch({ seed });
+    const { frame, spec, plan } = compose;
+    const ok = await studioRun.submit(buildLtx25Request({ ...state, seed }, sourceDims), {
+      prompt: state.prompt,
+      seconds: plan.actualSeconds,
+      frame: { width: frame.width, height: frame.height },
+      output: { width: spec.width, height: spec.height, fps: spec.fps },
+      seed,
+      thumbSource: readCachedPreview(state.imageArtifactId)?.dataUrl ?? null,
+    });
+    if (ok) focusMonitor(false);
+  }, [blockers.length, compose, focusMonitor, patch, sourceDims, state, studioRun]);
+
+  const resume = useCallback(() => {
+    if (!offer || offer.pending || offer.blocked) return;
+    void studioRun.resume(offer.index).then(() => focusMonitor(false));
+  }, [focusMonitor, offer, studioRun]);
 
   return (
     <div className={s.root}>
       <StudioHeader readiness={readiness} viewSwitch={viewSwitch} />
+      <RunStatusStrip run={studioRun.run} estimate={estimate} onView={() => focusMonitor(true)} />
       <div className={s.layout}>
         <div className={s.composeColumn}>
+          {loader.notice ? (
+            <LoadNoticeBanner notice={loader.notice} onUndo={loader.undo} onDismiss={loader.dismiss} />
+          ) : null}
           <SourceImageCard
             artifactId={state.imageArtifactId}
-            onChange={(imageArtifactId) => patch({ imageArtifactId })}
-          />
+            frame={compose.frame}
+            onChange={(imageArtifactId, dims) => {
+              setSourceDims(dims);
+              patch({ imageArtifactId });
+            }}
+            onDims={setSourceDims}
+          >
+            <FrameControls frame={compose.frame} source={sourceDims} onChange={patch} />
+          </SourceImageCard>
           <PromptSection
             prompt={state.prompt}
             overrides={state.overrides}
-            segmentCount={plan.segmentCount}
+            segmentCount={compose.plan.segmentCount}
             onPrompt={(prompt) => patch({ prompt })}
             onOverrides={(overrides) => patch({ overrides })}
-            onSubmitShortcut={generate}
+            onSubmitShortcut={offer ? resume : () => void generate()}
           />
           <LengthSection
             durationSeconds={state.durationSeconds}
-            rife={state.rife}
-            upscale={state.upscale}
+            phases={compose.phases}
+            now={now}
             onDuration={(durationSeconds) => patch({ durationSeconds })}
+          >
+            <SeedControl value={state} onChange={patch} />
+          </LengthSection>
+          <OutputSection
+            value={state}
+            frame={compose.frame}
+            segmentCount={compose.plan.segmentCount}
+            eta={formatTotal(compose.eta, compose.phases.finishing)}
+            onChange={patch}
           />
-          <OutputSection value={state} onChange={patch} />
           <AdvancedSection value={state} onChange={patch} />
           <GenerateBar
-            summary={summary}
+            summary={compose.summary}
+            eta={formatEstimate(compose.eta, now, compose.phases.finishing)}
             blockers={blockers}
+            warning={runtimeWarning(readiness.state, readiness.summary?.status_message)}
             submitting={studioRun.submitting}
-            onGenerate={generate}
+            resume={offer}
+            onGenerate={() => void generate()}
+            onResume={resume}
           />
         </div>
         <div className={s.runColumn}>
-          <RunPanel studioRun={studioRun} plannedSegments={plan.segmentCount} estimatedSegmentMs={segmentMs} />
+          <RunPanel
+            studioRun={studioRun}
+            plannedSegments={compose.plan.segmentCount}
+            estimate={estimate}
+            signals={signals}
+            headingRef={headingRef}
+            onFocusMonitor={() => focusMonitor(false)}
+            onReuseSeed={(seed) => patch({ seed, seedMode: "keep" })}
+            onLoadSettings={loadMonitored}
+          />
+          <RecentRuns studioRun={studioRun} onOpen={openRun} />
         </div>
       </div>
     </div>

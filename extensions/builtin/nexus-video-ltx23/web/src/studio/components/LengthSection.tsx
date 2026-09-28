@@ -1,36 +1,40 @@
-import { type ReactElement, useEffect, useId, useState } from "react";
+import { type ReactElement, type ReactNode, useEffect, useId, useState } from "react";
 import {
   FRAMES_PER_SEGMENT,
   LENGTH_PRESETS_S,
   MAX_DURATION_S,
   MIN_DURATION_S,
+  type RenderPhases,
   clampDuration,
   deriveSegments,
-  estimateRenderMinutes,
 } from "../domain";
 import * as s from "../studio.css";
-import { formatMinutes, formatMinutesRange } from "./format";
+import { formatDuration, formatEstimate, midMinutes } from "./eta";
 import * as css from "./length.css";
 import { Banner, Section, Segmented } from "./primitives";
 
 const LONG_RENDER_MINUTES = 45;
+const BEYOND_SCOPE_S = 60;
 const SEGMENT_STEP = 5;
 
 interface LengthSectionProps {
   durationSeconds: number;
-  rife: boolean;
-  upscale: boolean;
+  phases: RenderPhases;
+  now: number;
   onDuration: (next: number) => void;
+  children?: ReactNode;
 }
 
-export function LengthSection({ durationSeconds, rife, upscale, onDuration }: LengthSectionProps): ReactElement {
+export function LengthSection({ durationSeconds, phases, now, onDuration, children }: LengthSectionProps): ReactElement {
+  const eta = phases.total;
   const customId = useId();
   const [draft, setDraft] = useState(String(durationSeconds));
   useEffect(() => setDraft(String(durationSeconds)), [durationSeconds]);
 
   const plan = deriveSegments(durationSeconds);
-  const eta = estimateRenderMinutes(plan.segmentCount, { rife, upscale });
   const preset = LENGTH_PRESETS_S.includes(durationSeconds) ? durationSeconds : null;
+  const perSegment = plan.segmentCount > 0 ? midMinutes(phases.segments) / plan.segmentCount : 0;
+  const rounded = Math.abs(plan.actualSeconds - durationSeconds) >= 1;
   const commit = (): void => {
     const value = Number(draft);
     const next = Number.isFinite(value) && draft.trim() !== "" ? clampDuration(Math.round(value)) : durationSeconds;
@@ -39,7 +43,7 @@ export function LengthSection({ durationSeconds, rife, upscale, onDuration }: Le
   };
 
   return (
-    <Section index="03" title="Length">
+    <Section index="03" title="Length and seed">
       <div className={css.controls}>
         <Segmented
           label="Length preset"
@@ -69,19 +73,32 @@ export function LengthSection({ durationSeconds, rife, upscale, onDuration }: Le
           <span className={css.unit}>s</span>
         </div>
       </div>
+      {rounded ? (
+        <p className={css.rounded}>
+          {`Rounded up to ${plan.actualSeconds.toFixed(1)} s: ${plan.segmentCount} whole segment${plan.segmentCount === 1 ? "" : "s"} of ${FRAMES_PER_SEGMENT} frames.`}
+        </p>
+      ) : null}
       <dl className={css.readout}>
         <Stat term="segments" value={String(plan.segmentCount)} />
         <Stat term="frames" value={`${plan.segmentCount}×${FRAMES_PER_SEGMENT}`} />
         <Stat term="actual length" value={`${plan.actualSeconds.toFixed(2)} s`} />
-        <Stat term="est. render" value={formatMinutesRange(eta.low, eta.high)} strong />
+        <Stat term="est. render" value={`≈ ${formatDuration(midMinutes(eta))}`} strong />
+        {phases.finishing.high > 0 ? (
+          <Stat term="of which finishing" value={`≈ ${formatDuration(midMinutes(phases.finishing))}`} />
+        ) : null}
       </dl>
       {eta.high >= LONG_RENDER_MINUTES ? (
         <Banner tone="warn" icon="schedule">
-          <strong>Long render: up to {formatMinutes(eta.high)}.</strong> Each segment takes roughly 7–8 minutes
-          on the GPU. The run continues on the host if you leave this page, and you can cancel between
-          segments.
+          <strong>
+            {durationSeconds > BEYOND_SCOPE_S ? "Beyond the validated 60 s: " : "Long render: "}
+            {formatEstimate(eta, now, phases.finishing)}.
+          </strong>{" "}
+          Each segment takes about {formatDuration(perSegment)} on this frame
+          {phases.finishing.high > 0 ? "; RIFE and upscale then run once over the stitched video" : ""}. The run
+          continues on the host if you leave this page. Cancel any time; finished segments are kept.
         </Banner>
       ) : null}
+      {children}
     </Section>
   );
 }
