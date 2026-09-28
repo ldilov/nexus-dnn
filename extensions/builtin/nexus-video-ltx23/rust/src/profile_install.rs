@@ -354,6 +354,12 @@ fn profile_repo(profile: &str) -> Option<&'static str> {
         // LTX-Video 0.9.7 is a SEPARATE model line — its GGUF repo
         // ships the transformer quant ladder AND its companion VAE
         "rtx50-ltxv097-gguf" => Some("wsbagnsv1/ltxv-13b-0.9.7-dev-GGUF"),
+        // LTX-2.5 uses the upstream `ltx_core` split pack, NOT the dg845
+        // diffusers tree. This is the PRIMARY repo only; the profile is a
+        // `PROFILE_MULTI_REPO` case in the worker (the Ingredients IC-LoRA
+        // lives in its own gated repo), so `dest_for` on this repo does not
+        // by itself mean the profile is fully installed.
+        "rtx50-ltx25-nvfp4" => Some("Lightricks/LTX-2.5"),
         _ => None,
     }
 }

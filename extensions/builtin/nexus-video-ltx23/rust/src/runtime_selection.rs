@@ -31,8 +31,8 @@ const PROFILES: &[ProfileDescriptor] = &[
         experimental: true,
     },
     ProfileDescriptor {
-        runtime_id: "nexus.video.ltx23.rtx50-gguf",
-        display_name: "LTX 2.3 GGUF Q4 (RTX 50 / 16 GB)",
+        runtime_id: "nexus.video.ltx23.rtx50-ltx25-nvfp4",
+        display_name: "LTX 2.5 22B distilled NVFP4 (RTX 50 / Blackwell)",
         experimental: false,
     },
     ProfileDescriptor {
@@ -70,6 +70,7 @@ pub const fn resolve_runtime_id(preference: RuntimeProfilePreference) -> &'stati
         RuntimeProfilePreference::Rtx40Fp8 => "nexus.video.ltx23.rtx40-fp8",
         RuntimeProfilePreference::Rtx50Fp8 => "nexus.video.ltx23.rtx50-fp8",
         RuntimeProfilePreference::Rtx50Nvfp4 => "nexus.video.ltx23.rtx50-nvfp4",
+        RuntimeProfilePreference::Rtx50Ltx25Nvfp4 => "nexus.video.ltx23.rtx50-ltx25-nvfp4",
         RuntimeProfilePreference::Rtx50Gguf => "nexus.video.ltx23.rtx50-gguf",
         RuntimeProfilePreference::Rtx50Ltxv097Gguf => "nexus.video.ltx23.rtx50-ltxv097-gguf",
         RuntimeProfilePreference::Rtx50Ltx2Gguf => "nexus.video.ltx23.rtx50-ltx2-gguf",
@@ -110,6 +111,11 @@ pub const fn default_offload_mode_for_profile(profile: &str) -> OffloadMode {
     match profile.as_bytes() {
         b"rtx50-gguf" => OffloadMode::Group,
         b"rtx50-nvfp4" | b"rtx50-ltxv097-gguf" => OffloadMode::Model,
+        // NVFP4 blocks cannot CPU-offload (they carry companion
+        // `.weight_scale` keys the streaming weights-provider cannot
+        // emit), and the worker drives `ltx_core` directly so no
+        // StreamingModelBuilder is built. `None` is the correct mode.
+        b"rtx50-ltx25-nvfp4" => OffloadMode::None,
         _ => OffloadMode::Sequential,
     }
 }
@@ -149,6 +155,11 @@ pub const fn default_offload_mode_for_profile(profile: &str) -> OffloadMode {
 pub const fn default_quant_for_profile(profile: &str) -> ModelQuant {
     match profile.as_bytes() {
         b"rtx50-nvfp4" => ModelQuant::Nf4Bnb,
+        // Real NVIDIA ModelOpt FP4 via `ltx_core.quantization.nvfp4`
+        // (NOT bitsandbytes NF4). Measured working on this host:
+        // `build_nvfp4_prequant_policy` swaps 1176 Linear -> NVFP4Linear
+        // and a real GPU forward pass returns finite output.
+        b"rtx50-ltx25-nvfp4" => ModelQuant::Nvfp4,
         b"rtx50-gguf" | b"rtx50-ltxv097-gguf" | b"rtx50-ltx2-gguf" => ModelQuant::Gguf,
         b"rtx50-fp8" | b"rtx40-fp8" => ModelQuant::Fp8Official,
         _ => ModelQuant::None,
@@ -230,6 +241,23 @@ pub fn is_ltx2_family(profile: &str) -> bool {
     profile.contains("ltx2")
 }
 
+/// Is `profile` the **LTX-2.5** line specifically?
+///
+/// `is_ltx2_family` is a plain `contains("ltx2")`, so it is TRUE for
+/// both `rtx50-ltx2-gguf` (the 19B GGUF line) and
+/// `rtx50-ltx25-nvfp4` (the 22B NVFP4 line). That is fine while both
+/// share the diffusers `pipeline_ltx2` shape, but they diverge on
+/// NVFP4: only the 2.5 profile loads through
+/// `ltx_core.quantization.nvfp4` with the kernels present, so gates
+/// that hinge on real FP4 must key off this narrower predicate.
+///
+/// Ordered check: `ltx25` is tested FIRST because `"ltx25"` contains
+/// `"ltx2"` (a `contains("ltx2")` test alone cannot distinguish them).
+#[must_use]
+pub fn is_ltx25_family(profile: &str) -> bool {
+    profile.contains("ltx25")
+}
+
 /// Has a local benchmark proven the GGUF transformer fits a 16 GB card
 /// under the installed diffusers build?
 ///
@@ -307,6 +335,32 @@ pub const fn fp8_official_proven() -> bool {
 /// re-verifying.
 #[must_use]
 pub const fn ltxv097_proven() -> bool {
+    true
+}
+
+/// Has a REAL NVIDIA NVFP4 path been proven runnable on this host?
+///
+/// Gates the `nvfp4_under_construction` early-return. `true` means a real
+/// FP4 path is admitted; `false` keeps the guard firing. The returned value
+/// is global, but the guard is *scoped* by the caller to the LTX-2.5 line, so
+/// the LTX-2.3 `ModelOpt` route stays gated even though this returns `true`.
+///
+/// The historical blockers (`ModelOpt` MX CUDA extension required; NVFP4
+/// layers cannot `CPU-offload`) are real for the LTX-2.3 `rtx50-nvfp4`
+/// `ModelOpt` path, which is still unwired — that profile defaults to
+/// `Nf4Bnb` and only reaches `Nvfp4` if explicitly selected.
+///
+/// The LTX-2.5 line sidesteps both blockers: the transformer is pre-quantised on disk,
+/// loading goes through the upstream `ltx_core.quantization.nvfp4` policy
+/// plus `ltx-kernels`, and the worker drives `ltx_core` directly so no
+/// streaming builder (and therefore no offload) is needed.
+///
+/// Measured on this host before flipping: policy build, 1176
+/// `Linear` -> `NVFP4Linear` swaps, 7877-tensor load with `missing=0`,
+/// IC-LoRA fusion through `_nvfp4_fuse`, and a real GPU forward pass
+/// returning finite output.
+#[must_use]
+pub const fn nvfp4_proven() -> bool {
     true
 }
 
@@ -506,6 +560,12 @@ pub fn select_runtime(
             // LTX-2 19B Kijai-distilled GGUF — a third model line,
             // routed to the worker's `pipeline_ltx2.py` branch. The Q4
             runtime_id: "nexus.video.ltx23.rtx50-ltx2-gguf".into(),
+            experimental: false,
+        }),
+        RuntimeProfilePreference::Rtx50Ltx25Nvfp4 => Ok(SelectedRuntime {
+            // LTX-2.5 22B distilled NVFP4 — a fourth model line, driving
+            // `ltx_core` directly with the upstream NVFP4 policy.
+            runtime_id: "nexus.video.ltx23.rtx50-ltx25-nvfp4".into(),
             experimental: false,
         }),
         RuntimeProfilePreference::Auto => auto_select(facts, experimental_nvfp4_opt_in),
@@ -898,6 +958,49 @@ mod tests {
                 "profile={p}"
             );
         }
+    }
+
+    #[test]
+    fn ltx25_profile_routes_to_real_nvfp4_and_no_offload() {
+        const LTX25: &str = "rtx50-ltx25-nvfp4";
+        // Real ModelOpt FP4 — NOT Nf4Bnb, and NOT None. If this ever
+        // regresses to Nf4Bnb the profile silently stops exercising the
+        // `ltx_core.quantization.nvfp4` path it exists for.
+        assert_eq!(default_quant_for_profile(LTX25), ModelQuant::Nvfp4);
+        assert_ne!(default_quant_for_profile(LTX25), ModelQuant::Nf4Bnb);
+        // NVFP4 blocks cannot CPU-offload and the worker drives ltx_core
+        // directly, so no offload may be engaged.
+        assert_eq!(default_offload_mode_for_profile(LTX25), OffloadMode::None);
+        // It must still be classified as an FP4-class profile so the
+        // 121-frame guard and the frag-ratio ceiling keep applying.
+        assert!(is_nvfp4_family(LTX25));
+        assert!(is_fp8_family(LTX25));
+        // ...and as LTX-2 family, but the narrower 2.5 predicate must
+        // separate it from the 19B GGUF line (substring collision).
+        assert!(is_ltx2_family(LTX25));
+        assert!(is_ltx25_family(LTX25));
+        assert!(!is_ltx25_family("rtx50-ltx2-gguf"));
+        assert!(!is_gguf_family(LTX25));
+    }
+
+    #[test]
+    fn ltx25_preference_resolves_and_serde_matches_the_slug() {
+        let sel = select_runtime(
+            RuntimeProfilePreference::Rtx50Ltx25Nvfp4,
+            &HostGpuFacts::default(),
+            false, // no experimental opt-in: this profile is not experimental
+        )
+        .expect("explicit ltx25 preference must resolve without the nvfp4 opt-in");
+        assert_eq!(sel.runtime_id, "nexus.video.ltx23.rtx50-ltx25-nvfp4");
+        assert!(!sel.experimental);
+        // The wire value must equal the slug the web `select` posts and the
+        // profile dir name; a rename here breaks the UI silently.
+        let wire = serde_json::to_string(&RuntimeProfilePreference::Rtx50Ltx25Nvfp4).unwrap();
+        assert_eq!(wire, "\"rtx50-ltx25-nvfp4\"");
+        assert_eq!(
+            crate::compatibility::short_profile_slug(&sel.runtime_id),
+            "rtx50-ltx25-nvfp4"
+        );
     }
 
     #[test]

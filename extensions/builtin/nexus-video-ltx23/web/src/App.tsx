@@ -376,10 +376,13 @@ function FormPanel({
             }
           >
             <option value="auto">Auto (recommended)</option>
-            <option value="rtx40-fp8">RTX 40 FP8</option>
-            <option value="rtx50-fp8">RTX 50 FP8 (Blackwell)</option>
-            <option value="rtx50-nvfp4">RTX 50 NVFP4 (experimental)</option>
-          </select>
+                        <option value="rtx40-fp8">RTX 40 FP8</option>
+                        <option value="rtx50-fp8">RTX 50 FP8 (Blackwell)</option>
+                        <option value="rtx50-ltx25-nvfp4">
+                          RTX 50 LTX-2.5 NVFP4 (Blackwell)
+                        </option>
+                        <option value="rtx50-nvfp4">RTX 50 NVFP4 (experimental)</option>
+                      </select>
         </div>
         <div className={s.fieldRow}>
           <label className={s.label} htmlFor="ltx-quality">

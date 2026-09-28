@@ -231,7 +231,7 @@ components:
       description: Runtime profile id; `auto` and `fake` reject with 400.
       schema:
         type: string
-        enum: [rtx40-fp8, rtx50-fp8, rtx50-nvfp4]
+        enum: [rtx40-fp8, rtx50-fp8, rtx50-ltx25-nvfp4, rtx50-nvfp4]
 
   schemas:
     Ltx23CreateRenderRequest:
@@ -275,7 +275,7 @@ components:
         duration_seconds: { type: number, minimum: 1, maximum: 300 }
         runtime_profile:
           type: string
-          enum: [auto, rtx50-nvfp4, rtx50-fp8, rtx40-fp8]
+          enum: [auto, rtx50-ltx25-nvfp4, rtx50-nvfp4, rtx50-fp8, rtx40-fp8]
         quality_preset:
           type: string
           enum: [draft, balanced_16gb, quality_16gb, high]
@@ -437,7 +437,7 @@ components:
       properties:
         profile:
           type: string
-          description: Runtime profile id (e.g. `rtx40-fp8`, `rtx50-fp8`, `rtx50-nvfp4`).
+          description: Runtime profile id (e.g. `rtx40-fp8`, `rtx50-fp8`, `rtx50-ltx25-nvfp4`, `rtx50-nvfp4`).
         installed:
           type: boolean
           description: True when the host has observed `<dest>/.nexus-install-complete`.

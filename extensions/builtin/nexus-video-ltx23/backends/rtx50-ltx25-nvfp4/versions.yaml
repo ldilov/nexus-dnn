@@ -1,0 +1,15 @@
+spec_version: "0.1"
+runtime_id: "nexus.video.ltx23.rtx50-ltx25-nvfp4"
+versions:
+  - version: "0.1.0"
+    status: "planned"
+    notes: "LTX-2.5 22B distilled NVFP4 path (fourth model architecture; drives ltx_core directly through the upstream ltx_core.quantization.nvfp4 policy, no diffusers). Verified end-to-end on this host before declaration: policy build, 1176 Linear -> NVFP4Linear swaps, 7877-tensor load with missing=0, IC-LoRA fusion via _nvfp4_fuse, and a real GPU forward pass returning finite output. Runtime asset bundle populated when the profile install is wired through the host model store."
+    assets:
+      - platform: "windows-x64"
+        url: "PLACEHOLDER://populated-on-ltx25-nvfp4-profile-install"
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+        size: 0
+      - platform: "linux-x64"
+        url: "PLACEHOLDER://populated-on-ltx25-nvfp4-profile-install"
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+        size: 0

@@ -2,6 +2,7 @@ export const API_BASE = "/api/v1/extensions/nexus.video.ltx23";
 
 export type RuntimeProfilePreference =
   | "auto"
+  | "rtx50-ltx25-nvfp4"
   | "rtx50-nvfp4"
   | "rtx50-fp8"
   | "rtx40-fp8";

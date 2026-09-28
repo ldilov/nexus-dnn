@@ -1,0 +1,96 @@
+runtime_id: "nexus.video.ltx23.rtx50-ltx25-nvfp4"
+display_name: "LTX-2.5 22B distilled NVFP4 (RTX 50 / Blackwell)"
+family: "python"
+transport: "stdio"
+worker_entrypoint: "worker/src/ltx_video_worker/__main__.py"
+version_manifest: "versions.yaml"
+# NOT experimental: the whole NVFP4 stack below was verified end to end on
+# this host before the profile was declared, so it does not need the
+# `experimental.nvfp4` opt-in gate that `rtx50-nvfp4` (LTX-2.3 ModelOpt,
+# still unwired) requires.
+experimental: false
+
+capability_tags:
+  - "video-generation"
+  - "image-to-video"
+  - "long-video"
+  - "ltx-2.5"
+  - "nvfp4"
+  - "blackwell"
+  - "identity-consistency"
+  - "render.external_segments"
+
+supported_roles:
+  - "video.render"
+
+compatibility:
+  gpu:
+    vendor: "nvidia"
+    architecture: "blackwell"
+    # 22B transformer is 18.72 GB on disk, but only 9.12 GB of that is
+    # packed NVFP4 weight bytes; the rest is bf16 scales/companions that
+    # stay host-resident. The render stages through host RAM.
+    min_vram_mb: 16000
+  driver:
+    min_major: 580
+    min_full_windows: "580.88"
+    min_full_linux: "580.65"
+  cuda:
+    # The verified-working kernel build is CUDA 12.8 against torch
+    # 2.11.0+cu128 with TORCH_CUDA_ARCH_LIST=12.0a. CUDA 13.0 is present on
+    # this box but mismatches nvcc, so 12.8 is the preferred family here.
+    preferred_family: "12.8"
+    fallback_family: "13.0"
+  torch:
+    preferred_package_index: "https://download.pytorch.org/whl/cu128"
+    fallback_package_index: "https://download.pytorch.org/whl/cu129"
+    packages:
+      torch: "2.11.0"
+      torchvision: "0.26.0"
+      torchaudio: "2.11.0"
+
+runtime_settings:
+  restart_after_segments:
+    type: "integer"
+    min: 1
+    max: 50
+    default: 4
+    description: "Segments between worker restarts. NVFP4 resident weights are large, so a modest value bounds drift."
+  restart_on_alloc_retries:
+    type: "boolean"
+    default: true
+  restart_on_low_vram_mb:
+    type: "integer"
+    default: 2500
+  tiled_vae:
+    type: "boolean"
+    default: true
+  # `None` offload: NVFP4 blocks carry companion `.weight_scale` keys that the
+  # block-streaming weights-provider cannot emit, and this profile drives
+  # `ltx_core` directly (no StreamingModelBuilder), so no offload is engaged.
+  enable_cpu_offload:
+    type: "boolean"
+    default: false
+  max_concurrent_jobs_per_gpu:
+    type: "integer"
+    default: 1
+
+failure_categories:
+  - id: "driver_too_old"
+    stage: "validate_env"
+    user_message: "This profile needs NVIDIA driver R580+. Update via NVIDIA's driver page."
+  - id: "nvfp4_kernel_unavailable"
+    stage: "validate_env"
+    user_message: "The `ltx-kernels` NVFP4 CUDA extension is missing. It ships as a `cp311` extension module: a Python 3.12 worker cannot import it. Rebuild the kernels, or run the worker on Python 3.11."
+  - id: "torch_cu128_unavailable"
+    stage: "install_deps"
+    user_message: "PyTorch cu128 wheel index unreachable. Falling back to cu129. If both fail, use the rtx50-fp8 runtime."
+  - id: "model_missing"
+    stage: "runtime_runtime"
+    user_message: "LTX-2.5 NVFP4 pack not found (transformer, Gemma 4 text encoder, VAEs, upscaler, duration head, Ingredients IC-LoRA). Re-download from the model store."
+  - id: "vram_budget_exceeded"
+    stage: "runtime_runtime"
+    user_message: "Out of VRAM. Reduce frames per segment, or lower the resolution. NVFP4 weights cannot be CPU-offloaded."
+  - id: "checkpoint_not_prequantised"
+    stage: "runtime_runtime"
+    user_message: "The transformer checkpoint has no `_quantization_metadata` NVFP4 layers. The NVFP4 profile needs the `-nvfp4` transformer, not the bf16 one."

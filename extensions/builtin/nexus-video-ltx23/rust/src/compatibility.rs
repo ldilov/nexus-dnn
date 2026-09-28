@@ -34,8 +34,8 @@
 use crate::errors::{ExtensionError, Result};
 use crate::runtime_selection::{
     default_offload_mode_for_profile, default_quant_for_profile, fp8_official_proven,
-    gguf_diffusers_fit_proven, is_fp8_family, is_gguf_family, is_ltxv097_family, is_nvfp4_family,
-    ltxv097_proven,
+    gguf_diffusers_fit_proven, is_fp8_family, is_gguf_family, is_ltx25_family, is_ltxv097_family,
+    is_nvfp4_family, ltxv097_proven, nvfp4_proven,
 };
 use crate::schemas::{AdvancedSettings, ModelQuant, OffloadMode};
 
@@ -103,7 +103,15 @@ pub fn check_known_incompatibilities(
 ) -> Result<()> {
     let short = short_profile_slug(runtime_profile_full);
 
-    if matches!(effective_quant(advanced, short), ModelQuant::Nvfp4) {
+    // The NVFP4-under-construction guard is scoped to the LTX-2.5 line,
+    // which is the only profile that actually reaches real FP4 (via
+    // `ltx_core.quantization.nvfp4` + ltx-kernels, pre-quantised on disk,
+    // no offload). The older LTX-2.3 ModelOpt route still is not wired, so
+    // an explicit `nvfp4` request on those profiles must keep failing.
+    // Keeping the guard keyed to the family (not a global flag) is what
+    // lets both coexist.
+    let quant = effective_quant(advanced, short);
+    if matches!(quant, ModelQuant::Nvfp4) && !(is_ltx25_family(short) && nvfp4_proven()) {
         return Err(ExtensionError::InvalidRequest(
             "quantization='nvfp4' (real NVIDIA ModelOpt FP4) is under \
              construction and not yet runnable on this host (NVFP4 \
@@ -264,6 +272,34 @@ mod tests {
         // It is rejected regardless of profile too.
         let adv = advanced(OffloadMode::Model, ModelQuant::Nvfp4, None);
         assert!(check_known_incompatibilities(FAKE, &adv, 97).is_err());
+    }
+
+    #[test]
+    fn ltx25_nvfp4_is_admitted_while_ltx23_nvfp4_stays_gated() {
+        const LTX25: &str = "nexus.video.ltx23.rtx50-ltx25-nvfp4";
+        let adv = advanced(OffloadMode::Auto, ModelQuant::Nvfp4, None);
+        // LTX-2.5 is the proven real-FP4 line: must pass the guard.
+        check_known_incompatibilities(LTX25, &adv, 97)
+            .expect("ltx25 nvfp4 must be admitted (measured working on this host)");
+        // The LTX-2.3 ModelOpt route is unchanged: still rejected, so the
+        // new profile does not silently re-enable the old path.
+        assert!(
+            check_known_incompatibilities(NVFP4, &adv, 97).is_err(),
+            "rtx50-nvfp4 (LTX-2.3 ModelOpt) must stay under construction"
+        );
+    }
+
+    #[test]
+    fn ltx25_guard_is_keyed_to_the_family_predicate_not_a_global_flag() {
+        // If these two ever collapse to the same value the guard cannot
+        // distinguish the lines, and flipping `nvfp4_proven()` would
+        // silently open the LTX-2.3 path too.
+        use crate::runtime_selection::{is_ltx25_family, nvfp4_proven};
+        assert!(is_ltx25_family("rtx50-ltx25-nvfp4"));
+        assert!(is_ltx25_family("rtx60-ltx25-nvfp4")); // future, zero code change
+        assert!(!is_ltx25_family("rtx50-ltx2-gguf"));
+        assert!(!is_ltx25_family("rtx50-nvfp4"));
+        assert!(nvfp4_proven());
     }
 
     #[test]

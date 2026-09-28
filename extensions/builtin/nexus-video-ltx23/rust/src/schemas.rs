@@ -564,6 +564,14 @@ pub enum RuntimeProfilePreference {
     /// `pipeline_ltx2.py` branch. The Q4 stack pages under sequential
     /// offload on a 16 GB card.
     Rtx50Ltx2Gguf,
+    /// LTX-2.5 22B distilled, real NVIDIA NVFP4 — a FOURTH model line.
+    /// Distinct from every profile above: it drives `ltx_core` directly
+    /// (no diffusers) and loads the pre-quantised
+    /// `ltx-2.5-22b-distilled-transformer-nvfp4` transformer through the
+    /// upstream `ltx_core.quantization.nvfp4` policy, plus the LTX-2.5
+    /// Ingredients IC-LoRA for identity conditioning. `serde` renders
+    /// this variant as `"rtx50-ltx25-nvfp4"` under `kebab-case`.
+    Rtx50Ltx25Nvfp4,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
