@@ -183,6 +183,41 @@ _PROFILES: dict[str, GenerationProfile] = {
         min_vram_gib=16,
         architecture="ltxv2",
     ),
+    "ltx25-i2v-official": GenerationProfile(
+        id="ltx25-i2v-official",
+        name="LTX-2.5 i2v — Official (profile D)",
+        description=(
+            "LTX-2.5 two-stage distilled i2v at 1536x896, 121 frames/segment, "
+            "24 fps. Stage 1: 8 steps euler_ancestral; stage 2: 3 steps from "
+            "0.909375. Guidance 1.0, keyframe anchoring only."
+        ),
+        sampling={
+            "guidance_scale": 1.0,
+            "stage1": {
+                "steps": 8,
+                "sampler": "euler_ancestral",
+                "eta": 1.0,
+                "s_noise": 1.0,
+            },
+            "stage2": {"steps": 3, "start_sigma": 0.909375, "sampler": "euler"},
+        },
+        render={
+            "path": "chain",
+            "width": 1536,
+            "height": 896,
+            "frames": 121,
+            "base_fps": 24,
+            "keyframe_strength": 1.0,
+            "reference_strength": 0.0,
+            "still_span_frames": 0,
+            "seed": 42,
+            "keep_resident_blocks": 32,
+            "keep_resident_blocks_long": 8,
+        },
+        status="experimental",
+        min_vram_gib=16,
+        architecture="ltxv25",
+    ),
 }
 
 _ALIASES: dict[str, str] = {"distilled": "ltx23-distilled-single"}

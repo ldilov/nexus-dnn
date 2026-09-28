@@ -45,9 +45,9 @@ def test_resolve_profile_id_normalization(raw: Any, expected: Any) -> None:
     assert gp.resolve_profile_id(raw) == expected
 
 
-def test_list_profiles_returns_eight_sorted() -> None:
+def test_list_profiles_returns_nine_sorted() -> None:
     profiles = gp.list_profiles()
-    assert len(profiles) == 8
+    assert len(profiles) == 9
     ids = [p.id for p in profiles]
     assert ids == sorted(ids)
     assert ids == [
@@ -56,6 +56,7 @@ def test_list_profiles_returns_eight_sorted() -> None:
         "ltx23-distilled-multiscene",
         "ltx23-distilled-official-schedule",
         "ltx23-distilled-single",
+        "ltx25-i2v-official",
         "ltxv2-distilled-q4",
         "ltxv2-distilled-q4-quality",
         "ltxv2-multiscene",
@@ -75,7 +76,7 @@ def test_list_profiles_filters_by_architecture() -> None:
 
 
 def test_list_architectures() -> None:
-    assert gp.list_architectures() == ["ltxv097", "ltxv2"]
+    assert gp.list_architectures() == ["ltxv097", "ltxv2", "ltxv25"]
 
 
 def test_ltxv2_profile_fields() -> None:
@@ -159,3 +160,19 @@ def test_seed_profile_fields_are_populated(profile: gp.GenerationProfile) -> Non
     assert profile.min_vram_gib > 0
     assert isinstance(profile.sampling, dict)
     assert isinstance(profile.render, dict)
+
+
+def test_ltx25_official_profile_is_profile_d() -> None:
+    profile = gp.get_profile("ltx25-i2v-official")
+    assert profile is not None
+    assert profile.architecture == "ltxv25"
+    assert profile.name == "LTX-2.5 i2v — Official (profile D)"
+    r, s = profile.render, profile.sampling
+    assert (r["width"], r["height"], r["frames"], r["base_fps"]) == (1536, 896, 121, 24)
+    assert r["seed"] == 42 and r["keep_resident_blocks"] == 32
+    assert r["keyframe_strength"] == 1.0 and r["reference_strength"] == 0.0
+    assert r["still_span_frames"] == 0
+    assert s["guidance_scale"] == 1.0
+    assert s["stage1"] == {"steps": 8, "sampler": "euler_ancestral", "eta": 1.0, "s_noise": 1.0}
+    assert s["stage2"] == {"steps": 3, "start_sigma": 0.909375, "sampler": "euler"}
+    assert gp.list_profiles(architecture="ltxv25") == [profile]

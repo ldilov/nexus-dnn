@@ -1,0 +1,359 @@
+"""LTX-2.5 post-processing: tail frames, segment stitching, RIFE / ESRGAN / fit.
+
+Pure file-in/file-out over ffmpeg. Optional steps never raise; failures are
+recorded in ``PostResult.fallbacks``.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import shutil
+import subprocess
+import tempfile
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Iterator, Sequence
+
+from .esrgan_upscale import try_upscale
+from .fps_interp import try_interpolate
+from .seam import _color_match, _linear_bridge
+
+UPSCALE_TARGETS: dict[str, int] = {"1080p": 1080, "1440p": 1440, "2160p": 2160}
+
+_BRIDGE_FRAMES = 3
+_CRF = "14"
+_PAIR_FPS = 2
+_BRIDGE_LINEAR = "bridge:linear"
+
+CancelCheck = Callable[[], None]
+
+
+@dataclass(frozen=True)
+class PostResult:
+    path: Path
+    fps: int
+    width: int
+    height: int
+    applied: tuple[str, ...]
+    fallbacks: tuple[str, ...]
+
+
+def _check(cancel_check: CancelCheck | None) -> None:
+    if cancel_check is not None:
+        cancel_check()
+
+
+@contextmanager
+def _scratch(work_dir: Path | None, prefix: str) -> Iterator[Path]:
+    """A private scratch dir (under work_dir when given), removed on exit."""
+    if work_dir is None:
+        with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
+            yield Path(tmp)
+        return
+    work_dir.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix=prefix, dir=work_dir))
+    try:
+        yield scratch
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+        try:
+            work_dir.rmdir()
+        except OSError:
+            pass
+
+
+def _link_or_copy(src: Path, dst: Path) -> None:
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copyfile(src, dst)
+
+
+def _ffmpeg() -> str:
+    found = shutil.which("ffmpeg")
+    if found is None:
+        raise RuntimeError("ffmpeg not found on PATH")
+    return found
+
+
+def _run(*args: str) -> None:
+    proc = subprocess.run(
+        [_ffmpeg(), "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *args],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed: {proc.stderr.strip()[-400:]}")
+
+
+def _log(logger: Any, **fields: Any) -> None:
+    if logger is None:
+        return
+    try:
+        logger.info("ltx25_post", **fields)
+    except Exception:
+        pass
+
+
+def _even(value: float) -> int:
+    """Nearest even integer, ties up (matches the web's ``Math.floor(v / 2 + 0.5) * 2``)."""
+    return max(2, math.floor(value / 2.0 + 0.5) * 2)
+
+
+def fit_dims(width: int, height: int, short_side: int) -> tuple[int, int]:
+    """Scale so the short side equals ``short_side``, long side even; never downscales.
+
+    Mirrors the web's ``upscaleDims``; returns the input unchanged when already large enough.
+    """
+    short, long = min(width, height), max(width, height)
+    if short >= short_side:
+        return width, height
+    scaled = _even(short_side * long / short)
+    return (scaled, short_side) if width >= height else (short_side, scaled)
+
+
+def _decode_frames(mp4: Path, outdir: Path) -> list[Path]:
+    outdir.mkdir(parents=True, exist_ok=True)
+    _run("-i", str(mp4), "-vsync", "0", str(outdir / "%06d.png"))
+    return sorted(outdir.glob("*.png"))
+
+
+def _encode_frames(frames: Sequence[Path], out: Path, fps: int, workdir: Path) -> None:
+    seq = workdir / "seq"
+    seq.mkdir(parents=True, exist_ok=True)
+    try:
+        for i, src in enumerate(frames, start=1):
+            _link_or_copy(src, seq / f"{i:06d}.png")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        _run(
+            "-framerate", str(fps), "-i", str(seq / "%06d.png"),
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", _CRF,
+            "-preset", "medium", "-r", str(fps), "-movflags", "+faststart", str(out),
+        )
+    finally:
+        shutil.rmtree(seq, ignore_errors=True)
+
+
+def _frame_size(mp4: Path, workdir: Path) -> tuple[int, int]:
+    from PIL import Image  # type: ignore
+
+    probe = workdir / "probe.png"
+    _run("-i", str(mp4), "-frames:v", "1", str(probe))
+    with Image.open(probe) as img:
+        return img.size
+
+
+def extract_tail_frame(mp4: Path, out_png: Path) -> Path:
+    """Write the final frame of ``mp4`` to ``out_png``."""
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    _run("-sseof", "-1", "-i", str(mp4), "-update", "1", "-vsync", "0", str(out_png))
+    return out_png
+
+
+def _open_rgb(path: Path) -> Any:
+    from PIL import Image  # type: ignore
+
+    with Image.open(path) as img:
+        return img.convert("RGB")
+
+
+def _lock_colour(frames: list[Path], reference: Any) -> None:
+    matched = _color_match([_open_rgb(p) for p in frames], reference)
+    for path, img in zip(frames, matched):
+        img.save(path, "PNG")
+
+
+def _linear_fallback(tail: Path, head: Path, dest: Path) -> list[Path]:
+    made = _linear_bridge(_open_rgb(tail), _open_rgb(head), _BRIDGE_FRAMES)
+    paths: list[Path] = []
+    for i, img in enumerate(made):
+        path = dest / f"bridge_{i}.png"
+        img.save(path, "PNG")
+        paths.append(path)
+    return paths
+
+
+def _middle_frames(frames: Sequence[Path]) -> list[Path]:
+    """_BRIDGE_FRAMES evenly spaced frames strictly between the first and last."""
+    intervals = _BRIDGE_FRAMES + 1
+    last = len(frames) - 1
+    return [frames[round(k * last / intervals)] for k in range(1, intervals)]
+
+
+def _bridge_frames(
+    tail: Path, head: Path, work: Path, dest: Path, logger: Any, fallbacks: list[str] | None
+) -> list[Path]:
+    """Return _BRIDGE_FRAMES frames strictly between tail and head."""
+    pair = work / "pair"
+    pair.mkdir(parents=True, exist_ok=True)
+    _link_or_copy(tail, pair / "000001.png")
+    _link_or_copy(head, pair / "000002.png")
+    src, dst = work / "pair.mp4", work / "pair_rife.mp4"
+    wanted = _BRIDGE_FRAMES + 2
+    try:
+        _run("-framerate", str(_PAIR_FPS), "-i", str(pair / "%06d.png"), "-c:v", "libx264",
+             "-pix_fmt", "yuv420p", "-crf", "8", str(src))
+        if try_interpolate(src, dst, _PAIR_FPS, wanted, logger) and dst.exists():
+            got = _decode_frames(dst, work / "pair_out")
+            if len(got) >= wanted:
+                return _middle_frames(got)
+    except Exception as exc:
+        _log(logger, event="bridge_rife_failed", error=str(exc))
+    if fallbacks is not None and _BRIDGE_LINEAR not in fallbacks:
+        fallbacks.append(_BRIDGE_LINEAR)
+    return _linear_fallback(tail, head, dest)
+
+
+def stitch_segments(
+    segments: Sequence[Path],
+    out: Path,
+    *,
+    fps: int,
+    seam_mode: str = "cut",
+    color_lock: bool = False,
+    reference_png: Path | None = None,
+    logger: Any = None,
+    work_dir: Path | None = None,
+    cancel_check: CancelCheck | None = None,
+    fallbacks: list[str] | None = None,
+) -> Path:
+    """Concatenate segment mp4s into one constant-fps h264 file at out.
+
+    Scratch frames live under work_dir (system temp when None) and are removed
+    on exit. Degraded bridges are appended to fallbacks.
+    """
+    if not segments:
+        raise ValueError("no segments to stitch")
+    bridging = seam_mode == "rife_bridge"
+    reference = _open_rgb(reference_png) if color_lock and reference_png else None
+    with _scratch(work_dir, "ltx25_stitch_") as work:
+        timeline: list[Path] = []
+        for idx, seg in enumerate(segments):
+            _check(cancel_check)
+            frames = _decode_frames(seg, work / f"seg{idx:02d}")
+            if reference is not None:
+                _lock_colour(frames, reference)
+            if idx == 0:
+                timeline.extend(frames)
+                continue
+            drop = _BRIDGE_FRAMES if bridging else 1
+            if bridging and len(frames) > drop and timeline:
+                bdir = work / f"bridge{idx:02d}"
+                bdir.mkdir()
+                timeline.extend(
+                    _bridge_frames(
+                        timeline[-1], frames[drop], work / f"b{idx:02d}", bdir, logger, fallbacks
+                    )
+                )
+            timeline.extend(frames[drop:])
+        _check(cancel_check)
+        _encode_frames(timeline, out, fps, work)
+    _log(logger, event="stitched", segments=len(segments), mode=seam_mode)
+    return out
+
+
+def _progress(cb: Callable[[str, float], None] | None, stage: str, frac: float) -> None:
+    if cb is None:
+        return
+    try:
+        cb(stage, frac)
+    except Exception:
+        pass
+
+
+def _scale_lanczos(src: Path, dst: Path, width: int, height: int, fps: int) -> bool:
+    _run(
+        "-i", str(src), "-vf", f"scale={width}:{height}:flags=lanczos",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", _CRF,
+        "-preset", "medium", "-r", str(fps), "-movflags", "+faststart", str(dst),
+    )
+    return True
+
+
+def _attempt(fn: Callable[[], bool], dst: Path) -> bool:
+    try:
+        return bool(fn()) and dst.exists()
+    except Exception:
+        return False
+
+
+def _upscale(
+    current: Path,
+    work: Path,
+    dims: tuple[int, int],
+    fps: int,
+    logger: Any,
+    applied: list[str],
+    fallbacks: list[str],
+    cancel_check: CancelCheck | None,
+) -> Path:
+    width, height = dims
+    dst = work / "esrgan.mp4"
+    if _attempt(lambda: try_upscale(current, dst, width, height, logger), dst):
+        applied.append("esrgan")
+        return dst
+    fallbacks.append("esrgan:unavailable")
+    _check(cancel_check)
+    dst = work / "lanczos.mp4"
+    if _attempt(lambda: _scale_lanczos(current, dst, width, height, fps), dst):
+        applied.append("lanczos")
+        return dst
+    fallbacks.append("lanczos:failed")
+    return current
+
+
+def apply_post(
+    src: Path,
+    out: Path,
+    *,
+    base_fps: int,
+    output_fps: int,
+    upscale_engine: str = "off",
+    upscale_target: str = "1080p",
+    logger: Any = None,
+    on_progress: Callable[[str, float], None] | None = None,
+    work_dir: Path | None = None,
+    cancel_check: CancelCheck | None = None,
+) -> PostResult:
+    """RIFE fps interpolation, then Real-ESRGAN / Lanczos to the short-side target.
+
+    cancel_check runs before every stage and may raise to abort.
+    """
+    applied: list[str] = []
+    fallbacks: list[str] = []
+    fps = base_fps
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with _scratch(work_dir, "ltx25_post_") as work:
+        current = src
+
+        if output_fps > base_fps:
+            _check(cancel_check)
+            _progress(on_progress, "rife", 0.0)
+            dst = work / "rife.mp4"
+            if _attempt(lambda: try_interpolate(current, dst, base_fps, output_fps, logger), dst):
+                current, fps = dst, output_fps
+                applied.append("rife")
+            else:
+                fallbacks.append("rife:unavailable")
+            _progress(on_progress, "rife", 1.0)
+
+        if upscale_engine != "off":
+            _check(cancel_check)
+            _progress(on_progress, "upscale", 0.0)
+            short_side = UPSCALE_TARGETS.get(upscale_target, UPSCALE_TARGETS["1080p"])
+            src_w, src_h = _frame_size(current, work)
+            dims = fit_dims(src_w, src_h, short_side)
+            if dims == (src_w, src_h):
+                _log(logger, event="upscale_skipped", width=src_w, height=src_h, target=short_side)
+            else:
+                current = _upscale(current, work, dims, fps, logger, applied, fallbacks, cancel_check)
+            _progress(on_progress, "upscale", 1.0)
+
+        _check(cancel_check)
+        shutil.copyfile(current, out)
+        final_w, final_h = _frame_size(out, work)
+    _log(logger, event="post_done", applied=applied, fallbacks=fallbacks)
+    return PostResult(out, fps, final_w, final_h, tuple(applied), tuple(fallbacks))

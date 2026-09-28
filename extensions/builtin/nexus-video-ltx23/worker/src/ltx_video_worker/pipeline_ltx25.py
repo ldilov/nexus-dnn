@@ -1,13 +1,7 @@
-"""LTX-2.5 render pipeline for the `rtx50-ltx25-nvfp4` profile.
+"""RPC surface for the `rtx50-ltx25-nvfp4` profile (LTX-2.5, native NVFP4).
 
-Fourth model line. Drives `ltx_core` directly (no diffusers) and loads the
-pre-quantised NVFP4 transformer through the upstream quantisation policy —
-see `ltx25_nvfp4_loader` for the measured seam and its two traps.
-
-Scope note: this module wires the render path end to end at the RPC surface
-(`MODELS_LIST` / `PLAN_VALIDATE` / `RENDER_START` / `RENDER_CANCEL`) and does
-the real weight load. The denoise loop reuses `ltx_core`'s scheduler and the
-worker's existing helpers rather than re-deriving a sampler.
+Registers models/plan/render/cancel/segment-retry; the render itself is the
+segment chain in `ltx25_chain`. See `ltx25_nvfp4_loader` for the NVFP4 seam.
 """
 
 from __future__ import annotations
@@ -20,12 +14,12 @@ from typing import Any
 
 from . import ltx25_native as native
 from . import ltx25_nvfp4_loader as nvfp4
+from .io_safety import sanitize_run_id, sanitize_workdir
 from .planning_validate import validate_plan
 from .rpc import ErrorCodes, Methods, Notifications
 
-# On-disk layout relative to <NEXUS_HOST_DATA_DIR>/models/. Mirrors
-# `backends/rtx50-ltx25-nvfp4/models.yaml` and the installer's
-# PROFILE_MULTI_REPO entry — keep the three in step.
+# Relative to <NEXUS_HOST_DATA_DIR>/models/; keep in step with models.yaml
+# and the installer's PROFILE_MULTI_REPO entry.
 _PACK_REL = "Lightricks/LTX-2.5"
 _LORA_REL = (
     "Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients/"
@@ -46,13 +40,8 @@ _SPATIAL_UPSAMPLER_REL = (
 )
 _DURATION_HEAD_REL = f"{_PACK_REL}/model_patches/ltx-2.5-duration-head-bf16.safetensors"
 
-# LTX-2.5 trains at 768x448 / 121 frames / 24 fps, and the IC-LoRA pipeline
-# HALVES whatever you pass for stage 1. So passing the trained bucket
-# literally would put stage 1 at a quarter of the trained pixel count.
-# Pass the DOUBLED size and stage 1 lands on-bucket.
-#
-# These are RE-EXPORTED from `ltx25_native` (the single source of truth) so the
-# ack, `models.list` and the render cannot drift apart.
+# DOUBLED trained bucket (stage 1 halves it to 768x448), re-exported from
+# `ltx25_native` so the ack, `models.list` and the render cannot drift.
 _DEF_WIDTH = native._DEF_WIDTH
 _DEF_HEIGHT = native._DEF_HEIGHT
 _DEF_FRAMES = native._DEF_FRAMES
@@ -121,6 +110,21 @@ class Ltx25RunState:
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     active: bool = False
     run_id: str = ""
+    workdir: Path | None = None
+
+
+def _run_id(params: dict[str, Any]) -> str:
+    """The host keys runs on `request_id`; `run_id`/`id` stay accepted."""
+    raw = params.get("request_id") or params.get("run_id") or params.get("id")
+    return sanitize_run_id(raw, fallback="unknown")
+
+
+def _new_run(params: dict[str, Any]) -> Ltx25RunState:
+    run_id = _run_id(params)
+    workdir = sanitize_workdir(
+        params.get("workdir"), fallback=Path.cwd() / "ltx25_workdir" / run_id
+    )
+    return Ltx25RunState(run_id=run_id, workdir=workdir)
 
 
 def _device() -> Any:
@@ -155,18 +159,12 @@ def register_ltx25_handlers(worker) -> None:
     # so a second `render.start` for the same id does not stack.
     _background: dict[str, Any] = {}
 
-    async def _emit_error(code_or_worker, run_id_or_code, code_or_msg=None, msg=None):
-        """`_emit_error(worker, run_id, code, message)` — thin local wrapper."""
-        w, rid, code, message = (
-            code_or_worker,
-            run_id_or_code,
-            code_or_msg,
-            msg,
-        )
-        await w.emit_notification(
-            Notifications.ERROR,
-            {"run_id": rid, "code": code, "message": message},
-        )
+    async def _emit_error(w, rid, code, message, data=None):
+        """ERROR notification; `data.reason` carries the string reason for a numeric code."""
+        payload = {"run_id": rid, "code": code, "message": message}
+        if data is not None:
+            payload["data"] = data
+        await w.emit_notification(Notifications.ERROR, payload)
         rs = state.get(rid)
         if rs is not None:
             rs.active = False
@@ -210,9 +208,7 @@ def register_ltx25_handlers(worker) -> None:
         }
 
     async def plan_validate(params: Any) -> dict[str, Any]:
-        # Reuse the shared planner contract so the host's planner and this
-        # profile agree on segment/conformance rules. `validate_plan` wants
-        # the SHORT slug, same convention as the host side.
+        # Shared planner contract; `validate_plan` wants the SHORT slug.
         plan = params.get("plan", params) if isinstance(params, dict) else {}
         return validate_plan(plan, "rtx50-ltx25-nvfp4")
 
@@ -237,11 +233,8 @@ def register_ltx25_handlers(worker) -> None:
             "bundle_loaded": cache["bundle"] is not None,
         }
 
-    async def render_start(params: Any) -> dict[str, Any]:
-        run_id = str(params.get("run_id") or params.get("id") or "unknown")
-        run = Ltx25RunState(run_id=run_id)
-        state[run_id] = run
-
+    async def _preflight(run_id: str) -> Ltx25Paths | None:
+        """Resolve the pack and header-check the checkpoint; the full load is per segment."""
         try:
             paths = _resolve_paths()
         except RuntimeError as exc:
@@ -249,74 +242,90 @@ def register_ltx25_handlers(worker) -> None:
                 Notifications.ERROR,
                 {"run_id": run_id, "code": ErrorCodes.INTERNAL_ERROR, "message": str(exc)},
             )
-            return {"run_id": run_id, "accepted": False}
-
-        # Cheap pre-flight (header-read only). The FULL load happens inside
-        # `run_render`, which is also where the resident slice, the LoRA fuse
-        # and the KV cache live. Loading here as well would load the 18.7 GB
-        # checkpoint twice and charge VRAM for both copies.
+            return None
         try:
-            await asyncio.to_thread(
-                nvfp4.validate_nvfp4_checkpoint, paths.transformer
-            )
+            await asyncio.to_thread(nvfp4.validate_nvfp4_checkpoint, paths.transformer)
         except nvfp4.Nvfp4Unavailable as exc:
-            await worker.emit_notification(
-                Notifications.ERROR,
-                {"run_id": run_id, "code": "nvfp4_load_failed", "message": str(exc)},
+            await _emit_error(
+                worker, run_id, ErrorCodes.NVFP4_LOAD_FAILED, str(exc),
+                data={"reason": "nvfp4_load_failed"},
             )
-            return {"run_id": run_id, "accepted": False}
+            return None
+        return paths
+
+    def _spawn(run: Ltx25RunState, make_body: Any) -> None:
+        async def _runner() -> None:
+            try:
+                await make_body()
+            except Exception as exc:  # noqa: BLE001
+                import traceback
+
+                worker.logger.error(
+                    "ltx25.render_task_failed",
+                    err=str(exc),
+                    trace=traceback.format_exc()[-2000:],
+                )
+                await _emit_error(worker, run.run_id, ErrorCodes.INTERNAL_ERROR, str(exc))
+
+        _background[run.run_id] = asyncio.create_task(_runner())
+
+    async def render_start(params: Any) -> dict[str, Any]:
+        from . import ltx25_chain
+        from .ltx25_render import resolve_render_geometry
+
+        run = _new_run(params)
+        state[run.run_id] = run
+        paths = await _preflight(run.run_id)
+        if paths is None:
+            return {"run_id": run.run_id, "accepted": False}
 
         run.active = True
-        # Report the SNAPPED geometry, via the same resolver `run_render` uses.
-        # Otherwise the ack advertises e.g. 1500x900 while the render actually
-        # runs at 1536x896, and the host's progress UI disagrees with reality.
-        from . import ltx25_native as _native
-
         advanced = (params.get("advanced") or {}) if isinstance(params, dict) else {}
-        geo = _native.resolve_geometry(params.get("plan") or params, advanced)
-        geometry = {
-            "run_id": run_id,
+        ack = {
+            "run_id": run.run_id,
             "accepted": True,
             "quantization": "nvfp4",
-            **geo,
+            **resolve_render_geometry(params, advanced),
         }
-
-        # Kick the actual render. `render_start` stays responsive (it returns
-        # immediately) while the loop streams progress notifications.
         if bool(params.get("render", True)):
-            from .ltx25_render import run_render
+            _spawn(
+                run,
+                lambda: ltx25_chain.run_chain(
+                    worker, run, params, cache, paths=paths,
+                    logger=worker.logger, emit_error=_emit_error,
+                ),
+            )
+        return ack
 
-            async def _runner() -> None:
-                try:
-                    await run_render(
-                        worker,
-                        run,
-                        params,
-                        cache,
-                        paths=paths,
-                        logger=worker.logger,
-                        emit_error=_emit_error,
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    # A background task's exception is otherwise silent until
-                    # GC, which makes "nothing happened" impossible to debug.
-                    import traceback
+    async def segment_retry(params: Any) -> dict[str, Any]:
+        from . import ltx25_chain
 
-                    worker.logger.error(
-                        "ltx25.render_task_failed",
-                        err=str(exc),
-                        trace=traceback.format_exc()[-2000:],
-                    )
-                    await _emit_error(
-                        worker, run_id, ErrorCodes.INTERNAL_ERROR, str(exc)
-                    )
+        if not isinstance(params, dict):
+            raise ValueError("params must be an object")
+        raw_index = params.get("segment_index")
+        if isinstance(raw_index, bool) or not isinstance(raw_index, int) or raw_index < 0:
+            raise ValueError(f"segment_index must be a non-negative integer, got {raw_index!r}")
+        run = _new_run(params)
+        live = state.get(run.run_id)
+        if live is not None and live.active:
+            raise ValueError(f"run {run.run_id} is still active; cancel it before retrying")
+        state[run.run_id] = run
+        paths = await _preflight(run.run_id)
+        if paths is None:
+            return {"run_id": run.run_id, "segment_index": raw_index, "status": "rejected"}
 
-            _background[run_id] = asyncio.create_task(_runner())
-
-        return geometry
+        run.active = True
+        _spawn(
+            run,
+            lambda: ltx25_chain.run_segment_retry(
+                worker, run, params, cache, paths=paths, logger=worker.logger,
+                emit_error=_emit_error, segment_index=raw_index,
+            ),
+        )
+        return {"run_id": run.run_id, "segment_index": raw_index, "status": "retrying"}
 
     async def render_cancel(params: Any) -> dict[str, Any]:
-        run_id = str(params.get("run_id") or params.get("id") or "")
+        run_id = str(params.get("request_id") or params.get("run_id") or params.get("id") or "")
         run = state.get(run_id)
         if run is None:
             return {"run_id": run_id, "cancelled": False}
@@ -328,7 +337,7 @@ def register_ltx25_handlers(worker) -> None:
     worker.register(Methods.PLAN_VALIDATE, plan_validate)
     worker.register(Methods.RENDER_START, render_start)
     worker.register(Methods.RENDER_CANCEL, render_cancel)
-    # NOTE: `Methods.HEALTH` is ALREADY registered by `Worker._register_intrinsic`,
-    # so registering it here raises "duplicate handler". Only the extra
+    worker.register(Methods.SEGMENT_RETRY, segment_retry)
+    # `Methods.HEALTH` is intrinsic (a second registration raises); only the
     # `ltx.video.runtime.health` alias is ours.
     worker.register("ltx.video.runtime.health", runtime_health)
