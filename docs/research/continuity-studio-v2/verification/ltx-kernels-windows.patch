@@ -1,0 +1,119 @@
+--- a/packages/ltx-kernels/setup.py
++++ b/packages/ltx-kernels/setup.py
+@@ -240,6 +240,60 @@
+     return str(dest / "include")
+ 
+ 
++# --- Windows/MSVC support patch -------------------------------------------------
++# torch's BuildExtension passes `extra_compile_args["cxx"]` straight to cl.exe, but
++# the flags below are GCC spellings. cl.exe rejects `-Wall`/`-Wextra`/`-Werror`/
++# `-Wno-*`/`-fPIC` (D8021: invalid numeric argument) and treats `-O3`/`-std=c++17`
++# as file names. Translate to the MSVC equivalents when the host compiler is cl.
++# nvcc 12.8 hard-#errors on MSVC >= 19.40 ("unsupported Microsoft Visual Studio
++# version") and also refuses -ccbin when a different cl.exe sits on PATH (torch
++# prepends its own detected toolset, so PATH and -ccbin disagree). Passing
++# -allow-unsupported-compiler sidesteps both: nvcc then uses the cl.exe it finds.
++# setup.py hardcodes _cccl_include(), but CUDA 12.8 ships those headers at
++# include/{nv,cub,thrust} and the toolkit dir may not be user-writable. Honour
++# NEXUS_LTX_CCCL_INCLUDE (a prepared shim) and otherwise fall back to the toolkit path.
++def _cccl_include() -> str:
++    if env := os.environ.get("NEXUS_LTX_CCCL_INCLUDE"):
++        return env
++    return f"{CUDA_HOME}/include/cccl"
++
++
++def _nvcc_ccbin() -> list[str]:
++    if os.name != "nt":
++        return []
++    # -allow-unsupported-compiler: nvcc 12.8 hard-#errors on MSVC >= 19.40.
++    # -Xcompiler /permissive-: torch headers need conforming mode or `std` is ambiguous.
++    return ["-allow-unsupported-compiler", "-Xcompiler", "/permissive-"]
++
++
++def _msvc_cxx(flags: list[str]) -> list[str]:
++    if os.name != "nt":
++        return flags
++    # /permissive- is REQUIRED for every translation unit: the sources use the C++
++    # alternative tokens (`not`, `and`, `or`), which cl only accepts in conforming
++    # mode. It is added unconditionally because not every extension passes -std.
++    out: list[str] = ["/permissive-"]
++    for f in flags:
++        if f in ("-O3", "-O2", "-O1"):
++            out.append("/O2")  # cl has no /O3; /O2 is its max
++        elif f in ("-std=c++17", "-std=c++20"):
++            out.append("/std:" + f[5:])
++        elif f == "-fPIC":
++            continue  # no-op on MSVC
++        elif f in ("-Wall", "-Wextra", "-Wno-psabi", "-Wno-attributes",
++                   "-Wno-unused-parameter", "-Wno-deprecated-declarations"):
++            continue  # /Wall is far noisier than -Wall; /W3 (torch default) is closer
++        elif f == "-Werror":
++            continue  # CUDA 12.8 headers alone trip C4820/C2220 under /WX
++        elif f.startswith("-Wno-"):
++            continue
++        elif f.startswith("-D") or f.startswith("/"):
++            out.append(f)
++        else:
++            out.append(f)
++    return out
++
++
+ if __name__ == "__main__":
+     if CUDA_HOME is None:
+         raise RuntimeError(
+@@ -263,7 +317,7 @@
+                 "csrc/all2all/cuda/allgather.cu",
+             ],
+             library_dirs=cuda_link_dirs,
+-            extra_compile_args={"cxx": all2all_args, "nvcc": ["-O3"]},
++            extra_compile_args={"cxx": _msvc_cxx(all2all_args), "nvcc": ["-O3", *_nvcc_ccbin()]},
+         )
+     )
+ 
+@@ -284,9 +338,10 @@
+             include_dirs=[str(ROOT / "csrc/ops/include"), *_nvidia_include_dirs()],
+             library_dirs=cuda_link_dirs,
+             extra_compile_args={
+-                "cxx": ["-O3", "-std=c++17"],
++                "cxx": _msvc_cxx(["-O3", "-std=c++17"]),
+                 "nvcc": [
+                     "-O3",
++                    *_nvcc_ccbin(),
+                     "-std=c++17",
+                     "-U__CUDA_NO_HALF_OPERATORS__",
+                     "-U__CUDA_NO_HALF_CONVERSIONS__",
+@@ -315,10 +370,11 @@
+         "csrc/blockwise/kernels/geforce/gemm.cu",
+     ]
+     abi = f"-D_GLIBCXX_USE_CXX11_ABI={int(torch.compiled_with_cxx11_abi())}"
+-    blockwise_cxx = ["-O3", "-std=c++17", "-fPIC", "-Wno-psabi", "-Wno-deprecated-declarations", abi]
++    blockwise_cxx = _msvc_cxx(["-O3", "-std=c++20", "-fPIC", "-Wno-psabi", "-Wno-deprecated-declarations"]) + [abi]
+     blockwise_nvcc = [
+         "-O3",
+         "-std=c++17",
++        *_nvcc_ccbin(),
+         "--ptxas-options=-O2",
+         "--expt-relaxed-constexpr",
+         "--expt-extended-lambda",
+@@ -340,7 +396,7 @@
+             sources=blockwise_sources,
+             include_dirs=[
+                 f"{CUDA_HOME}/include",
+-                f"{CUDA_HOME}/include/cccl",
++                _cccl_include(),
+                 str(ROOT / "csrc/blockwise"),
+                 str(ROOT / "csrc/blockwise/kernels/deep_gemm/include"),
+                 cutlass_include,
+@@ -375,10 +431,11 @@
+                 libraries=["cublasLt"],
+                 library_dirs=cuda_link_dirs,
+                 extra_compile_args={
+-                    "cxx": ["-O3", "-std=c++17"],
++                    "cxx": _msvc_cxx(["-O3", "-std=c++17"]),
+                     "nvcc": [
+                         "-O3",
+                         "-std=c++17",
++                        *_nvcc_ccbin(),
+                         "--expt-relaxed-constexpr",
+                         "--expt-extended-lambda",
+                         "-U__CUDA_NO_HALF_OPERATORS__",
