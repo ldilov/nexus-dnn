@@ -1921,6 +1921,11 @@ fn insert_ltx25_keys(block: &mut Value, a: &AdvancedSettings) {
         a.extend_context_tiling
             .and_then(|v| serde_json::to_value(v).ok()),
     );
+    put(
+        "attention_backend",
+        a.attention_backend
+            .and_then(|v| serde_json::to_value(v).ok()),
+    );
 }
 
 #[cfg(test)]
@@ -2708,6 +2713,7 @@ mod tests {
             "join_mode",
             "extend_context_frames",
             "extend_context_tiling",
+            "attention_backend",
         ];
         let d = build_advanced_block(&AdvancedSettings::default(), "nexus.video.ltx23.fake");
         for k in keys {
@@ -2733,6 +2739,7 @@ mod tests {
             join_mode: Some(crate::schemas::JoinMode::Handoff),
             extend_context_frames: Some(41),
             extend_context_tiling: Some(crate::schemas::ContextTiling::Width),
+            attention_backend: Some(crate::schemas::AttentionBackend::Sage),
             ..AdvancedSettings::default()
         };
         let b = build_advanced_block(&advanced, "nexus.video.ltx23.fake");
@@ -2755,6 +2762,7 @@ mod tests {
         assert_eq!(b["join_mode"].as_str(), Some("handoff"));
         assert_eq!(b["extend_context_frames"].as_u64(), Some(41));
         assert_eq!(b["extend_context_tiling"].as_str(), Some("width"));
+        assert_eq!(b["attention_backend"].as_str(), Some("sage"));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import type { CreateRenderRequest } from "../../api";
 import { DELIVERED_CLASSES, classDims, validateDelivered } from "./delivered";
 import { FALLBACK_ASPECT, FRAME_ASPECTS, FRAME_PRESETS, customRenderDims, nearestAspect, nominalRatio, reduceRatio } from "./frame";
-import { LEGACY_CONTEXT_TILING, LEGACY_JOIN_MODE } from "./join";
+import { DEFAULT_ATTENTION_BACKEND, LEGACY_CONTEXT_TILING, LEGACY_JOIN_MODE } from "./join";
 import { BASE_FPS, clampDuration } from "./length";
 import { sanitizeState } from "./sanitize";
 import type { AspectChoice, AspectRatio, FrameAspect, FrameDims, FrameTier, SegmentOverride, StudioState } from "./types";
@@ -110,6 +110,7 @@ export function requestToStudioState(req: StoredRenderRequest, fallback: StudioS
     extendContextFrames: adv.extend_context_frames ?? fallback.extendContextFrames,
     extendContextTiling:
       adv.extend_context_tiling ?? (adv.join_mode === "extend" ? LEGACY_CONTEXT_TILING : fallback.extendContextTiling),
+    attentionBackend: adv.attention_backend ?? DEFAULT_ATTENTION_BACKEND,
     colorLock: adv.color_lock ?? fallback.colorLock,
     knobs: {
       keyframeStrength: adv.keyframe_strength,

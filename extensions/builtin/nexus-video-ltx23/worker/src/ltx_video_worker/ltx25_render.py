@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Sequence
 
 from . import ltx25_native as native
+from .ltx25_attention import BACKEND_NATIVE, normalize_backend
 from .rpc import ErrorCodes, Notifications
 from .vram import memory_stats, release_cuda_cache
 
@@ -107,6 +108,7 @@ class RenderRecipe:
     join_mode: str = _DEFAULT_JOIN_MODE
     extend_context_frames: int = _DEFAULT_EXTEND_CONTEXT_FRAMES
     extend_context_tiling: str = _DEFAULT_CONTEXT_TILING
+    attention_backend: str = BACKEND_NATIVE
 
 
 def _opt_float(advanced: dict[str, Any], key: str, default: float) -> float:
@@ -205,6 +207,7 @@ def resolve_recipe(raw_params: dict[str, Any], advanced: dict[str, Any]) -> Rend
         extend_context_frames=_opt_int(advanced, "extend_context_frames")
         or _DEFAULT_EXTEND_CONTEXT_FRAMES,
         extend_context_tiling=_context_tiling(advanced),
+        attention_backend=normalize_backend(advanced.get("attention_backend")),
     )
 
 
@@ -545,6 +548,7 @@ async def render_segment(
     on_progress: ProgressFn,
     context_video: Path | None = None,
     context_frames: int = 0,
+    fallbacks: list[str] | None = None,
 ) -> Path:
     """Render one profile-D clip conditioned on `image_path` and write `out_mp4`.
 
@@ -576,7 +580,8 @@ async def render_segment(
         await on_progress("loading", 0.1)
         t0 = time.time()
         stack = await run_stage(
-            "nvfp4_load_failed", native.load_bundle, paths, logger, device=device, keep_resident=keep
+            "nvfp4_load_failed", native.load_bundle, paths, logger, device=device,
+            keep_resident=keep, attention_backend=recipe.attention_backend, fallbacks=fallbacks,
         )
         logger.info(
             "ltx25.loaded",

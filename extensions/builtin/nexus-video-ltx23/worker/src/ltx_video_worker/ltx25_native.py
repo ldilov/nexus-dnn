@@ -32,6 +32,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from . import ltx25_attention
 from . import ltx25_nvfp4_loader as nvfp4
 
 # --------------------------------------------------------------------------
@@ -271,7 +272,13 @@ def build_video_contexts(
 
 
 def load_bundle(
-    paths: Any, logger: Any, *, device: Any = None, keep_resident: int | None = None
+    paths: Any,
+    logger: Any,
+    *,
+    device: Any = None,
+    keep_resident: int | None = None,
+    attention_backend: str | None = None,
+    fallbacks: list[str] | None = None,
 ) -> Ltx25Stack:
     """Load the NVFP4 transformer with the IC-LoRA fused into the state dict.
 
@@ -292,6 +299,9 @@ def load_bundle(
         lora_path=lora if lora and Path(lora).is_file() else None,
         lora_strength=strength,
         block_units=keep_resident,
+    )
+    ltx25_attention.apply_attention_backend(
+        result.transformer, attention_backend or ltx25_attention.BACKEND_NATIVE, logger, fallbacks
     )
 
     logger.info(

@@ -118,7 +118,7 @@ def test_keep_resident_is_threaded_into_the_bundle_loader():
 
     captured = {}
 
-    def fake_load(paths, logger, *, device=None, keep_resident=None):
+    def fake_load(paths, logger, *, device=None, keep_resident=None, **_):
         captured["keep"] = keep_resident
         return "STACK"
 
@@ -579,7 +579,7 @@ def _patch_render_stack(monkeypatch, order, fail_load=False, refs=None, decode_r
         quantised_layers = 1
         transformer = None
 
-    def fake_load(paths, logger, *, device=None, keep_resident=None):
+    def fake_load(paths, logger, *, device=None, keep_resident=None, **_):
         order.append(("load", keep_resident))
         if "processor" in refs:
             refs["processor_alive_at_load"] = refs["processor"]() is not None
@@ -1152,3 +1152,37 @@ def test_load_bundle_leaves_the_connectors_to_build_video_contexts(monkeypatch):
         lora = None
 
     assert N.load_bundle(P(), _Log()).embeddings_processor is None
+
+
+def test_render_segment_threads_backend_and_fallbacks_into_load_bundle(monkeypatch, tmp_path):
+    import asyncio
+    import dataclasses
+
+    order: list = []
+    _patch_render_stack(monkeypatch, order)
+    inner = N.load_bundle
+    seen: dict = {}
+
+    def capturing(paths, logger, **kw):
+        seen.update(kw)
+        kw["fallbacks"].append("attention:native")
+        return inner(paths, logger, **kw)
+
+    monkeypatch.setattr(N, "load_bundle", capturing)
+    fallbacks: list[str] = []
+    recipe = dataclasses.replace(R.resolve_recipe({}, {}), attention_backend="sage")
+
+    async def on_progress(phase, frac):
+        return None
+
+    asyncio.run(
+        R.render_segment(
+            _SegWorker(), _SegRun(), run_id="r1", paths=_SegPaths(), recipe=recipe,
+            geometry={"width": 1536, "height": 896, "num_frames": 121, "frame_rate": 24},
+            advanced={}, image_path="in.png", embeds={"pos_hidden": "E"}, seed=99,
+            out_mp4=tmp_path / "segments" / "001" / "raw.mp4", segment_index=1,
+            segment_count=3, logger=_Log(), on_progress=on_progress, fallbacks=fallbacks,
+        )
+    )
+    assert seen["attention_backend"] == "sage"
+    assert fallbacks == ["attention:native"]

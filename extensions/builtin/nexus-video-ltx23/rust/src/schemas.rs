@@ -518,6 +518,9 @@ pub struct AdvancedSettings {
     /// default) or `width` (X1, lower VRAM). Ignored in `handoff` mode.
     #[serde(default)]
     pub extend_context_tiling: Option<ContextTiling>,
+    /// LTX-2.5 video self-attention kernel: `native` (default) or `sage`.
+    #[serde(default)]
+    pub attention_backend: Option<AttentionBackend>,
     /// Delivered width; with `output_height`. Absent = native render size.
     #[serde(default)]
     pub output_width: Option<u32>,
@@ -586,6 +589,13 @@ pub enum JoinMode {
 pub enum ContextTiling {
     Temporal,
     Width,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionBackend {
+    Native,
+    Sage,
 }
 
 fn check_f32_range(name: &str, v: Option<f32>, lo: f32, hi: f32) -> Result<(), String> {
@@ -1452,6 +1462,33 @@ mod tests {
         assert!(err.contains("diagonal"), "{err}");
         let ok: AdvancedSettings = serde_json::from_value(json!({})).unwrap();
         assert_eq!(ok.extend_context_tiling, None);
+    }
+
+    #[test]
+    fn attention_backend_wire_names_round_trip() {
+        for (k, s) in [
+            (AttentionBackend::Native, "native"),
+            (AttentionBackend::Sage, "sage"),
+        ] {
+            assert_eq!(serde_json::to_value(k).unwrap(), json!(s));
+            assert_eq!(
+                serde_json::from_value::<AttentionBackend>(json!(s)).unwrap(),
+                k
+            );
+        }
+    }
+
+    #[test]
+    fn advanced_rejects_unknown_attention_backend() {
+        let err = serde_json::from_value::<AdvancedSettings>(json!({"attention_backend": "flash"}))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("flash"), "{err}");
+        let ok: AdvancedSettings = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(ok.attention_backend, None);
+        let sage: AdvancedSettings =
+            serde_json::from_value(json!({"attention_backend": "sage"})).unwrap();
+        assert_eq!(sage.attention_backend, Some(AttentionBackend::Sage));
     }
 
     #[test]

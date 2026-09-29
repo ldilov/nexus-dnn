@@ -140,3 +140,10 @@ describe("buildLtx25Request", () => {
     expect(buildLtx25Request({ ...DEFAULT_STUDIO_STATE, durationSeconds: 301 }).duration_seconds).toBe(300);
   });
 });
+
+describe("attention backend", () => {
+  it("emits native by default and sage when selected", () => {
+    expect(buildLtx25Request(DEFAULT_STUDIO_STATE).advanced).toMatchObject({ attention_backend: "native" });
+    expect(buildLtx25Request({ ...DEFAULT_STUDIO_STATE, attentionBackend: "sage" }).advanced).toMatchObject({ attention_backend: "sage" });
+  });
+});

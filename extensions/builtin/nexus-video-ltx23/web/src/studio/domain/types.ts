@@ -5,6 +5,7 @@ export type FitMode = "trim" | "pad";
 export type SeamMode = "cut" | "rife_bridge";
 export type JoinMode = "extend" | "handoff";
 export type ContextTiling = "temporal" | "width";
+export type AttentionBackend = "native" | "sage";
 export type OutputFps = 48 | 60;
 export type FrameAspect = "16:9" | "9:16" | "1:1" | "4:3" | "3:4" | "21:9";
 export type AspectChoice = "auto" | "custom" | FrameAspect;
@@ -68,6 +69,7 @@ export interface StudioState {
   joinMode: JoinMode;
   extendContextFrames: number;
   extendContextTiling: ContextTiling;
+  attentionBackend: AttentionBackend;
   colorLock: boolean;
   presetId: string;
   knobs: Ltx25Knobs;

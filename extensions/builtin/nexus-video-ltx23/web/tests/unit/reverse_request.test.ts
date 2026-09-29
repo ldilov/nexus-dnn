@@ -132,3 +132,12 @@ describe("frameChoiceFor", () => {
     expect(frameChoiceFor({ width: 1280, height: 720 })).toEqual({ aspect: "16:9", tier: "draft" });
   });
 });
+
+describe("attention backend restore", () => {
+  it("restores sage and treats an absent field as native", () => {
+    const stored = buildLtx25Request({ ...DEFAULT_STUDIO_STATE, prompt: "p", imageArtifactId: "img", attentionBackend: "sage" });
+    expect(requestToStudioState(stored, DEFAULT_STUDIO_STATE).attentionBackend).toBe("sage");
+    const { attention_backend: _a, ...advanced } = stored.advanced ?? {};
+    expect(requestToStudioState({ ...stored, advanced }, { ...DEFAULT_STUDIO_STATE, attentionBackend: "sage" }).attentionBackend).toBe("native");
+  });
+});

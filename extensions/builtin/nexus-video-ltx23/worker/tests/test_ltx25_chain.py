@@ -47,6 +47,7 @@ class _Harness:
         self.errors: list[tuple[Any, str]] = []
         self.error_data: list[Any] = []
         self.bridge_fallbacks: list[str] = []
+        self.render_fallbacks: list[str] = []
         self.cancel_in_stitch = False
         self.cancel_in_post = False
         self.fail_index = fail_index
@@ -61,6 +62,8 @@ class _Harness:
         if kw["segment_index"] == self.fail_index:
             raise R.RenderStageError("denoise_failed", "boom")
         self.renders.append(kw)
+        if kw.get("fallbacks") is not None:
+            kw["fallbacks"].extend(self.render_fallbacks)
         await kw["on_progress"]("denoising", 0.5)
         kw["out_mp4"].parent.mkdir(parents=True, exist_ok=True)
         kw["out_mp4"].write_bytes(f"seg{kw['segment_index']}".encode())
@@ -287,6 +290,15 @@ def test_stitch_fallbacks_reach_done_alongside_the_post_fallbacks(monkeypatch, t
 
     (done,) = h.worker.named(Notifications.DONE)
     assert done["fallbacks"] == ["bridge:linear", "realesrgan_missing"]
+
+
+def test_attention_fallback_from_the_render_reaches_done(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch)
+    h.render_fallbacks = ["attention:native"]
+    h.run(_params(tmp_path, n=1))
+
+    (done,) = h.worker.named(Notifications.DONE)
+    assert done["fallbacks"] == ["attention:native", "realesrgan_missing"]
 
 
 def test_stitch_and_post_work_under_the_run_workdir(monkeypatch, tmp_path):

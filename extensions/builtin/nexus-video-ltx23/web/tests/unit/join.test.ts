@@ -133,3 +133,11 @@ describe("recipe copy", () => {
     expect(RECIPE_COPY.handoff.hint).toBeUndefined();
   });
 });
+
+describe("attention backend sanitize", () => {
+  it("defaults to native and rejects unknown values", () => {
+    expect(sanitizeState({}).attentionBackend).toBe("native");
+    expect(sanitizeState({ attentionBackend: "flash" }).attentionBackend).toBe("native");
+    expect(sanitizeState({ attentionBackend: "sage" }).attentionBackend).toBe("sage");
+  });
+});

@@ -1,6 +1,6 @@
 import { validateDelivered } from "./delivered";
 import { FRAME_ASPECTS, FRAME_TIERS, validateRatio } from "./frame";
-import { CONTEXT_TILINGS, JOIN_MODES, snapContextFrames } from "./join";
+import { ATTENTION_BACKENDS, CONTEXT_TILINGS, JOIN_MODES, snapContextFrames } from "./join";
 import { MAX_DURATION_S, MIN_DURATION_S } from "./length";
 import { DEFAULT_STUDIO_STATE } from "./profile_d";
 import { MAX_SEED, SEED_MODES } from "./seed";
@@ -92,6 +92,7 @@ export function sanitizeState(raw: Rec): StudioState {
     joinMode: oneOf(raw.joinMode, JOIN_MODES, d.joinMode),
     extendContextFrames: snapContextFrames(raw.extendContextFrames, d.extendContextFrames),
     extendContextTiling: oneOf(raw.extendContextTiling, CONTEXT_TILINGS, d.extendContextTiling),
+    attentionBackend: oneOf(raw.attentionBackend, ATTENTION_BACKENDS, d.attentionBackend),
     colorLock: bool(raw.colorLock, d.colorLock),
     presetId: str(raw.presetId, d.presetId),
     knobs: sanitizeKnobs(knobs),

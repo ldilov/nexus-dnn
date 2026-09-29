@@ -135,6 +135,8 @@ export interface AdvancedSettings {
   extend_context_frames?: number;
   /** Extend context VAE tiling: temporal is X1t (default), width is X1 (lower VRAM). */
   extend_context_tiling?: "temporal" | "width";
+  /** Video self-attention backend; omitted means native. */
+  attention_backend?: "native" | "sage";
   color_lock?: boolean;
 }
 

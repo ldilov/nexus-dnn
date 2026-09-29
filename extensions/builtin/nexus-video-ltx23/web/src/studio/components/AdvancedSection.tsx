@@ -9,6 +9,7 @@ import {
   MIN_CONTEXT_FRAMES,
   PROFILE_D_ID,
   PROFILE_D_KNOBS,
+  type AttentionBackend,
   type Sampler,
   type SeamMode,
   effectiveSeamMode,
@@ -32,6 +33,11 @@ const SAMPLERS: readonly { value: Sampler; label: string }[] = [
 const SEAMS: readonly { value: SeamMode; label: string }[] = [
   { value: "cut", label: "Cut" },
   { value: "rife_bridge", label: "RIFE bridge" },
+];
+
+const ATTENTIONS: readonly { value: AttentionBackend; label: string }[] = [
+  { value: "native", label: "Native (BF16)" },
+  { value: "sage", label: "SageAttention 2 (faster)" },
 ];
 
 const two = (v: number): string => v.toFixed(2);
@@ -103,6 +109,11 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
             checked={value.colorLock}
             onChange={(colorLock) => onChange({ colorLock })}
           />
+        </div>
+        <div className={s.field}>
+          <span className={s.label}>Attention</span>
+          <Segmented label="Attention" options={ATTENTIONS} value={value.attentionBackend} onChange={(attentionBackend) => onChange({ attentionBackend })} />
+          <p className={s.hint}>SageAttention 2 speeds up denoising on RTX 50; falls back to Native if unavailable.</p>
         </div>
         <div className={css.pair}>
           <div className={s.field}>

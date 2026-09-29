@@ -14,6 +14,7 @@ import importlib
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Any, Callable
 
 from .io_safety import sanitize_workdir
@@ -331,6 +332,7 @@ async def _render_job(
     on_progress: ProgressFn,
     generation: int,
     context_video: Path | None = None,
+    fallbacks: list[str] | None = None,
 ) -> Path:
     """Render one job, extract its tail frame, emit its lifecycle; returns the tail."""
     run_id = rs.run_id
@@ -361,6 +363,7 @@ async def _render_job(
         on_progress=on_progress,
         context_video=context_video,
         context_frames=job.context_frames,
+        fallbacks=fallbacks,
     )
     tail = await run_stage(
         "tail_extract_failed", _post().extract_tail_frame, raw, layout.tail(job.index)
@@ -411,6 +414,7 @@ async def _stitch_and_post(
     base_fps: int,
     progress: _Progress,
     logger: Any,
+    render_fallbacks: Sequence[str] = (),
 ) -> tuple[Any, list[str]]:
     missing = [i for i in range(count) if not layout.raw(i).is_file()]
     if missing:
@@ -452,7 +456,7 @@ async def _stitch_and_post(
         cancel_check=lambda: _raise_if_cancelled(rs),
         **_delivered_size(advanced),
     )
-    fallbacks = [*stitch_fallbacks, *result.fallbacks]
+    fallbacks = [*render_fallbacks, *stitch_fallbacks, *result.fallbacks]
     if fallbacks:
         logger.info("ltx25.post_fallbacks", fallbacks=fallbacks)
     return result, fallbacks
@@ -546,6 +550,7 @@ async def _chain(
         embeds = await _encode_for(pending, recipe, paths=paths, logger=logger)
 
     condition = _input_image_path(raw_params)
+    render_fallbacks: list[str] = []
     position = 0
     for job in jobs:
         if job.index not in pending_indices:
@@ -559,6 +564,7 @@ async def _chain(
             advanced=advanced, paths=paths, embeds=embeds, image_path=condition,
             logger=logger, on_progress=progress.for_segment(position, len(pending)),
             generation=position + 1, context_video=_context_source(job, layout),
+            fallbacks=render_fallbacks,
         )
         condition = str(tail)
         position += 1
@@ -567,6 +573,7 @@ async def _chain(
     result, fallbacks = await _stitch_and_post(
         rs=rs, raw_params=raw_params, advanced=advanced, layout=layout, count=count,
         base_fps=jobs[0].geometry["frame_rate"], progress=progress, logger=logger,
+        render_fallbacks=render_fallbacks,
     )
     await _emit_final(
         worker, rs.run_id, result=result, fallbacks=fallbacks, raw_params=raw_params,

@@ -526,6 +526,10 @@ components:
           type: string
           enum: [temporal, width]
           description: How the extend context clip is VAE-encoded. temporal (X1t) tiles over frames; width (X1) tiles spatially for lower VRAM. Ignored in handoff mode. Defaults to temporal.
+        attention_backend:
+          type: string
+          enum: [native, sage]
+          description: LTX-2.5 video self-attention kernel. native is BF16 torch SDPA; sage is SageAttention 2 (faster, falls back to native when unavailable). Defaults to native.
         output_width:
           type: integer
           minimum: 256

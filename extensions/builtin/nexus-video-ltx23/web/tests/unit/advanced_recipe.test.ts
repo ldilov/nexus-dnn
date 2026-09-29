@@ -17,3 +17,11 @@ describe("isRecommendedRecipe", () => {
     expect(isRecommendedRecipe({ ...x1, ...RECIPE_RESET })).toBe(true);
   });
 });
+
+describe("attention backend recipe", () => {
+  it("makes sage Custom and Reset restores native", () => {
+    const sage = { ...DEFAULT_STUDIO_STATE, attentionBackend: "sage" as const };
+    expect(isRecommendedRecipe(sage)).toBe(false);
+    expect(isRecommendedRecipe({ ...sage, ...RECIPE_RESET })).toBe(true);
+  });
+});
