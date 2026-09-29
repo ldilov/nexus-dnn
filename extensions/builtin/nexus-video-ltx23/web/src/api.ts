@@ -124,6 +124,10 @@ export interface AdvancedSettings {
   upscale_engine?: "off" | "realesrgan";
   upscale_target?: "1080p" | "1440p" | "2160p";
   seam_mode?: "cut" | "rife_bridge";
+  /** Segment join: extend continues the previous latent tail; handoff restarts from its last frame. Default extend. */
+  join_mode?: "extend" | "handoff";
+  /** Extend context frames: 9–97 with (C-1)%8==0. Default 73. */
+  extend_context_frames?: number;
   color_lock?: boolean;
 }
 

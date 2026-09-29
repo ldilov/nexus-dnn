@@ -1,5 +1,5 @@
 import { MAX_FRAME_AREA } from "./frame";
-import type { FrameDims, SegmentPlan, UpscaleTarget } from "./types";
+import type { FrameDims, JoinMode, SegmentPlan, UpscaleTarget } from "./types";
 
 export const SEGMENT_SECONDS = 5;
 export const FRAMES_PER_SEGMENT = 121;
@@ -16,6 +16,8 @@ const ONCE_PER_RUN = { low: 1.17, high: 1.68 };
 const RIFE_PER_SEGMENT = { low: 0.14, high: 0.2 };
 const UPSCALE_PER_SEGMENT = { low: 3.6, high: 4.3 };
 const UHD_ENCODE_FACTOR = 1.1;
+/* Extend segments after the first: 150-180 s against 120 s for a last-frame handoff segment. */
+const EXTEND_SURCHARGE = { low: 0.25, high: 0.5 };
 const UHD_TARGET: UpscaleTarget = "2160p";
 
 export interface MinutesRange {
@@ -31,6 +33,7 @@ export interface RenderEtaOptions {
   frame?: FrameDims | null;
   outputFps?: number;
   upscaleTarget?: UpscaleTarget;
+  joinMode?: JoinMode;
 }
 
 /** Segment denoising, then one finishing pass (RIFE, then upscale) over the stitched video. */
@@ -77,6 +80,16 @@ function finishingRaw(opts: RenderEtaOptions, k: number): MinutesRange {
   };
 }
 
+/** Extra minutes the extend joins add: every segment after the first re-renders overlapping context. */
+function extendSurcharge(seg: MinutesRange, n: number, joinMode: JoinMode | undefined): MinutesRange {
+  const joins = joinMode === "extend" ? Math.max(0, n - 1) : 0;
+  return { low: seg.low * EXTEND_SURCHARGE.low * joins, high: seg.high * EXTEND_SURCHARGE.high * joins };
+}
+
+function plus(a: MinutesRange, b: MinutesRange): MinutesRange {
+  return { low: a.low + b.low, high: a.high + b.high };
+}
+
 function scaled(raw: MinutesRange, n: number, once: MinutesRange = { low: 0, high: 0 }): MinutesRange {
   const fixed = n > 0 ? once : { low: 0, high: 0 };
   return {
@@ -91,11 +104,18 @@ export function estimateRenderPhases(segmentCount: number, opts: RenderEtaOption
   const k = frameAreaScale(opts.frame);
   const seg = segmentRaw(k);
   const fin = finishingRaw(opts, k);
+  const once = plus(ONCE_PER_RUN, extendSurcharge(seg, n, opts.joinMode));
   return {
-    segments: scaled(seg, n, ONCE_PER_RUN),
+    segments: scaled(seg, n, once),
     finishing: scaled(fin, n),
-    total: scaled({ low: seg.low + fin.low, high: seg.high + fin.high }, n, ONCE_PER_RUN),
+    total: scaled(plus(seg, fin), n, once),
   };
+}
+
+/** Marginal minutes extend joins cost over last-frame handoffs for this chain. */
+export function extendCostMinutes(segmentCount: number, frame?: FrameDims | null): MinutesRange {
+  const n = Math.max(0, segmentCount);
+  return scaled(extendSurcharge(segmentRaw(frameAreaScale(frame)), n, "extend"), 1);
 }
 
 export function estimateRenderMinutes(segmentCount: number, opts: RenderEtaOptions): MinutesRange {

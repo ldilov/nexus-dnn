@@ -45,4 +45,8 @@ export const seedHint = style({ flexBasis: "100%", margin: 0, fontSize: "12.5px"
 
 export const seedError = style([seedHint, { color: c.errorText }]);
 
+export const joinRow = style([seedRow]);
+
+export const joinQuiet = style([seedHint, { fontFamily: font.mono, fontSize: "11.5px" }]);
+
 export const rounded = style({ margin: 0, fontSize: "12.5px", color: c.textSoft });

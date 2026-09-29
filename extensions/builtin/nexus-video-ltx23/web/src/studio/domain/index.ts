@@ -1,5 +1,6 @@
 export * from "./build_request";
 export * from "./frame";
+export * from "./join";
 export * from "./length";
 export * from "./output";
 export * from "./persist";

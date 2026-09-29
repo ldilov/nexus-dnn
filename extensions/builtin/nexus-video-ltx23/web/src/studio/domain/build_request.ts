@@ -1,5 +1,6 @@
 import type { AdvancedSettings, CreateRenderRequest } from "../../api";
 import { resolveFrame } from "./frame";
+import { effectiveSeamMode, snapContextFrames } from "./join";
 import { clampDuration, deriveSegments } from "./length";
 import { computeOutputSpec } from "./output";
 import { clampKnobs, sanitizeOverrides } from "./sanitize";
@@ -30,7 +31,9 @@ function buildAdvanced(s: StudioState): AdvancedSettings {
     output_fps: computeOutputSpec(s).fps,
     upscale_engine: s.upscale ? "realesrgan" : "off",
     upscale_target: s.upscaleTarget,
-    seam_mode: s.seamMode,
+    seam_mode: effectiveSeamMode(s),
+    join_mode: s.joinMode,
+    extend_context_frames: snapContextFrames(s.extendContextFrames),
     color_lock: s.colorLock,
   };
 }

@@ -1866,6 +1866,14 @@ fn insert_ltx25_keys(block: &mut Value, a: &AdvancedSettings) {
         a.seam_mode.and_then(|v| serde_json::to_value(v).ok()),
     );
     put("color_lock", a.color_lock.map(Value::from));
+    put(
+        "join_mode",
+        a.join_mode.and_then(|v| serde_json::to_value(v).ok()),
+    );
+    put(
+        "extend_context_frames",
+        a.extend_context_frames.map(Value::from),
+    );
 }
 
 #[cfg(test)]
@@ -2571,6 +2579,8 @@ mod tests {
             "upscale_target",
             "seam_mode",
             "color_lock",
+            "join_mode",
+            "extend_context_frames",
         ];
         let d = build_advanced_block(&AdvancedSettings::default(), "nexus.video.ltx23.fake");
         for k in keys {
@@ -2593,6 +2603,8 @@ mod tests {
             upscale_target: Some(UpscaleTarget::P1440),
             seam_mode: Some(SeamMode::RifeBridge),
             color_lock: Some(true),
+            join_mode: Some(crate::schemas::JoinMode::Handoff),
+            extend_context_frames: Some(41),
             ..AdvancedSettings::default()
         };
         let b = build_advanced_block(&advanced, "nexus.video.ltx23.fake");
@@ -2612,6 +2624,8 @@ mod tests {
         assert_eq!(b["upscale_target"].as_str(), Some("1440p"));
         assert_eq!(b["seam_mode"].as_str(), Some("rife_bridge"));
         assert_eq!(b["color_lock"].as_bool(), Some(true));
+        assert_eq!(b["join_mode"].as_str(), Some("handoff"));
+        assert_eq!(b["extend_context_frames"].as_u64(), Some(41));
     }
 
     #[test]

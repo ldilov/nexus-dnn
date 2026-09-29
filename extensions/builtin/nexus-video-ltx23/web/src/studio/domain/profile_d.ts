@@ -1,3 +1,4 @@
+import { DEFAULT_CONTEXT_FRAMES, DEFAULT_JOIN_MODE } from "./join";
 import type { Ltx25Knobs, StudioState } from "./types";
 
 export const PROFILE_D_ID = "ltx25-i2v-official";
@@ -29,6 +30,8 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   upscale: false,
   upscaleTarget: "1080p",
   seamMode: "cut",
+  joinMode: DEFAULT_JOIN_MODE,
+  extendContextFrames: DEFAULT_CONTEXT_FRAMES,
   colorLock: false,
   presetId: PROFILE_D_ID,
   knobs: PROFILE_D_KNOBS,

@@ -83,6 +83,7 @@ describe("buildLtx25Request", () => {
       upscale: true,
       upscaleTarget: "1440p",
       seamMode: "rife_bridge",
+      joinMode: "handoff",
       colorLock: true,
     });
     expect(req.advanced).toMatchObject({
@@ -90,8 +91,16 @@ describe("buildLtx25Request", () => {
       upscale_engine: "realesrgan",
       upscale_target: "1440p",
       seam_mode: "rife_bridge",
+      join_mode: "handoff",
       color_lock: true,
     });
+  });
+  it("defaults to extend joins with 73 context frames", () => {
+    expect(buildLtx25Request(DEFAULT_STUDIO_STATE).advanced).toMatchObject({ join_mode: "extend", extend_context_frames: 73 });
+  });
+  it("forces a cut seam under extend and snaps the context length onto the 8n+1 grid", () => {
+    const req = buildLtx25Request({ ...DEFAULT_STUDIO_STATE, seamMode: "rife_bridge", joinMode: "extend", extendContextFrames: 30 });
+    expect(req.advanced).toMatchObject({ seam_mode: "cut", join_mode: "extend", extend_context_frames: 33 });
   });
   it("turns overrides into scenes sized to the derived segment count", () => {
     const req = buildLtx25Request({

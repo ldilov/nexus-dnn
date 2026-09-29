@@ -35,6 +35,11 @@ _DEFAULT_KEEP_RESIDENT = 32
 _LONG_CLIP_FRAMES = 300
 _DEFAULT_KEEP_RESIDENT_LONG = 8
 
+_DEFAULT_JOIN_MODE = "extend"
+_DEFAULT_EXTEND_CONTEXT_FRAMES = 73
+_EXTEND_KEEP_STAGE2 = 16
+_LEAN_STAGE2_FRAMES = 121
+
 _SHIPPED_STAGE2_SIGMAS = (0.909375, 0.725, 0.421875, 0.0)
 
 _VIDEO_GEOMETRY_KEYS = (
@@ -98,6 +103,8 @@ class RenderRecipe:
     guided: bool
     seed: int
     gemma_resident_layers: int | None = None
+    join_mode: str = _DEFAULT_JOIN_MODE
+    extend_context_frames: int = _DEFAULT_EXTEND_CONTEXT_FRAMES
 
 
 def _opt_float(advanced: dict[str, Any], key: str, default: float) -> float:
@@ -146,6 +153,11 @@ def _first_int(candidates: Sequence[Any], default: int) -> int:
     return default
 
 
+def _join_mode(advanced: dict[str, Any]) -> str:
+    raw = str(advanced.get("join_mode") or _DEFAULT_JOIN_MODE).strip().lower()
+    return "handoff" if raw == "handoff" else _DEFAULT_JOIN_MODE
+
+
 def resolve_recipe(raw_params: dict[str, Any], advanced: dict[str, Any]) -> RenderRecipe:
     """Profile D, overridden key-by-key by explicit `advanced` values (0 included)."""
     from . import pipeline_ltx2 as p2
@@ -182,6 +194,9 @@ def resolve_recipe(raw_params: dict[str, Any], advanced: dict[str, Any]) -> Rend
         guided=guidance > 1.0 + 1e-6 and bool(negative),
         seed=_first_int((advanced.get("seed"), raw_params.get("seed")), _DEFAULT_SEED),
         gemma_resident_layers=_opt_int(advanced, "gemma_resident_layers"),
+        join_mode=_join_mode(advanced),
+        extend_context_frames=_opt_int(advanced, "extend_context_frames")
+        or _DEFAULT_EXTEND_CONTEXT_FRAMES,
     )
 
 
@@ -231,9 +246,16 @@ def _resolve_keep_resident(
     return min(48, n)
 
 
-def _resolve_keep_resident_stage2(advanced: dict[str, Any], keep_stage1: int) -> int:
-    """Refine-pass slice: unset or `-1` = stage-1 value (no rebalance), else 0..keep_stage1."""
+def _resolve_keep_resident_stage2(
+    advanced: dict[str, Any], keep_stage1: int, num_frames: int | None = None
+) -> int:
+    """Refine-pass slice: `-1` = stage-1 value, else 0..keep_stage1.
+
+    Unset above 121 frames defaults to `min(keep_stage1, 16)`; an explicit value wins.
+    """
     raw = advanced.get("keep_resident_blocks_stage2")
+    if raw is None and num_frames is not None and int(num_frames) > _LEAN_STAGE2_FRAMES:
+        return min(keep_stage1, _EXTEND_KEEP_STAGE2)
     try:
         n = -1 if raw is None else int(raw)
     except (TypeError, ValueError):
@@ -353,14 +375,23 @@ async def _encode_conditioning(
     geometry: dict[str, int],
     image_path: str | None,
     logger: Any,
+    context_video: Path | None = None,
+    context_frames: int = 0,
 ) -> _Conditioning:
-    """VAE-encode keyframe / still span / reference BEFORE the transformer loads."""
-    if not image_path:
+    """VAE-encode keyframe / still span / reference BEFORE the transformer loads.
+
+    With `context_video` the previous clip's tail replaces keyframe and span.
+    """
+    if not image_path and context_video is None:
         logger.info("ltx25.keyframe_ready", mode="t2v")
         return _Conditioning(stage1=[], stage2=[])
     geo_half = {**geometry, "width": geometry["width"] // 2, "height": geometry["height"] // 2}
     code = "keyframe_encode_failed"
     vae = paths.video_vae
+    if context_video is not None:
+        return await _encode_extend_conditioning(
+            recipe, vae, image_path, geometry, geo_half, context_video, context_frames, logger
+        )
     kf_half = await run_stage(
         code, native.encode_keyframe, vae, image_path, geo_half, logger, recipe.keyframe_strength
     )
@@ -407,6 +438,39 @@ async def _encode_conditioning(
         stage1=assemble(kf_half, still_half, ref_half, geo_half["num_frames"]),
         stage2=assemble(kf_full, still_full, ref_full, geometry["num_frames"]),
     )
+
+
+async def _encode_extend_conditioning(
+    recipe: RenderRecipe,
+    vae: Path,
+    image_path: str | None,
+    geometry: dict[str, int],
+    geo_half: dict[str, int],
+    context_video: Path,
+    context_frames: int,
+    logger: Any,
+) -> _Conditioning:
+    code = "keyframe_encode_failed"
+    stage1 = [native.build_context_condition(await run_stage(
+        code, native.encode_context_clip, vae, context_video, geo_half, context_frames, logger
+    ))]
+    stage2 = [native.build_context_condition(await run_stage(
+        code, native.encode_context_clip, vae, context_video, geometry, context_frames, logger
+    ))]
+    if image_path and recipe.ref_on_stage1:
+        ref = await run_stage(
+            code, native.encode_reference_video, vae, image_path, geo_half,
+            geo_half["num_frames"], logger,
+        )
+        stage1.append(native.build_reference_condition(ref, recipe.reference_strength))
+    if image_path and recipe.ref_on_stage2:
+        ref = await run_stage(
+            code, native.encode_reference_video, vae, image_path, geometry,
+            geometry["num_frames"], logger,
+        )
+        stage2.append(native.build_reference_condition(ref, recipe.reference_strength))
+    logger.info("ltx25.keyframe_ready", mode="extend", context_frames=context_frames)
+    return _Conditioning(stage1=stage1, stage2=stage2)
 
 
 def _driver_vram_gb(torch: Any) -> float:
@@ -469,8 +533,13 @@ async def render_segment(
     segment_count: int,
     logger: Any,
     on_progress: ProgressFn,
+    context_video: Path | None = None,
+    context_frames: int = 0,
 ) -> Path:
     """Render one profile-D clip conditioned on `image_path` and write `out_mp4`.
+
+    With `context_video` the window is `context_frames + F - 1` frames and the
+    first `context_frames - 1` decoded frames are dropped.
 
     Raises `RenderStageError` (wire code attached) or `SegmentCancelled`; the
     caller owns error notifications. Cancellation is checked between stages.
@@ -481,7 +550,7 @@ async def render_segment(
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     keep = _resolve_keep_resident(advanced, geometry.get("num_frames"))
-    keep2 = _resolve_keep_resident_stage2(advanced, keep)
+    keep2 = _resolve_keep_resident_stage2(advanced, keep, geometry.get("num_frames"))
     generation = int(getattr(rs, "generation_count", 0) or 0)
 
     stack = conditioning = grid_latent = frames = None
@@ -489,7 +558,8 @@ async def render_segment(
         _raise_if_cancelled(rs)
         await on_progress("keyframe", 0.02)
         conditioning = await _encode_conditioning(
-            paths=paths, recipe=recipe, geometry=geometry, image_path=image_path, logger=logger
+            paths=paths, recipe=recipe, geometry=geometry, image_path=image_path, logger=logger,
+            context_video=context_video, context_frames=context_frames,
         )
 
         _raise_if_cancelled(rs)
@@ -571,6 +641,8 @@ async def render_segment(
             p2._resolve_vae_tiling(advanced),
         )
         grid_latent = None
+        if context_video is not None:
+            frames = _trim_context(frames, context_frames, geometry["num_frames"])
         out_mp4.parent.mkdir(parents=True, exist_ok=True)
         await run_stage("encode_failed", p2._write_frames_as_mp4, frames, out_mp4, geometry["frame_rate"])
         del frames
@@ -580,6 +652,17 @@ async def render_segment(
     finally:
         stack = conditioning = grid_latent = frames = None
         _release_cache_quietly(logger)
+
+
+def _trim_context(frames: Any, context_frames: int, window: int) -> Any:
+    """Drop the context replay: keep `frames[C-1:]`, i.e. `window - C + 1` frames."""
+    kept = frames[context_frames - 1 :]
+    expected = window - context_frames + 1
+    if len(kept) != expected:
+        raise RenderStageError(
+            "decode_failed", f"extend trim kept {len(kept)} frames, expected {expected}"
+        )
+    return kept
 
 
 def _release_cache_quietly(logger: Any) -> None:

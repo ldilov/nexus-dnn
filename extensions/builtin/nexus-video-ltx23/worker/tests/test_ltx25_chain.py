@@ -226,6 +226,7 @@ def test_stitch_and_post_run_once_with_the_mapped_arguments(monkeypatch, tmp_pat
     h = _Harness(monkeypatch)
     params = _params(tmp_path, advanced={
         "seam_mode": "rife_bridge", "color_lock": True, "output_fps": 60,
+        "join_mode": "handoff",
         "upscale_engine": "realesrgan", "upscale_target": "1440p",
     })
     params["video"]["output_fps"] = 48
@@ -323,7 +324,7 @@ def test_payload_without_segments_renders_one_clip_of_the_resolved_geometry(monk
 
 def test_per_segment_frame_count_reaches_the_render(monkeypatch, tmp_path):
     h = _Harness(monkeypatch)
-    params = _params(tmp_path, n=2)
+    params = _params(tmp_path, n=2, advanced={"join_mode": "handoff"})
     params["video"]["segments"][1]["frame_count"] = 73
     h.run(params)
     assert [r["geometry"]["num_frames"] for r in h.renders] == [121, 73]
@@ -453,7 +454,7 @@ def test_retry_conditions_on_the_prior_tail_and_does_not_stitch(monkeypatch, tmp
     _seg(tmp_path, 0).parent.mkdir(parents=True)
     _seg(tmp_path, 0, "last_frame.png").write_bytes(b"tail0")
     h = _Harness(monkeypatch)
-    params = _params(tmp_path)
+    params = _params(tmp_path, advanced={"join_mode": "handoff"})
     del params["input_image"]
 
     rs = h.retry(params, 1)
@@ -486,6 +487,169 @@ def test_retry_of_an_unknown_index_is_invalid(monkeypatch, tmp_path):
     h = _Harness(monkeypatch)
     h.retry(_params(tmp_path), 9)
     assert [c for c, _ in h.errors] == [ErrorCodes.INVALID_PARAMS]
+
+
+def _put_prior(tmp_path, idx):
+    _seg(tmp_path, idx).parent.mkdir(parents=True, exist_ok=True)
+    _seg(tmp_path, idx).write_bytes(f"old{idx}".encode())
+    _seg(tmp_path, idx, "last_frame.png").write_bytes(f"tail{idx}".encode())
+
+
+def test_extend_is_the_default_and_passes_the_prior_raw_with_a_193_window(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch)
+
+    h.run(_params(tmp_path))
+
+    first, second, third = h.renders
+    assert first["context_video"] is None and first["context_frames"] == 0
+    assert first["image_path"] == str(tmp_path / "input.png")
+    assert first["geometry"]["num_frames"] == 121
+    assert second["context_video"] == _seg(tmp_path, 0)
+    assert third["context_video"] == _seg(tmp_path, 1)
+    assert (second["context_frames"], second["geometry"]["num_frames"]) == (73, 193)
+
+
+def test_extend_context_frames_knob_sets_the_window(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch)
+
+    h.run(_params(tmp_path, n=2, advanced={"extend_context_frames": 25}))
+
+    assert (h.renders[1]["context_frames"], h.renders[1]["geometry"]["num_frames"]) == (25, 145)
+
+
+def test_handoff_mode_is_unchanged(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch)
+
+    h.run(_params(tmp_path, advanced={"join_mode": "handoff"}))
+
+    assert all(r["context_video"] is None and r["context_frames"] == 0 for r in h.renders)
+    assert [r["geometry"]["num_frames"] for r in h.renders] == [121, 121, 121]
+    assert Path(h.renders[1]["image_path"]) == _seg(tmp_path, 0, "last_frame.png")
+
+
+def test_extend_resume_uses_the_raw_already_on_disk(monkeypatch, tmp_path):
+    for i in range(2):
+        _put_prior(tmp_path, i)
+    h = _Harness(monkeypatch)
+    params = _params(tmp_path, n=4, resumed_from_segment=2)
+    params["video"]["segments"] = params["video"]["segments"][2:]
+
+    h.run(params)
+
+    assert [r["segment_index"] for r in h.renders] == [2, 3]
+    assert h.renders[0]["context_video"] == _seg(tmp_path, 1)
+    assert h.renders[0]["geometry"]["num_frames"] == 193
+    assert h.renders[1]["context_video"] == _seg(tmp_path, 2)
+
+
+def test_extend_retry_uses_the_prior_raw(monkeypatch, tmp_path):
+    _put_prior(tmp_path, 0)
+    h = _Harness(monkeypatch)
+
+    h.retry(_params(tmp_path), 1)
+
+    assert h.renders[0]["context_video"] == _seg(tmp_path, 0)
+
+
+def test_extend_retry_without_the_prior_raw_reports_segment_missing(monkeypatch, tmp_path):
+    _seg(tmp_path, 0).parent.mkdir(parents=True)
+    _seg(tmp_path, 0, "last_frame.png").write_bytes(b"tail0")
+    h = _Harness(monkeypatch)
+
+    h.retry(_params(tmp_path), 1)
+
+    assert [c for c, _ in h.errors] == [ErrorCodes.SEGMENT_MISSING]
+    assert h.renders == []
+
+
+def test_extend_forces_cut_and_logs_the_override(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch)
+
+    h.run(_params(tmp_path, advanced={"seam_mode": "rife_bridge"}))
+
+    assert h.stitches[0][1]["seam_mode"] == "cut"
+    assert "ltx25.seam_mode_overridden" in [e for e, _ in h.logger.events]
+
+
+def test_extend_with_cut_does_not_log_an_override(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch)
+
+    h.run(_params(tmp_path))
+
+    assert "ltx25.seam_mode_overridden" not in [e for e, _ in h.logger.events]
+
+
+def test_context_is_clamped_to_the_largest_8n_plus_1_of_a_short_prior(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch)
+    params = _params(tmp_path, n=2)
+    params["video"]["segments"][0]["frame_count"] = 41
+
+    h.run(params)
+
+    assert (h.renders[1]["context_frames"], h.renders[1]["geometry"]["num_frames"]) == (41, 161)
+
+
+def test_a_window_over_505_frames_is_rejected(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch)
+    params = _params(tmp_path, n=2, advanced={"extend_context_frames": 97})
+    for seg in params["video"]["segments"]:
+        seg["frame_count"] = 425
+
+    h.run(params)
+
+    assert [c for c, _ in h.errors] == [ErrorCodes.INVALID_PARAMS]
+    assert h.renders == []
+
+
+def _probe_frames(monkeypatch, frames):
+    monkeypatch.setattr(C, "_raw_frame_count", lambda path: frames.get(path.parent.name))
+
+
+@pytest.mark.parametrize(("prior", "expected"), [(97, 73), (65, 65)])
+def test_resume_derives_the_context_from_the_prior_raw_on_disk(
+    monkeypatch, tmp_path, prior, expected
+):
+    _put_prior(tmp_path, 0)
+    _probe_frames(monkeypatch, {"000": prior})
+    h = _Harness(monkeypatch)
+    params = _params(tmp_path, n=2, resumed_from_segment=1, advanced={"extend_context_frames": 73})
+    params["video"]["segments"] = params["video"]["segments"][1:]
+
+    h.run(params)
+
+    assert h.renders[0]["context_frames"] == expected
+    assert "ltx25.prior_frames_probed" in [e for e, _ in h.logger.events]
+
+
+@pytest.mark.parametrize(("prior", "expected"), [(97, 73), (65, 65)])
+def test_retry_context_matches_the_resume_context(monkeypatch, tmp_path, prior, expected):
+    _put_prior(tmp_path, 0)
+    h = _Harness(monkeypatch)
+    params = _params(tmp_path, n=2, advanced={"extend_context_frames": 73})
+    params["video"]["segments"][0]["frame_count"] = prior
+
+    h.retry(params, 1)
+
+    assert h.renders[0]["context_frames"] == expected
+
+
+def test_resume_falls_back_to_frames_per_segment_when_the_raw_is_unreadable(
+    monkeypatch, tmp_path
+):
+    _put_prior(tmp_path, 0)
+    _probe_frames(monkeypatch, {})
+    h = _Harness(monkeypatch)
+    params = _params(tmp_path, n=2, resumed_from_segment=1, advanced={"extend_context_frames": 73})
+    params["video"]["segments"] = params["video"]["segments"][1:]
+
+    h.run(params)
+
+    assert h.renders[0]["context_frames"] == 73
+
+
+@pytest.mark.parametrize(("limit", "expected"), [(70, 65), (73, 73), (9, 9), (8, 1), (1, 1), (0, 1)])
+def test_largest_8n_plus_1_rounds_down(limit, expected):
+    assert C._largest_8n_plus_1(limit) == expected
 
 
 @pytest.mark.parametrize("mod", ["ltx25_chain"])

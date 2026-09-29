@@ -518,6 +518,15 @@ components:
         color_lock:
           type: boolean
           description: Match each segment's colour to the first segment. Defaults to false.
+        join_mode:
+          type: string
+          enum: [extend, handoff]
+          description: LTX-2.5 segment join. extend continues the previous clip; handoff starts from its last frame. Defaults to extend.
+        extend_context_frames:
+          type: integer
+          minimum: 9
+          maximum: 97
+          description: Previous-clip frames replayed as context in extend mode; must be 8n+1. Defaults to 73. Rejected when context + segment frames - 1 exceeds 505.
 
     Ltx23RenderPlan:
       type: object

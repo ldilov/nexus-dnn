@@ -1,7 +1,8 @@
 """LTX-2.5 segment chain: render `video.segments[]` tail-to-head, stitch, post.
 
-Segment 0 is conditioned on the input image, segment k+1 on segment k's last
-frame. The on-disk layout (`segments/NNN/raw.mp4` + `last_frame.png`) is the
+Segment 0 is conditioned on the input image. In `handoff` mode segment k+1
+starts from segment k's last frame; in `extend` mode (default) it continues
+segment k's tail clip. The on-disk layout (`segments/NNN/raw.mp4` + `last_frame.png`) is the
 one the host's VRAM-restart and segment-retry paths read back.
 """
 
@@ -22,6 +23,7 @@ from .ltx25_render import (
     RenderStageError,
     SegmentCancelled,
     _input_image_path,
+    _join_mode,
     _resolve_keep_resident,
     _sha256,
     encode_prompts,
@@ -41,6 +43,7 @@ _POST_START_PCT = 92.0
 _STITCH_DIR = "stitch"
 _POST_DIR = "post"
 _DONE_PCT = 100.0
+_MAX_WINDOW_FRAMES = 505
 
 
 def _post() -> Any:
@@ -54,6 +57,7 @@ class SegmentJob:
     seed: int
     prompt: str
     geometry: dict[str, int]
+    context_frames: int = 0
 
 
 @dataclass(frozen=True)
@@ -108,9 +112,16 @@ def effective_prompt(prompt_obj: Any, segment: dict[str, Any]) -> str:
 
 
 def plan_jobs(
-    raw_params: dict[str, Any], recipe: RenderRecipe, advanced: dict[str, Any]
+    raw_params: dict[str, Any],
+    recipe: RenderRecipe,
+    advanced: dict[str, Any],
+    layout: ChainLayout | None = None,
+    logger: Any = None,
 ) -> tuple[list[SegmentJob], int]:
-    """One job per `video.segments[]` entry (or one job when absent) + the full count."""
+    """One job per `video.segments[]` entry (or one job when absent) + the full count.
+
+    A trimmed (resume) payload lacks the prior segment, so its frames come from disk.
+    """
     video = _video(raw_params)
     prompt_obj = raw_params.get("prompt")
     entries = [e for e in video.get("segments") or [] if isinstance(e, dict)]
@@ -122,19 +133,80 @@ def plan_jobs(
             geometry=resolve_render_geometry(raw_params, advanced),
         )
         return [job], 1
-    jobs = [
-        SegmentJob(
-            index=int(entry.get("index", pos)),
-            seed=recipe.seed if entry.get("seed") is None else int(entry["seed"]),
-            prompt=effective_prompt(prompt_obj, entry),
-            geometry=resolve_render_geometry(
-                raw_params, advanced, num_frames=entry.get("frame_count")
-            ),
-        )
-        for pos, entry in enumerate(entries)
+    fallback_frames = resolve_render_geometry(raw_params, advanced)["num_frames"]
+    base = [
+        resolve_render_geometry(raw_params, advanced, num_frames=entry.get("frame_count"))
+        for entry in entries
     ]
+    extend = recipe.join_mode == "extend"
+    jobs = []
+    for pos, entry in enumerate(entries):
+        index = int(entry.get("index", pos))
+        geometry, context = base[pos], 0
+        if extend and index > 0:
+            prev_frames = (
+                base[pos - 1]["num_frames"]
+                if pos > 0
+                else _prior_frames(layout, index - 1, fallback_frames, logger)
+            )
+            context = min(recipe.extend_context_frames, _largest_8n_plus_1(prev_frames))
+            window = context + geometry["num_frames"] - 1
+            if window > _MAX_WINDOW_FRAMES:
+                raise RenderStageError(
+                    ErrorCodes.INVALID_PARAMS,
+                    f"extend window {window} frames exceeds {_MAX_WINDOW_FRAMES}",
+                )
+            geometry = {**geometry, "num_frames": window}
+        jobs.append(
+            SegmentJob(
+                index=index,
+                seed=recipe.seed if entry.get("seed") is None else int(entry["seed"]),
+                prompt=effective_prompt(prompt_obj, entry),
+                geometry=geometry,
+                context_frames=context,
+            )
+        )
     count = max(int(video.get("segment_count") or 0), max(j.index for j in jobs) + 1)
     return jobs, count
+
+
+def _raw_frame_count(path: Path) -> int | None:
+    """Frame count of `path`, or None when it cannot be read."""
+    try:
+        import av
+
+        with av.open(str(path)) as container:
+            stream = container.streams.video[0]
+            return stream.frames or sum(1 for _ in container.decode(stream))
+    except Exception:
+        return None
+
+
+def _prior_frames(
+    layout: ChainLayout | None, index: int, fallback: int, logger: Any
+) -> int:
+    """F_{k-1} from the prior raw clip on disk, else `fallback`; logged either way."""
+    probed = _raw_frame_count(layout.raw(index)) if layout is not None else None
+    frames = probed if probed else fallback
+    if logger is not None:
+        logger.info(
+            "ltx25.prior_frames_probed", segment=index, frames=frames, from_disk=bool(probed)
+        )
+    return frames
+
+
+def _largest_8n_plus_1(limit: int) -> int:
+    return 8 * ((max(1, limit) - 1) // 8) + 1
+
+
+def _context_source(job: SegmentJob, layout: ChainLayout) -> Path | None:
+    """The previous segment's raw clip when `job` extends it, else None."""
+    if not job.context_frames:
+        return None
+    prior = layout.raw(job.index - 1)
+    if not prior.is_file():
+        raise RenderStageError("segment_missing", f"prior raw clip missing: {prior}")
+    return prior
 
 
 def _output_fps(raw_params: dict[str, Any], advanced: dict[str, Any], base_fps: int) -> int:
@@ -241,6 +313,7 @@ async def _render_job(
     logger: Any,
     on_progress: ProgressFn,
     generation: int,
+    context_video: Path | None = None,
 ) -> Path:
     """Render one job, extract its tail frame, emit its lifecycle; returns the tail."""
     run_id = rs.run_id
@@ -269,6 +342,8 @@ async def _render_job(
         segment_count=count,
         logger=logger,
         on_progress=on_progress,
+        context_video=context_video,
+        context_frames=job.context_frames,
     )
     tail = await run_stage(
         "tail_extract_failed", _post().extract_tail_frame, raw, layout.tail(job.index)
@@ -299,6 +374,16 @@ async def _render_job(
     return Path(tail)
 
 
+def _seam_mode(advanced: dict[str, Any], logger: Any) -> str:
+    """Requested seam, forced to `cut` in extend mode (the join is already continuous)."""
+    requested = str(advanced.get("seam_mode") or "cut")
+    if _join_mode(advanced) != "extend":
+        return requested
+    if requested != "cut":
+        logger.info("ltx25.seam_mode_overridden", requested=requested, applied="cut")
+    return "cut"
+
+
 async def _stitch_and_post(
     *,
     rs: Any,
@@ -323,7 +408,7 @@ async def _stitch_and_post(
         [layout.raw(i) for i in range(count)],
         layout.stitched,
         fps=base_fps,
-        seam_mode=str(advanced.get("seam_mode") or "cut"),
+        seam_mode=_seam_mode(advanced, logger),
         color_lock=color_lock,
         reference_png=layout.reference if color_lock and layout.reference.is_file() else None,
         logger=logger,
@@ -423,10 +508,10 @@ async def _chain(
 ) -> None:
     advanced = _advanced(raw_params)
     recipe = resolve_recipe(raw_params, advanced)
-    jobs, count = plan_jobs(raw_params, recipe, advanced)
+    layout = _layout(raw_params, rs)
+    jobs, count = plan_jobs(raw_params, recipe, advanced, layout, logger)
     if any(not job.prompt for job in jobs):
         raise RenderStageError(ErrorCodes.INVALID_PARAMS, "empty prompt")
-    layout = _layout(raw_params, rs)
     resumed = _resumed_from(raw_params)
     _clear_from(layout, resumed, count)
     finalize_only = resumed is not None and resumed >= count
@@ -454,7 +539,7 @@ async def _chain(
             worker, rs, job=job, count=count, layout=layout, recipe=recipe,
             advanced=advanced, paths=paths, embeds=embeds, image_path=condition,
             logger=logger, on_progress=progress.for_segment(position, len(pending)),
-            generation=position + 1,
+            generation=position + 1, context_video=_context_source(job, layout),
         )
         condition = str(tail)
         position += 1
@@ -476,14 +561,15 @@ async def _retry(
 ) -> None:
     advanced = _advanced(raw_params)
     recipe = resolve_recipe(raw_params, advanced)
-    jobs, count = plan_jobs(raw_params, recipe, advanced)
+    layout = _layout(raw_params, rs)
+    jobs, count = plan_jobs(raw_params, recipe, advanced, layout, logger)
     job = next((j for j in jobs if j.index == segment_index), None)
     if job is None:
         raise RenderStageError(ErrorCodes.INVALID_PARAMS, f"no segment {segment_index} in plan")
     if not job.prompt:
         raise RenderStageError(ErrorCodes.INVALID_PARAMS, "empty prompt")
-    layout = _layout(raw_params, rs)
     condition = _input_image_path(raw_params)
+    context_video = _context_source(job, layout)
     if segment_index > 0:
         prior = layout.tail(segment_index - 1)
         if not prior.is_file():
@@ -496,6 +582,7 @@ async def _retry(
         worker, rs, job=job, count=count, layout=layout, recipe=recipe,
         advanced=advanced, paths=paths, embeds=embeds, image_path=condition,
         logger=logger, on_progress=progress.for_segment(0, 1), generation=1,
+        context_video=context_video,
     )
 
 

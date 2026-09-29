@@ -12,9 +12,11 @@ import {
   type ResolvedFrame,
   type SegmentPlan,
   type StudioState,
+  LEGACY_JOIN_MODE,
   computeOutputSpec,
   deriveSegments,
   estimateRenderPhases,
+  extendCostMinutes,
   resolveFrame,
   upscaleApplies,
 } from "./domain";
@@ -25,6 +27,7 @@ export interface ComposePlan {
   spec: OutputSpec;
   phases: RenderPhases;
   eta: MinutesRange;
+  extendCost: MinutesRange;
   upscaleOn: boolean;
   segmentMs: number;
   finishingMs: number;
@@ -58,6 +61,7 @@ export function composePlan(state: StudioState, source: FrameDims | null): Compo
     frame,
     outputFps: state.outputFps,
     upscaleTarget: state.upscaleTarget,
+    joinMode: state.joinMode,
   });
   const summary = [
     `${plan.segmentCount} seg`,
@@ -70,6 +74,7 @@ export function composePlan(state: StudioState, source: FrameDims | null): Compo
     spec,
     phases,
     eta: phases.total,
+    extendCost: extendCostMinutes(plan.segmentCount, frame),
     upscaleOn,
     segmentMs: segmentEstimateMs(plan.segmentCount, phases.segments),
     finishingMs: midMs(phases.finishing),
@@ -90,6 +95,7 @@ export function runEstimate(run: RenderRun, recent: RecentRun | null): RunEstima
     frame,
     outputFps: output.fps,
     upscaleTarget: Math.min(output.width, output.height) >= UHD_SHORT_SIDE ? "2160p" : "1080p",
+    joinMode: run.request?.advanced?.join_mode ?? LEGACY_JOIN_MODE,
   });
   return { segmentMs: segmentEstimateMs(run.segment_count, phases.segments), finishingMs: midMs(phases.finishing) };
 }

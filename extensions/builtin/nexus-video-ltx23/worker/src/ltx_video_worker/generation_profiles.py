@@ -213,6 +213,8 @@ _PROFILES: dict[str, GenerationProfile] = {
             "seed": 42,
             "keep_resident_blocks": 32,
             "keep_resident_blocks_long": 8,
+            "join_mode": "extend",
+            "extend_context_frames": 73,
         },
         status="experimental",
         min_vram_gib=16,

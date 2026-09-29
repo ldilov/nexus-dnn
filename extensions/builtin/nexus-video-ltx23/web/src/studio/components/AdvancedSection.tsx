@@ -1,22 +1,29 @@
 import { type ReactElement, useId, useState } from "react";
 import {
+  CONTEXT_FRAMES_STEP,
   DEFAULT_STUDIO_STATE,
   type Ltx25Knobs,
+  MAX_CONTEXT_FRAMES,
+  MIN_CONTEXT_FRAMES,
   PROFILE_D_ID,
   PROFILE_D_KNOBS,
   type Sampler,
   type SeamMode,
   type StudioState,
+  effectiveSeamMode,
 } from "../domain";
 import * as s from "../studio.css";
 import * as css from "./advanced.css";
 import { KnobSlider } from "./KnobSlider";
 import { Icon, Segmented, Toggle } from "./primitives";
 
-type AdvancedFields = Pick<StudioState, "presetId" | "negativePrompt" | "seamMode" | "colorLock" | "knobs">;
+type AdvancedFields = Pick<
+  StudioState,
+  "presetId" | "negativePrompt" | "seamMode" | "colorLock" | "extendContextFrames" | "knobs"
+>;
 
 interface AdvancedSectionProps {
-  value: AdvancedFields;
+  value: AdvancedFields & Pick<StudioState, "joinMode">;
   onChange: (patch: Partial<AdvancedFields>) => void;
 }
 
@@ -35,6 +42,7 @@ const RECIPE_RESET: AdvancedFields = {
   negativePrompt: DEFAULT_STUDIO_STATE.negativePrompt,
   seamMode: DEFAULT_STUDIO_STATE.seamMode,
   colorLock: DEFAULT_STUDIO_STATE.colorLock,
+  extendContextFrames: DEFAULT_STUDIO_STATE.extendContextFrames,
   knobs: PROFILE_D_KNOBS,
 };
 
@@ -48,6 +56,7 @@ export function isRecommendedRecipe(v: AdvancedFields): boolean {
     v.presetId === PROFILE_D_ID &&
     v.seamMode === DEFAULT_STUDIO_STATE.seamMode &&
     v.colorLock === DEFAULT_STUDIO_STATE.colorLock &&
+    v.extendContextFrames === DEFAULT_STUDIO_STATE.extendContextFrames &&
     knobKeys.every((k) => v.knobs[k] === PROFILE_D_KNOBS[k])
   );
 }
@@ -58,6 +67,7 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
   const negHintId = useId();
   const [open, setOpen] = useState(false);
   const pristine = isRecommendedRecipe(value);
+  const extend = value.joinMode === "extend";
   const knob = <K extends keyof Ltx25Knobs>(key: K, next: Ltx25Knobs[K]): void =>
     onChange({ knobs: { ...value.knobs, [key]: next } });
 
@@ -101,7 +111,18 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
         <div className={css.pair}>
           <div className={s.field}>
             <span className={s.label}>Segment seam</span>
-            <Segmented label="Segment seam" options={SEAMS} value={value.seamMode} onChange={(seamMode) => onChange({ seamMode })} />
+            <Segmented
+              label="Segment seam"
+              options={SEAMS}
+              value={effectiveSeamMode(value)}
+              disabled={extend}
+              onChange={(seamMode) => onChange({ seamMode })}
+            />
+            {extend ? (
+              <p className={s.hint}>
+                Extend joins always cut: the next segment already continues the motion. RIFE bridge applies to Last frame joins.
+              </p>
+            ) : null}
           </div>
           <Toggle
             label="Color lock"
@@ -121,6 +142,9 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
           </div>
         </div>
         <div className={css.knobs}>
+          {extend ? (
+            <KnobSlider label="Extend context frames" hint="Frames of the previous segment each join continues from. More context = steadier look, slower." value={value.extendContextFrames} min={MIN_CONTEXT_FRAMES} max={MAX_CONTEXT_FRAMES} step={CONTEXT_FRAMES_STEP} profileValue={DEFAULT_STUDIO_STATE.extendContextFrames} onChange={(extendContextFrames) => onChange({ extendContextFrames })} />
+          ) : null}
           <KnobSlider label="Keyframe strength" hint="How firmly frame 0 holds the seed image. Lower lets the start drift." value={value.knobs.keyframeStrength} min={0} max={1} step={0.05} profileValue={PROFILE_D_KNOBS.keyframeStrength} format={two} onChange={(v) => knob("keyframeStrength", v)} />
           <KnobSlider label="Reference strength" hint="Extra pull toward the seed image across the clip. Higher = steadier look, less motion." value={value.knobs.referenceStrength} min={0} max={1} step={0.05} profileValue={PROFILE_D_KNOBS.referenceStrength} format={two} onChange={(v) => knob("referenceStrength", v)} />
           <KnobSlider label="Still span frames" hint="Leading frames conditioned toward a still. Higher = slower take-off." value={value.knobs.stillSpanFrames} min={0} max={16} step={1} profileValue={PROFILE_D_KNOBS.stillSpanFrames} onChange={(v) => knob("stillSpanFrames", v)} />

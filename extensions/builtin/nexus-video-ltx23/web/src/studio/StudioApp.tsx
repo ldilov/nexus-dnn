@@ -3,6 +3,7 @@ import { AdvancedSection } from "./components/AdvancedSection";
 import { formatEstimate, formatTotal } from "./components/eta";
 import { FrameControls } from "./components/FrameSection";
 import { GenerateBar } from "./components/GenerateBar";
+import { JoinControl } from "./components/JoinControl";
 import type { HistoryRow } from "./components/history_model";
 import { LengthSection } from "./components/LengthSection";
 import { LoadNoticeBanner } from "./components/LoadNoticeBanner";
@@ -136,6 +137,12 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
             now={now}
             onDuration={(durationSeconds) => patch({ durationSeconds })}
           >
+            <JoinControl
+              joinMode={state.joinMode}
+              segmentCount={compose.plan.segmentCount}
+              extendCost={compose.extendCost}
+              onChange={(joinMode) => patch({ joinMode })}
+            />
             <SeedControl value={state} onChange={patch} />
           </LengthSection>
           <OutputSection

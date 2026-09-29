@@ -7,8 +7,8 @@
 
 use crate::errors::{ExtensionError, Result};
 use crate::schemas::{
-    CreateRenderRequest, InterpolationMethod, PlanWarning, QualityPreset, RenderMode, RenderPlan,
-    RenderSegmentPlan, RuntimeProfilePreference, VramRisk,
+    AdvancedSettings, CreateRenderRequest, InterpolationMethod, JoinMode, PlanWarning,
+    QualityPreset, RenderMode, RenderPlan, RenderSegmentPlan, RuntimeProfilePreference, VramRisk,
 };
 
 const DEFAULT_BASE_FPS: u32 = 24;
@@ -25,6 +25,7 @@ const LTX25_DIM_GRID: u32 = 64;
 const LTX25_MIN_SIDE: u32 = 256;
 const LTX25_MAX_SIDE: u32 = 2048;
 const LTX25_MAX_AREA: u32 = LTX25_WIDTH * LTX25_HEIGHT;
+const EXTEND_MAX_WINDOW_FRAMES: u32 = 505;
 
 #[must_use]
 pub fn ltx_frame_count(seconds: f32, fps: u32) -> u32 {
@@ -204,6 +205,33 @@ fn estimate_vram_risk(
     }
 }
 
+fn largest_8n_plus_1(frames: u32) -> u32 {
+    8 * (frames.max(1).saturating_sub(1) / 8) + 1
+}
+
+/// Rejects an `extend` render whose `context + F - 1` window exceeds the cap.
+fn check_extend_window(segments: &[RenderSegmentPlan], advanced: &AdvancedSettings) -> Result<()> {
+    if advanced.join_mode == Some(JoinMode::Handoff) {
+        return Ok(());
+    }
+    let context = advanced
+        .extend_context_frames
+        .unwrap_or(crate::schemas::EXTEND_CONTEXT_DEFAULT);
+    for pair in segments.windows(2) {
+        let largest_prior = largest_8n_plus_1(pair[0].frame_count);
+        let window = context.min(largest_prior) + pair[1].frame_count - 1;
+        if window > EXTEND_MAX_WINDOW_FRAMES {
+            return Err(ExtensionError::PlanInvalid(format!(
+                "extend window {window} frames (context {context} + segment {} frames) \
+                 exceeds {EXTEND_MAX_WINDOW_FRAMES}; lower advanced.extend_context_frames \
+                 or shorten segments",
+                pair[1].frame_count
+            )));
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_lines)]
 pub fn plan_render(req: &CreateRenderRequest, runtime_profile: &str) -> Result<RenderPlan> {
     if req.prompt.trim().is_empty() {
@@ -296,6 +324,10 @@ pub fn plan_render(req: &CreateRenderRequest, runtime_profile: &str) -> Result<R
         });
     }
 
+    if is_ltx25 {
+        check_extend_window(&segments, &req.advanced)?;
+    }
+
     // Plan-time compatibility gate: reject the three known-bad
     // quant/offload/sampler combinations here, with an actionable
     let max_segment_frames = segments
@@ -363,6 +395,43 @@ pub fn plan_render(req: &CreateRenderRequest, runtime_profile: &str) -> Result<R
 mod tests {
     use super::*;
     use crate::schemas::AdvancedSettings;
+
+    fn plan_with_frames(frame_count: u32) -> RenderSegmentPlan {
+        RenderSegmentPlan {
+            index: 0,
+            start_time_seconds: 0.0,
+            duration_seconds: 1.0,
+            overlap_seconds: 0.0,
+            frame_count,
+            seed: 0,
+            action_prompt: None,
+        }
+    }
+
+    #[test]
+    fn largest_8n_plus_1_rounds_down() {
+        for (input, expected) in [(70, 65), (73, 73), (9, 9), (8, 1), (1, 1), (0, 1)] {
+            assert_eq!(largest_8n_plus_1(input), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn extend_window_uses_the_rounded_down_prior() {
+        let advanced = AdvancedSettings {
+            extend_context_frames: Some(73),
+            ..Default::default()
+        };
+        let segments = [plan_with_frames(70), plan_with_frames(441)];
+        check_extend_window(&segments, &advanced).expect("65 + 440 fits 505");
+    }
+
+    #[test]
+    fn extend_window_error_has_no_space_runs() {
+        let advanced = AdvancedSettings::default();
+        let segments = [plan_with_frames(121), plan_with_frames(600)];
+        let err = check_extend_window(&segments, &advanced).expect_err("over cap");
+        assert!(!err.to_string().contains("  "), "{err}");
+    }
 
     #[test]
     fn ltx_frame_count_satisfies_8n_plus_1() {
@@ -676,6 +745,32 @@ mod tests {
         assert_eq!((plan.base_fps, plan.output_fps), (24, 24));
         assert_eq!(plan.segments[0].frame_count, 121);
         assert!((plan.segments[0].overlap_seconds - 0.0).abs() < f32::EPSILON);
+    }
+
+    fn extend_request(context: u32, segment_seconds: f32) -> CreateRenderRequest {
+        let mut r = mk_plain(segment_seconds * 2.0, Some(1));
+        r.advanced.segment_seconds = Some(segment_seconds);
+        r.advanced.extend_context_frames = Some(context);
+        r
+    }
+
+    #[test]
+    fn ltx25_extend_window_over_505_frames_is_rejected() {
+        let err = plan_render(&extend_request(97, 17.7), LTX25).expect_err("window");
+        assert!(err.to_string().contains("505"), "{err}");
+    }
+
+    #[test]
+    fn ltx25_extend_window_at_the_default_is_accepted() {
+        assert!(plan_render(&extend_request(73, 5.0), LTX25).is_ok());
+    }
+
+    #[test]
+    fn ltx25_handoff_skips_the_extend_window_check() {
+        let mut r = extend_request(97, 17.7);
+        r.advanced.join_mode = Some(crate::schemas::JoinMode::Handoff);
+        let err = plan_render(&r, LTX25).expect_err("nvfp4 ceiling still applies");
+        assert!(!err.to_string().contains("extend window"), "{err}");
     }
 
     #[test]

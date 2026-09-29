@@ -21,6 +21,8 @@ const rich: StudioState = {
   upscale: true,
   upscaleTarget: "1440p",
   seamMode: "rife_bridge",
+  joinMode: "handoff",
+  extendContextFrames: 33,
   colorLock: true,
   knobs: {
     keyframeStrength: 0.8,
@@ -40,6 +42,7 @@ describe("requestToStudioState", () => {
     ["defaults", { ...DEFAULT_STUDIO_STATE, prompt: "p", imageArtifactId: "img" }],
     ["every field off-default", rich],
     ["rife off, 4K upscale", { ...rich, rife: false, upscale: true, upscaleTarget: "2160p" as const, aspect: "21:9" as const }],
+    ["extend joins, short context", { ...rich, joinMode: "extend" as const, extendContextFrames: 17 }],
   ])("round-trips build → reverse → build unchanged (%s)", (_, state) => {
     const first = buildLtx25Request(state);
     const back = requestToStudioState(first, DEFAULT_STUDIO_STATE);
@@ -61,10 +64,30 @@ describe("requestToStudioState", () => {
       upscale: true,
       upscaleTarget: "1440p",
       seamMode: "rife_bridge",
+      joinMode: "handoff",
+      extendContextFrames: 33,
       colorLock: true,
       knobs: rich.knobs,
       imageArtifactId: "ltx23-input-01",
     });
+  });
+
+  it("restores extend joins and their context length", () => {
+    const state = { ...rich, joinMode: "extend" as const, extendContextFrames: 89 };
+    expect(requestToStudioState(buildLtx25Request(state), DEFAULT_STUDIO_STATE)).toMatchObject({
+      joinMode: "extend",
+      extendContextFrames: 89,
+      seamMode: "cut",
+    });
+  });
+
+  it("treats a run stored before join modes as a last-frame handoff", () => {
+    const legacy = buildLtx25Request(rich);
+    const { join_mode: _mode, extend_context_frames: _frames, ...advanced } = legacy.advanced ?? {};
+    const back = requestToStudioState({ ...legacy, advanced }, DEFAULT_STUDIO_STATE);
+    expect(back.joinMode).toBe("handoff");
+    expect(back.extendContextFrames).toBe(DEFAULT_STUDIO_STATE.extendContextFrames);
+    expect(back.seamMode).toBe("rife_bridge");
   });
 
   it("resolves an auto aspect to the explicit preset that was rendered", () => {

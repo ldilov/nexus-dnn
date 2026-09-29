@@ -1,5 +1,6 @@
 import type { CreateRenderRequest } from "../../api";
 import { FRAME_ASPECTS, FRAME_PRESETS, nearestAspect } from "./frame";
+import { LEGACY_JOIN_MODE } from "./join";
 import { BASE_FPS, clampDuration } from "./length";
 import { sanitizeState } from "./sanitize";
 import type { FrameAspect, FrameDims, FrameTier, SegmentOverride, StudioState } from "./types";
@@ -59,6 +60,8 @@ export function requestToStudioState(req: StoredRenderRequest, fallback: StudioS
     upscale: adv.upscale_engine === "realesrgan",
     upscaleTarget: adv.upscale_target ?? fallback.upscaleTarget,
     seamMode: adv.seam_mode ?? fallback.seamMode,
+    joinMode: adv.join_mode ?? LEGACY_JOIN_MODE,
+    extendContextFrames: adv.extend_context_frames ?? fallback.extendContextFrames,
     colorLock: adv.color_lock ?? fallback.colorLock,
     knobs: {
       keyframeStrength: adv.keyframe_strength,

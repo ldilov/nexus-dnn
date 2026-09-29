@@ -292,6 +292,14 @@ impl CreateRenderRequest {
                 ));
             }
         }
+        if let Some(v) = a.extend_context_frames {
+            if !(EXTEND_CONTEXT_MIN..=EXTEND_CONTEXT_MAX).contains(&v) || (v - 1) % 8 != 0 {
+                return Err(format!(
+                    "advanced.extend_context_frames must be 8n+1 in \
+                 {EXTEND_CONTEXT_MIN}..={EXTEND_CONTEXT_MAX} (got {v})"
+                ));
+            }
+        }
         Ok(())
     }
 }
@@ -472,7 +480,19 @@ pub struct AdvancedSettings {
     pub seam_mode: Option<SeamMode>,
     #[serde(default)]
     pub color_lock: Option<bool>,
+    /// LTX-2.5 segment join: `extend` continues the previous clip (default),
+    /// `handoff` starts each segment from the previous last frame.
+    #[serde(default)]
+    pub join_mode: Option<JoinMode>,
+    /// Frames of the previous clip replayed as context in `extend` mode.
+    /// Must be 8n+1 in 9..=97; worker default 73.
+    #[serde(default)]
+    pub extend_context_frames: Option<u32>,
 }
+
+pub const EXTEND_CONTEXT_MIN: u32 = 9;
+pub const EXTEND_CONTEXT_MAX: u32 = 97;
+pub const EXTEND_CONTEXT_DEFAULT: u32 = 73;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -503,6 +523,13 @@ pub enum UpscaleTarget {
 pub enum SeamMode {
     Cut,
     RifeBridge,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinMode {
+    Extend,
+    Handoff,
 }
 
 fn check_f32_range(name: &str, v: Option<f32>, lo: f32, hi: f32) -> Result<(), String> {
@@ -1256,6 +1283,32 @@ mod tests {
             mutate(&mut req.advanced);
             let err = req.validate_field_bounds().expect_err(key);
             assert!(err.contains(key), "{err}");
+        }
+    }
+
+    #[test]
+    fn validate_field_bounds_rejects_bad_extend_context_frames() {
+        for bad in [0_u32, 8, 10, 74, 98, 105] {
+            let mut req = make_valid_request();
+            req.advanced.extend_context_frames = Some(bad);
+            let err = req
+                .validate_field_bounds()
+                .expect_err("extend_context_frames");
+            assert!(err.contains("extend_context_frames"), "{err}");
+            assert!(!err.contains("  "), "{err}");
+        }
+        for ok in [9_u32, 17, 73, 97] {
+            let mut req = make_valid_request();
+            req.advanced.extend_context_frames = Some(ok);
+            assert!(req.validate_field_bounds().is_ok(), "{ok}");
+        }
+    }
+
+    #[test]
+    fn join_mode_wire_names_round_trip() {
+        for (k, s) in [(JoinMode::Extend, "extend"), (JoinMode::Handoff, "handoff")] {
+            assert_eq!(serde_json::to_value(k).unwrap(), json!(s));
+            assert_eq!(serde_json::from_value::<JoinMode>(json!(s)).unwrap(), k);
         }
     }
 

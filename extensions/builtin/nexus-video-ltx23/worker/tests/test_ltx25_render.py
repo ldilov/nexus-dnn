@@ -18,6 +18,7 @@ that fails *quietly* rather than loudly if broken:
 from __future__ import annotations
 
 import gc
+import time
 import weakref
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,6 +27,7 @@ import pytest
 
 from ltx_video_worker import ltx25_native as N
 from ltx_video_worker import ltx25_render as R
+from ltx_video_worker.rpc import Notifications
 
 
 # --------------------------------------------------------------------------
@@ -549,6 +551,15 @@ class _Obj:
     pass
 
 
+def _settle(is_dead, timeout=2.0):
+    """gc + poll: the executor thread drops its work-item args just after the future resolves."""
+    deadline = time.monotonic() + timeout
+    gc.collect()
+    while not is_dead() and time.monotonic() < deadline:
+        time.sleep(0.005)
+        gc.collect()
+
+
 def _patch_render_stack(monkeypatch, order, fail_load=False, refs=None, decode_raises=False):
     import torch
 
@@ -600,7 +611,7 @@ def _patch_render_stack(monkeypatch, order, fail_load=False, refs=None, decode_r
 
     def fake_decode(grid, paths, device, logger, n, tiling):
         order.append(("decode", n))
-        gc.collect()
+        _settle(lambda: refs["stack"]() is None and not any(r() for r in refs["cond"]))
         refs["alive_at_decode"] = {
             "stack": refs["stack"]() is not None,
             "transformer": refs["transformer"]() is not None,
@@ -612,7 +623,7 @@ def _patch_render_stack(monkeypatch, order, fail_load=False, refs=None, decode_r
 
     def fake_write(frames, path, fps):
         order.append(("write", fps))
-        gc.collect()
+        _settle(lambda: refs["grid"]() is None)
         refs["grid_alive_at_write"] = refs["grid"]() is not None
         Path(path).write_bytes(b"mp4")
 
@@ -774,6 +785,130 @@ class _Log:
 
     def error(self, *a, **k):
         pass
+
+
+def _render_extend(monkeypatch, tmp_path, *, decoded=193, context_frames=73, advanced=None):
+    import asyncio
+
+    import ltx_video_worker.pipeline_ltx2 as p2
+
+    order: list = []
+    _patch_render_stack(monkeypatch, order)
+    written: dict = {}
+    monkeypatch.setattr(
+        p2, "decode_grid_to_frames",
+        lambda grid, paths, device, logger, n, tiling: list(range(decoded)),
+    )
+    monkeypatch.setattr(
+        p2, "_write_frames_as_mp4", lambda frames, path, fps: written.update(frames=list(frames))
+    )
+    monkeypatch.setattr(N, "encode_context_clip", lambda *a, **k: _Latent("CTX"), raising=False)
+
+    async def on_progress(phase, frac):
+        return None
+
+    worker = _SegWorker()
+    asyncio.run(
+        R.render_segment(
+            worker, _SegRun(), run_id="r1", paths=_SegPaths(),
+            recipe=R.resolve_recipe({}, advanced or {}),
+            geometry={"width": 1536, "height": 896, "num_frames": 193, "frame_rate": 24},
+            advanced=advanced or {}, image_path="in.png", embeds={"pos_hidden": "E"}, seed=99,
+            out_mp4=tmp_path / "segments" / "001" / "raw.mp4", segment_index=1,
+            segment_count=3, logger=_Log(), on_progress=on_progress,
+            context_video=tmp_path / "prev.mp4", context_frames=context_frames,
+        )
+    )
+    return written, worker.notes
+
+
+def test_extend_render_keeps_121_of_193_frames_starting_at_index_72(monkeypatch, tmp_path):
+    written, _ = _render_extend(monkeypatch, tmp_path)
+
+    assert len(written["frames"]) == 121
+    assert written["frames"][0] == 72 and written["frames"][-1] == 192
+
+
+def test_extend_render_rejects_a_wrong_decoded_frame_count(monkeypatch, tmp_path):
+    with pytest.raises(R.RenderStageError) as exc:
+        _render_extend(monkeypatch, tmp_path, decoded=190)
+
+    assert exc.value.code == "decode_failed"
+
+
+def test_extend_render_uses_the_lean_stage2_keep_above_121_frames(monkeypatch, tmp_path):
+    _, notes = _render_extend(monkeypatch, tmp_path)
+
+    (resident,) = [p for n, p in notes if n == Notifications.WEIGHTS_RESIDENT]
+    assert (resident["keep_resident_blocks"], resident["keep_resident_blocks_stage2"]) == (32, 16)
+
+
+def test_extend_conditioning_is_a_single_latent_index_zero_pin(monkeypatch):
+    import asyncio
+
+    calls: list = []
+    monkeypatch.setattr(
+        N, "encode_context_clip",
+        lambda vae, mp4, geo, c, logger: calls.append((geo["width"], c)) or _Latent(f"CTX{geo['width']}"),
+        raising=False,
+    )
+    monkeypatch.setattr(N, "build_context_condition", lambda lat: ("PIN", str(lat)), raising=False)
+    for name in ("encode_keyframe", "encode_reference_video"):
+        monkeypatch.setattr(N, name, lambda *a, **k: calls.append("forbidden"))
+
+    cond = asyncio.run(
+        R._encode_conditioning(
+            paths=_SegPaths(), recipe=R.resolve_recipe({}, {}),
+            geometry={"width": 1536, "height": 896, "num_frames": 193, "frame_rate": 24},
+            image_path="in.png", logger=_Log(), context_video=Path("prev.mp4"), context_frames=73,
+        )
+    )
+
+    assert cond.stage1 == [("PIN", "CTX768")] and cond.stage2 == [("PIN", "CTX1536")]
+    assert calls == [(768, 73), (1536, 73)]
+
+
+def test_extend_conditioning_keeps_the_reference_last(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(N, "encode_context_clip", lambda *a, **k: _Latent("CTX"), raising=False)
+    monkeypatch.setattr(N, "build_context_condition", lambda lat: "PIN", raising=False)
+    monkeypatch.setattr(N, "encode_reference_video", lambda *a, **k: "REF")
+    monkeypatch.setattr(N, "build_reference_condition", lambda ref, s: f"R:{ref}")
+
+    cond = asyncio.run(
+        R._encode_conditioning(
+            paths=_SegPaths(), recipe=R.resolve_recipe({}, {"reference_strength": 1.0}),
+            geometry={"width": 1536, "height": 896, "num_frames": 193, "frame_rate": 24},
+            image_path="in.png", logger=_Log(), context_video=Path("prev.mp4"), context_frames=73,
+        )
+    )
+
+    assert cond.stage1 == ["PIN", "R:REF"] and cond.stage2 == ["PIN", "R:REF"]
+
+
+def test_context_condition_is_a_full_strength_pin_at_latent_zero():
+    import torch
+
+    cond = N.build_context_condition(torch.zeros(1, 128, 10, 2, 2))
+
+    assert (cond.strength, cond.latent_idx) == (1.0, 0)
+
+
+def test_stage2_keep_defaults_to_16_above_121_frames_and_explicit_wins():
+    assert R._resolve_keep_resident_stage2({}, 32, 193) == 16
+    assert R._resolve_keep_resident_stage2({}, 8, 193) == 8
+    assert R._resolve_keep_resident_stage2({}, 32, 121) == 32
+    assert R._resolve_keep_resident_stage2({}, 32) == 32
+    assert R._resolve_keep_resident_stage2({"keep_resident_blocks_stage2": 24}, 32, 193) == 24
+    assert R._resolve_keep_resident_stage2({"keep_resident_blocks_stage2": -1}, 32, 193) == 32
+
+
+def test_join_knobs_default_to_extend_73_and_parse_overrides():
+    default = R.resolve_recipe({}, {})
+    assert (default.join_mode, default.extend_context_frames) == ("extend", 73)
+    custom = R.resolve_recipe({}, {"join_mode": "handoff", "extend_context_frames": 41})
+    assert (custom.join_mode, custom.extend_context_frames) == ("handoff", 41)
 
 
 @pytest.mark.parametrize(

@@ -384,7 +384,13 @@ def load_input_image(path: str | None, width: int, height: int) -> Any | None:
     src = Path(path)
     if not src.is_file():
         return None
-    img = Image.open(src).convert("RGB")
+    return _cover_crop(Image.open(src).convert("RGB"), width, height)
+
+
+def _cover_crop(img: Any, width: int, height: int) -> Any:
+    """Scale to cover `width`x`height`, then centre-crop."""
+    from PIL import Image
+
     if img.size == (width, height):
         return img
     src_w, src_h = img.size
@@ -395,6 +401,29 @@ def load_input_image(path: str | None, width: int, height: int) -> Any | None:
     left = (new_w - width) // 2
     top = (new_h - height) // 2
     return img.crop((left, top, left + width, top + height))
+
+
+def _load_video_encoder(vae_path: Path, device: Any) -> Any:
+    """Load the VAE encoder half onto `device` in bf16 (caller frees it)."""
+    import json
+
+    import torch
+    from safetensors import safe_open
+    from safetensors.torch import load_file
+
+    from ltx_core.loader.helpers import create_meta_model
+    from ltx_core.model.video_vae import VideoEncoderConfigurator
+
+    with safe_open(str(vae_path), framework="pt") as f:
+        meta = f.metadata() or {}
+    encoder = create_meta_model(VideoEncoderConfigurator, {"config": json.loads(meta["config"])})
+    raw = load_file(str(vae_path))
+    sd = {k[len("encoder.") :]: v for k, v in raw.items() if k.startswith("encoder.")}
+    sd.update({k: v for k, v in raw.items() if k.startswith("per_channel_statistics.")})
+    missing, _u = encoder.load_state_dict(sd, strict=False, assign=True)
+    if missing:
+        raise RuntimeError(f"LTX-2.5 video VAE encoder missing keys: {missing[:6]}")
+    return encoder.to(device=device, dtype=torch.bfloat16).eval()
 
 
 def encode_keyframe(
@@ -418,39 +447,17 @@ def encode_keyframe(
     a clean, literally-reproduced frame 0 (measured 2.9/255 against the input),
     lower values trade anchor fidelity for motion freedom at the start.
     """
-    import json
-
     import numpy as np
     import torch
-    from safetensors import safe_open
-    from safetensors.torch import load_file
 
     from ltx_core.conditioning import VideoConditionByLatentIndex
-    from ltx_core.loader.helpers import create_meta_model
-    from ltx_core.model.video_vae import VideoEncoderConfigurator
 
     image = load_input_image(image_path, geometry["width"], geometry["height"])
     if image is None:
         return None
 
     device = _resolve_device()
-    with safe_open(str(vae_path), framework="pt") as f:
-        meta = f.metadata() or {}
-    vae_config = json.loads(meta["config"])
-    encoder = create_meta_model(VideoEncoderConfigurator, {"config": vae_config})
-
-    raw = load_file(str(vae_path))
-    sd = {
-        k[len("encoder.") :]: v for k, v in raw.items() if k.startswith("encoder.")
-    }
-    sd.update(
-        {k: v for k, v in raw.items() if k.startswith("per_channel_statistics.")}
-    )
-    missing, _u = encoder.load_state_dict(sd, strict=False, assign=True)
-    if missing:
-        raise RuntimeError(f"LTX-2.5 video VAE encoder missing keys: {missing[:6]}")
-    encoder = encoder.to(device=device, dtype=torch.bfloat16)
-    encoder.eval()
+    encoder = _load_video_encoder(vae_path, device)
 
     arr = np.asarray(image.convert("RGB"), dtype=np.float32) / 127.5 - 1.0
     pixels = (
@@ -473,6 +480,80 @@ def encode_keyframe(
     return VideoConditionByLatentIndex(
         latent=latent.to(torch.bfloat16), strength=float(strength), latent_idx=0
     )
+
+
+_CONTEXT_TILE_WIDTH = 832
+_CONTEXT_TILE_OVERLAP = 128
+
+
+def _read_tail_frames(mp4: Path, count: int) -> list[Any]:
+    """Last `count` frames of `mp4` as PIL images."""
+    from collections import deque
+
+    import av
+
+    tail: deque[Any] = deque(maxlen=count)
+    with av.open(str(mp4)) as container:
+        for frame in container.decode(video=0):
+            tail.append(frame)
+    if len(tail) < count:
+        raise RuntimeError(f"{mp4} has {len(tail)} frames, fewer than the {count} context frames")
+    return [f.to_image() for f in tail]
+
+
+def encode_context_clip(
+    vae_path: Path, mp4: Path, geometry: dict[str, int], context_frames: int, logger: Any
+) -> Any:
+    """VAE-encode the last `context_frames` of `mp4` at `geometry` -> `[1,128,1+(C-1)/8,h,w]`.
+
+    Above 832 px wide the encode is tiled: untiled full-res spilled to shared
+    memory (14.98 G) while tiled peaks at 8.42 G with a near-identical latent.
+    """
+    import numpy as np
+    import torch
+
+    width, height = geometry["width"], geometry["height"]
+    frames = _read_tail_frames(Path(mp4), int(context_frames))
+    arr = np.stack(
+        [np.asarray(_cover_crop(f.convert("RGB"), width, height), dtype=np.float32) for f in frames]
+    )
+    del frames
+    device = _resolve_device()
+    encoder = _load_video_encoder(vae_path, device)
+    try:
+        pixels = (
+            torch.from_numpy(arr / 127.5 - 1.0)
+            .permute(3, 0, 1, 2)
+            .unsqueeze(0)
+            .to(device=device, dtype=torch.bfloat16)
+        )
+        with torch.no_grad():
+            if width > _CONTEXT_TILE_WIDTH:
+                from ltx_core.tiling import DimensionSizeConfig, TileSizeConfig
+
+                tiling = TileSizeConfig(
+                    width=DimensionSizeConfig(_CONTEXT_TILE_WIDTH, _CONTEXT_TILE_OVERLAP)
+                )
+                latent = encoder.tiled_encode(pixels, tiling)
+            else:
+                latent = encoder(pixels)
+    finally:
+        del encoder
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    expected = 1 + (int(context_frames) - 1) // _VAE_TIME_SCALE
+    if int(latent.shape[2]) != expected:
+        raise RuntimeError(f"context clip encoded to {latent.shape[2]} latent frames, expected {expected}")
+    logger.info("ltx25.context_encoded", latent_shape=list(latent.shape), width=width, height=height)
+    return latent.to(torch.bfloat16)
+
+
+def build_context_condition(latent: Any) -> Any:
+    """Pin the context clip's latent over grid frames `[0, n)` at full strength."""
+    from ltx_core.conditioning import VideoConditionByLatentIndex
+
+    return VideoConditionByLatentIndex(latent=latent, strength=1.0, latent_idx=0)
 
 
 def build_reference_condition(latent: Any, strength: float = 1.0) -> Any:
@@ -641,38 +722,15 @@ def encode_reference_video(
     latent frame, not three. Use `pixel_frames_for_latent_frames()` when the
     caller means "cover N latent frames".
     """
-    import json
-
     import numpy as np
     import torch
-    from safetensors import safe_open
-    from safetensors.torch import load_file
-
-    from ltx_core.loader.helpers import create_meta_model
-    from ltx_core.model.video_vae import VideoEncoderConfigurator
 
     image = load_input_image(image_path, geometry["width"], geometry["height"])
     if image is None:
         return None
 
     device = _resolve_device()
-    with safe_open(str(vae_path), framework="pt") as f:
-        meta = f.metadata() or {}
-    vae_config = json.loads(meta["config"])
-    encoder = create_meta_model(VideoEncoderConfigurator, {"config": vae_config})
-
-    raw = load_file(str(vae_path))
-    sd = {
-        k[len("encoder.") :]: v for k, v in raw.items() if k.startswith("encoder.")
-    }
-    sd.update(
-        {k: v for k, v in raw.items() if k.startswith("per_channel_statistics.")}
-    )
-    missing, _u = encoder.load_state_dict(sd, strict=False, assign=True)
-    if missing:
-        raise RuntimeError(f"LTX-2.5 video VAE encoder missing keys: {missing[:6]}")
-    encoder = encoder.to(device=device, dtype=torch.bfloat16)
-    encoder.eval()
+    encoder = _load_video_encoder(vae_path, device)
 
     arr = np.asarray(image.convert("RGB"), dtype=np.float32) / 127.5 - 1.0
     frame = torch.from_numpy(arr).permute(2, 0, 1).to(
