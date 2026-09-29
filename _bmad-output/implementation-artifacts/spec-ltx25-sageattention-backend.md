@@ -2,7 +2,7 @@
 title: 'LTX-2.5: optional SageAttention 2++ attention backend'
 type: 'feature'
 created: '2026-09-29'
-status: 'in-review'
+status: 'done'
 baseline_commit: '83af35bca568f5eda1aa8e2238d7cb233c63800d'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -79,6 +79,10 @@ Wire contract: `advanced.attention_backend` = `"native"` | `"sage"`, omitted = n
 - Given Attention = SageAttention 2 on a machine without the package, when a render runs, then it completes on native and the monitor shows the attention fallback.
 
 ## Implementation Notes
+
+- Lanes R/W/U (Sonnet); runtime venv synced via the host handler command; `sageattention` imports on the 5070 Ti, cosine 0.99924 vs SDPA at 1×32×8400×128.
+- Review pass 1: 5 patched (attn1-only swap, every-call guard with per-module revert, OOM re-raise, first-call CUDA sync, shared normaliser), 17 rejected, 0 deferred.
+- AC 2 (GPU A/B native vs sage) NOT run — user chose "Not now" (2026-09-29); tracked in deferred-work.md.
 
 ## Spec Change Log
 
