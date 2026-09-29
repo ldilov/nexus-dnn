@@ -15,7 +15,12 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Sequence
 
 from . import ltx25_native as native
-from .ltx25_attention import BACKEND_NATIVE, normalize_backend
+from .ltx25_attention import (
+    BACKEND_NATIVE,
+    BACKEND_SAGE_REFINE,
+    apply_refine_attention,
+    normalize_backend,
+)
 from .rpc import ErrorCodes, Notifications
 from .vram import memory_stats, release_cuda_cache
 
@@ -294,6 +299,28 @@ def _stage2_rebalancer(
         )
 
     return rebalance
+
+
+def _between_stages_hook(
+    recipe: Any,
+    stack: Any,
+    device: Any,
+    logger: Any,
+    keep_stage1: int,
+    keep_stage2: int,
+    fallbacks: list[str] | None,
+) -> Callable[[], None]:
+    """Rebalance, then for `sage_refine` (two-stage only) put sage on the stage-2 transformer."""
+    rebalance = _stage2_rebalancer(stack, device, logger, keep_stage1, keep_stage2)
+    two_stage = bool(recipe.stage1_samp.get("two_stage", True))
+    if recipe.attention_backend != BACKEND_SAGE_REFINE or not two_stage:
+        return rebalance
+
+    def rebalance_then_sage() -> None:
+        rebalance()
+        apply_refine_attention(stack.transformer, logger, fallbacks)
+
+    return rebalance_then_sage
 
 
 def _input_image_path(raw_params: dict[str, Any]) -> str | None:
@@ -629,7 +656,9 @@ async def render_segment(
                 stage2_sigmas=list(recipe.stage2_sigmas) if recipe.stage2_sigmas else None,
                 paths=paths,
                 logger=logger,
-                between_stages=_stage2_rebalancer(stack, device, logger, keep, keep2),
+                between_stages=_between_stages_hook(
+                    recipe, stack, device, logger, keep, keep2, fallbacks
+                ),
             )
             logger.info("ltx25.denoised", sec=round(time.time() - t0, 1))
             try:

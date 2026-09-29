@@ -137,6 +137,8 @@ describe("attention backend restore", () => {
   it("restores sage and treats an absent field as native", () => {
     const stored = buildLtx25Request({ ...DEFAULT_STUDIO_STATE, prompt: "p", imageArtifactId: "img", attentionBackend: "sage" });
     expect(requestToStudioState(stored, DEFAULT_STUDIO_STATE).attentionBackend).toBe("sage");
+    const refine = buildLtx25Request({ ...DEFAULT_STUDIO_STATE, prompt: "p", imageArtifactId: "img", attentionBackend: "sage_refine" });
+    expect(requestToStudioState(refine, DEFAULT_STUDIO_STATE).attentionBackend).toBe("sage_refine");
     const { attention_backend: _a, ...advanced } = stored.advanced ?? {};
     expect(requestToStudioState({ ...stored, advanced }, { ...DEFAULT_STUDIO_STATE, attentionBackend: "sage" }).attentionBackend).toBe("native");
   });

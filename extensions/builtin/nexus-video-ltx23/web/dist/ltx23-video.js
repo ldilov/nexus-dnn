@@ -11722,7 +11722,7 @@ function Lp(a, i, c = {}) {
   const o = Math.max(0, a), d = o > 0 ? Math.max(0, c.weightedSegments ?? o) : 0, h = Jo(c.frame), g = { ...c, rife: c.rife ?? !1, upscale: c.upscale ?? !1 }, v = zo({ ...g, [i]: !0 }, h), p = zo({ ...g, [i]: !1 }, h);
   return Oi({ low: v.low - p.low, high: v.high - p.high }, d);
 }
-const Ib = ["extend", "handoff"], wo = "extend", Io = "handoff", Wb = ["temporal", "width"], Uo = "temporal", qp = "width", Pb = ["native", "sage"], Gp = "native", kp = {
+const Ib = ["extend", "handoff"], wo = "extend", Io = "handoff", Wb = ["temporal", "width"], Uo = "temporal", qp = "width", Pb = ["native", "sage_refine", "sage"], Gp = "native", kp = {
   x1t: { joinMode: wo, extendContextTiling: Uo },
   x1: { joinMode: wo, extendContextTiling: qp },
   handoff: { joinMode: Io, extendContextTiling: Uo }
@@ -12255,7 +12255,8 @@ const Gg = [
   { value: "rife_bridge", label: "RIFE bridge" }
 ], CS = [
   { value: "native", label: "Native (BF16)" },
-  { value: "sage", label: "SageAttention 2 (faster)" }
+  { value: "sage_refine", label: "Sage · refine only" },
+  { value: "sage", label: "Sage · full" }
 ], pu = (a) => a.toFixed(2), kg = (a) => a < 0 ? "all" : String(a);
 function OS({ value: a, onChange: i }) {
   const c = j.useId(), o = j.useId(), d = j.useId(), [h, g] = j.useState(!1), v = zx(a), p = a.joinMode === "extend", y = (S, T) => i({ knobs: { ...a.knobs, [S]: T } });
@@ -12318,7 +12319,7 @@ function OS({ value: a, onChange: i }) {
       /* @__PURE__ */ r.jsxs("div", { className: Dn, children: [
         /* @__PURE__ */ r.jsx("span", { className: pt, children: "Attention" }),
         /* @__PURE__ */ r.jsx(Wt, { label: "Attention", options: CS, value: a.attentionBackend, onChange: (S) => i({ attentionBackend: S }) }),
-        /* @__PURE__ */ r.jsx("p", { className: qt, children: "SageAttention 2 speeds up denoising on RTX 50; falls back to Native if unavailable." })
+        /* @__PURE__ */ r.jsx("p", { className: qt, children: "Refine only = faster, keeps pacing. Full = fastest, may rush motion on busy prompts. Falls back to Native if unavailable." })
       ] }),
       /* @__PURE__ */ r.jsxs("div", { className: qg, children: [
         /* @__PURE__ */ r.jsxs("div", { className: Dn, children: [

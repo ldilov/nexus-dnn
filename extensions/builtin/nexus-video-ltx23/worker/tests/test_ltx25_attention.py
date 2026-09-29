@@ -73,7 +73,9 @@ def test_sage_swaps_only_the_unmasked_slot_on_every_attention(monkeypatch):
     assert all(a.attention_function is not _native for a in model.attns)
     assert all(a.masked_attention_function is _masked for a in model.attns)
     assert fallbacks == []
-    assert log.events[-1][1] == {"requested": "sage", "effective": "sage", "reason": None}
+    assert log.events[-1][1] == {
+        "requested": "sage", "effective": "sage", "reason": None, "stage": 1,
+    }
 
 
 def test_sage_not_installed_falls_back_and_records_the_reason(monkeypatch):
@@ -239,3 +241,126 @@ def test_first_success_synchronizes_cuda_and_a_sync_error_falls_back(monkeypatch
     q = torch.zeros(1, 4, 8)
     assert model.attns[0].attention_function(q, q, q, 2) == "native"
     assert fallbacks == ["attention:native"]
+
+
+def test_sage_refine_normalises_and_unknown_stays_native():
+    assert A.normalize_backend(" Sage_Refine ") == "sage_refine"
+    assert A.normalize_backend("sage") == "sage"
+    assert A.normalize_backend("bogus") == "native"
+    assert R.resolve_recipe({}, {"attention_backend": "sage_refine"}).attention_backend == "sage_refine"
+
+
+def test_sage_refine_load_time_leaves_native_and_logs_stage_one(monkeypatch):
+    _fake_sage(monkeypatch)
+    model, log, fallbacks = _Transformer(), _Log(), []
+    result = A.apply_attention_backend(model, "sage_refine", log, fallbacks)
+    assert result == ("native", None) and fallbacks == []
+    assert all(a.attention_function is _native for a in model.attns)
+    assert log.events[-1][1] == {
+        "requested": "sage_refine", "effective": "native", "reason": None, "stage": 1,
+    }
+
+
+def test_refine_attention_swaps_sage_and_logs_stage_two(monkeypatch):
+    _fake_sage(monkeypatch)
+    model, log, fallbacks = _Transformer(), _Log(), []
+    effective, reason = A.apply_refine_attention(model, log, fallbacks)
+    assert (effective, reason) == ("sage", None) and fallbacks == []
+    assert all(a.attention_function is not _native for a in model.attns)
+    assert all(a.attention_function is _native for a in model.others.values())
+    assert log.events[-1][1] == {
+        "requested": "sage_refine", "effective": "sage", "reason": None, "stage": 2,
+    }
+
+
+def test_refine_attention_unavailable_records_native_fallback(monkeypatch):
+    monkeypatch.setattr(A, "_load_sageattn", lambda: (None, "cuda unavailable"))
+    model, log, fallbacks = _Transformer(), _Log(), []
+    effective, reason = A.apply_refine_attention(model, log, fallbacks)
+    assert (effective, reason) == ("native", "cuda unavailable")
+    assert fallbacks == ["attention:native"]
+    assert all(a.attention_function is _native for a in model.attns)
+    assert log.events[-1][1]["stage"] == 2
+
+
+def test_refine_attention_call_failure_reverts_and_keeps_requested_mode(monkeypatch):
+    torch = pytest.importorskip("torch")
+
+    def boom(*a, **k):
+        raise RuntimeError("kernel launch failed")
+
+    _fake_sage(monkeypatch, boom)
+    model, log, fallbacks = _Transformer(), _Log(), []
+    A.apply_refine_attention(model, log, fallbacks)
+    q = torch.zeros(1, 4, 8)
+    assert model.attns[0].attention_function(q, q, q, 2) == "native"
+    assert fallbacks == ["attention:native"]
+    assert log.events[-1][1]["requested"] == "sage_refine"
+
+
+def _recipe(backend, two_stage=True):
+    return SimpleNamespace(attention_backend=backend, stage1_samp={"two_stage": two_stage})
+
+
+def _hook_env(monkeypatch):
+    import ltx_video_worker.ltx25_nvfp4_loader as loader
+
+    order = []
+    monkeypatch.setattr(
+        loader, "rebalance_block_offload",
+        lambda model, device, keep: order.append("rebalance") or (0, 0),
+    )
+    _fake_sage(monkeypatch)
+    return order
+
+
+def test_between_stages_hook_swaps_sage_after_the_rebalance(monkeypatch):
+    order = _hook_env(monkeypatch)
+    model, fallbacks = _Transformer(), []
+    real = A.apply_refine_attention
+    monkeypatch.setattr(
+        R, "apply_refine_attention", lambda *a, **k: order.append("sage") or real(*a, **k)
+    )
+    stack = SimpleNamespace(transformer=model)
+    hook = R._between_stages_hook(_recipe("sage_refine"), stack, "cpu", _Log(), 32, 16, fallbacks)
+    assert all(a.attention_function is _native for a in model.attns)
+    hook()
+    assert order == ["rebalance", "sage"]
+    assert all(a.attention_function is not _native for a in model.attns)
+
+
+@pytest.mark.parametrize(
+    ("backend", "two_stage"), [("native", True), ("sage", True), ("sage_refine", False)]
+)
+def test_between_stages_hook_only_rebalances_otherwise(monkeypatch, backend, two_stage):
+    order = _hook_env(monkeypatch)
+    model = _Transformer()
+    stack = SimpleNamespace(transformer=model)
+    hook = R._between_stages_hook(_recipe(backend, two_stage), stack, "cpu", _Log(), 32, 16, [])
+    hook()
+    assert order == ["rebalance"]
+    assert all(a.attention_function is _native for a in model.attns)
+
+
+def test_between_stages_hook_unavailable_sage_records_fallback(monkeypatch):
+    _hook_env(monkeypatch)
+    monkeypatch.setattr(A, "_load_sageattn", lambda: (None, "no sage"))
+    model, fallbacks = _Transformer(), []
+    stack = SimpleNamespace(transformer=model)
+    R._between_stages_hook(_recipe("sage_refine"), stack, "cpu", _Log(), 32, 16, fallbacks)()
+    assert fallbacks == ["attention:native"]
+    assert all(a.attention_function is _native for a in model.attns)
+
+
+def test_load_bundle_keeps_sage_refine_native_at_load(monkeypatch):
+    _fake_sage(monkeypatch)
+    model = _Transformer()
+    result = SimpleNamespace(transformer=model, quantised_layers=1, tensors_loaded=1)
+    monkeypatch.setattr(N.nvfp4, "load_transformer", lambda path, **kw: result)
+    monkeypatch.setattr(N, "_resolve_device", lambda: "cpu")
+    fallbacks = []
+    N.load_bundle(
+        SimpleNamespace(transformer=Path("x"), lora=None), _Log(),
+        attention_backend="sage_refine", fallbacks=fallbacks,
+    )
+    assert all(a.attention_function is _native for a in model.attns) and fallbacks == []

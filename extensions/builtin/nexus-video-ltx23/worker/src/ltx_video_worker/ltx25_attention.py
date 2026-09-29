@@ -11,13 +11,16 @@ from typing import Any
 
 BACKEND_NATIVE = "native"
 BACKEND_SAGE = "sage"
+BACKEND_SAGE_REFINE = "sage_refine"
+_BACKENDS = (BACKEND_NATIVE, BACKEND_SAGE, BACKEND_SAGE_REFINE)
 FALLBACK_TAG = "attention:native"
 _MIN_CAPABILITY = (8, 0)
 _SELF_ATTN_NAME = "attn1"
 
 
 def normalize_backend(raw: Any) -> str:
-    return BACKEND_SAGE if str(raw or "").strip().lower() == BACKEND_SAGE else BACKEND_NATIVE
+    value = str(raw or "").strip().lower()
+    return value if value in _BACKENDS else BACKEND_NATIVE
 
 
 def _load_sageattn() -> tuple[Callable[..., Any] | None, str | None]:
@@ -68,28 +71,47 @@ def make_sage_attention(sageattn: Callable[..., Any]) -> Callable[..., Any]:
     return attention
 
 
+def _swap_in_sage(
+    transformer: Any, logger: Any, fallbacks: list[str] | None, requested: str, stage: int
+) -> tuple[str, str | None]:
+    effective = BACKEND_NATIVE
+    sageattn, reason = _load_sageattn()
+    if sageattn is not None and not _attention_modules(transformer):
+        sageattn, reason = None, "no attention modules found"
+    if sageattn is None:
+        _record_fallback(fallbacks)
+    else:
+        _install(transformer, sageattn, logger, fallbacks, requested)
+        effective = BACKEND_SAGE
+    logger.info(
+        "ltx25.attention_backend",
+        requested=requested, effective=effective, reason=reason, stage=stage,
+    )
+    return effective, reason
+
+
 def apply_attention_backend(
     transformer: Any,
     backend: str,
     logger: Any,
     fallbacks: list[str] | None = None,
 ) -> tuple[str, str | None]:
-    """Swap in sage when requested and available; returns `(effective, reason)`."""
+    """Load-time swap: sage for "sage"; "sage_refine" stays native for stage 1."""
     requested = normalize_backend(backend)
-    effective, reason = BACKEND_NATIVE, None
     if requested == BACKEND_SAGE:
-        sageattn, reason = _load_sageattn()
-        if sageattn is not None and not _attention_modules(transformer):
-            sageattn, reason = None, "no attention modules found"
-        if sageattn is None:
-            _record_fallback(fallbacks)
-        else:
-            _install(transformer, sageattn, logger, fallbacks)
-            effective = BACKEND_SAGE
+        return _swap_in_sage(transformer, logger, fallbacks, requested, stage=1)
     logger.info(
-        "ltx25.attention_backend", requested=requested, effective=effective, reason=reason
+        "ltx25.attention_backend",
+        requested=requested, effective=BACKEND_NATIVE, reason=None, stage=1,
     )
-    return effective, reason
+    return BACKEND_NATIVE, None
+
+
+def apply_refine_attention(
+    transformer: Any, logger: Any, fallbacks: list[str] | None = None
+) -> tuple[str, str | None]:
+    """Stage-2 swap for "sage_refine"; same probe, guard and fallback as "sage"."""
+    return _swap_in_sage(transformer, logger, fallbacks, BACKEND_SAGE_REFINE, stage=2)
 
 
 def _is_cuda_oom(exc: Exception) -> bool:
@@ -109,7 +131,11 @@ def _sync_cuda() -> None:
 
 
 def _install(
-    transformer: Any, sageattn: Callable[..., Any], logger: Any, fallbacks: list[str] | None
+    transformer: Any,
+    sageattn: Callable[..., Any],
+    logger: Any,
+    fallbacks: list[str] | None,
+    requested: str = BACKEND_SAGE,
 ) -> None:
     modules = _attention_modules(transformer)
     originals = [m.attention_function for m in modules]
@@ -135,7 +161,7 @@ def _install(
                 _record_fallback(fallbacks)
                 logger.info(
                     "ltx25.attention_backend",
-                    requested=BACKEND_SAGE,
+                    requested=requested,
                     effective=BACKEND_NATIVE,
                     reason=f"call failed: {type(exc).__name__}: {exc}",
                 )

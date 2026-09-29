@@ -145,5 +145,6 @@ describe("attention backend", () => {
   it("emits native by default and sage when selected", () => {
     expect(buildLtx25Request(DEFAULT_STUDIO_STATE).advanced).toMatchObject({ attention_backend: "native" });
     expect(buildLtx25Request({ ...DEFAULT_STUDIO_STATE, attentionBackend: "sage" }).advanced).toMatchObject({ attention_backend: "sage" });
+    expect(buildLtx25Request({ ...DEFAULT_STUDIO_STATE, attentionBackend: "sage_refine" }).advanced).toMatchObject({ attention_backend: "sage_refine" });
   });
 });

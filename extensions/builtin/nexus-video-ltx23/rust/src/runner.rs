@@ -2766,6 +2766,16 @@ mod tests {
     }
 
     #[test]
+    fn build_advanced_block_forwards_sage_refine() {
+        let advanced = AdvancedSettings {
+            attention_backend: Some(crate::schemas::AttentionBackend::SageRefine),
+            ..AdvancedSettings::default()
+        };
+        let b = build_advanced_block(&advanced, "nexus.video.ltx23.fake");
+        assert_eq!(b["attention_backend"].as_str(), Some("sage_refine"));
+    }
+
+    #[test]
     fn build_advanced_block_serialises_explicit_seam_method() {
         for (method, wire) in [
             (

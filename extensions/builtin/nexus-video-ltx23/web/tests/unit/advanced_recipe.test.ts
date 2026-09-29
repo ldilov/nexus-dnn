@@ -24,4 +24,10 @@ describe("attention backend recipe", () => {
     expect(isRecommendedRecipe(sage)).toBe(false);
     expect(isRecommendedRecipe({ ...sage, ...RECIPE_RESET })).toBe(true);
   });
+
+  it("makes sage_refine Custom and Reset restores native", () => {
+    const refine = { ...DEFAULT_STUDIO_STATE, attentionBackend: "sage_refine" as const };
+    expect(isRecommendedRecipe(refine)).toBe(false);
+    expect(isRecommendedRecipe({ ...refine, ...RECIPE_RESET })).toBe(true);
+  });
 });

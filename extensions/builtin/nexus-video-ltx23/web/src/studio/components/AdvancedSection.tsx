@@ -37,7 +37,8 @@ const SEAMS: readonly { value: SeamMode; label: string }[] = [
 
 const ATTENTIONS: readonly { value: AttentionBackend; label: string }[] = [
   { value: "native", label: "Native (BF16)" },
-  { value: "sage", label: "SageAttention 2 (faster)" },
+  { value: "sage_refine", label: "Sage · refine only" },
+  { value: "sage", label: "Sage · full" },
 ];
 
 const two = (v: number): string => v.toFixed(2);
@@ -113,7 +114,7 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
         <div className={s.field}>
           <span className={s.label}>Attention</span>
           <Segmented label="Attention" options={ATTENTIONS} value={value.attentionBackend} onChange={(attentionBackend) => onChange({ attentionBackend })} />
-          <p className={s.hint}>SageAttention 2 speeds up denoising on RTX 50; falls back to Native if unavailable.</p>
+          <p className={s.hint}>Refine only = faster, keeps pacing. Full = fastest, may rush motion on busy prompts. Falls back to Native if unavailable.</p>
         </div>
         <div className={css.pair}>
           <div className={s.field}>

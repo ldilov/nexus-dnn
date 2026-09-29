@@ -596,6 +596,7 @@ pub enum ContextTiling {
 pub enum AttentionBackend {
     Native,
     Sage,
+    SageRefine,
 }
 
 fn check_f32_range(name: &str, v: Option<f32>, lo: f32, hi: f32) -> Result<(), String> {
@@ -1469,6 +1470,7 @@ mod tests {
         for (k, s) in [
             (AttentionBackend::Native, "native"),
             (AttentionBackend::Sage, "sage"),
+            (AttentionBackend::SageRefine, "sage_refine"),
         ] {
             assert_eq!(serde_json::to_value(k).unwrap(), json!(s));
             assert_eq!(
@@ -1489,6 +1491,9 @@ mod tests {
         let sage: AdvancedSettings =
             serde_json::from_value(json!({"attention_backend": "sage"})).unwrap();
         assert_eq!(sage.attention_backend, Some(AttentionBackend::Sage));
+        let refine: AdvancedSettings =
+            serde_json::from_value(json!({"attention_backend": "sage_refine"})).unwrap();
+        assert_eq!(refine.attention_backend, Some(AttentionBackend::SageRefine));
     }
 
     #[test]

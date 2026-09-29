@@ -139,5 +139,6 @@ describe("attention backend sanitize", () => {
     expect(sanitizeState({}).attentionBackend).toBe("native");
     expect(sanitizeState({ attentionBackend: "flash" }).attentionBackend).toBe("native");
     expect(sanitizeState({ attentionBackend: "sage" }).attentionBackend).toBe("sage");
+    expect(sanitizeState({ attentionBackend: "sage_refine" }).attentionBackend).toBe("sage_refine");
   });
 });
