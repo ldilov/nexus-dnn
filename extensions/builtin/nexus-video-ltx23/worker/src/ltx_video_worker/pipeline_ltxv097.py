@@ -1945,6 +1945,7 @@ def _write_frames_as_mp4(frames: Any, path: Path, base_fps: int) -> None:
                 loglevel="error",
             )
             .overwrite_output()
+            .global_args("-nostdin")
             .run()
         )
 

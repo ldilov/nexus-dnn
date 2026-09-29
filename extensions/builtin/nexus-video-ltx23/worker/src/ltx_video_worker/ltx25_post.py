@@ -83,6 +83,7 @@ def _ffmpeg() -> str:
 def _run(*args: str) -> None:
     proc = subprocess.run(
         [_ffmpeg(), "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *args],
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
     )

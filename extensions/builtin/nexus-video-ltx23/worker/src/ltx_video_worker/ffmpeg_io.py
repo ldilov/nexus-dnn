@@ -40,6 +40,7 @@ def write_placeholder_mp4(
                 loglevel="error",
             )
             .overwrite_output()
+            .global_args("-nostdin")
             .run()
         )
     except Exception:
@@ -87,6 +88,7 @@ def stitch_segments(segment_paths: list[Path], out_path: Path) -> None:
             ffmpeg.input(str(concat_list), format="concat", safe=0)
             .output(str(out_path), c="copy", loglevel="error")
             .overwrite_output()
+            .global_args("-nostdin")
             .run()
         )
         with contextlib.suppress(Exception):
@@ -105,6 +107,7 @@ def trim_to_duration(
             ffmpeg.input(str(in_path), ss=0, t=duration_s)
             .output(str(out_path), c="copy", loglevel="error")
             .overwrite_output()
+            .global_args("-nostdin")
             .run()
         )
     except Exception:

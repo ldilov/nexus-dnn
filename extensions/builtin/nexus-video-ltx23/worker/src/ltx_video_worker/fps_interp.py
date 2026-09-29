@@ -190,6 +190,7 @@ def _interpolate_via_rife_binary(
                 ffmpeg.input(str(src))
                 .output(str(indir / "%08d.png"), loglevel="error")
                 .overwrite_output()
+                .global_args("-nostdin")
                 .run()
             )
             n_in = len(list(indir.glob("*.png")))
@@ -210,6 +211,7 @@ def _interpolate_via_rife_binary(
                     "-f",
                     "%08d.png",
                 ],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=1800,
             )
@@ -228,6 +230,7 @@ def _interpolate_via_rife_binary(
                     loglevel="error",
                 )
                 .overwrite_output()
+                .global_args("-nostdin")
                 .run()
             )
         return dst.is_file()
@@ -258,6 +261,7 @@ def _interpolate_via_ffmpeg(src: Path, dst: Path, target_fps: int) -> bool:
                 loglevel="error",
             )
             .overwrite_output()
+            .global_args("-nostdin")
             .run()
         )
         return dst.is_file()

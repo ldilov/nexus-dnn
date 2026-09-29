@@ -388,6 +388,7 @@ async def _default_uv_sync_runner(
         *cmd,
         cwd=str(cwd),
         env=env,
+        stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )

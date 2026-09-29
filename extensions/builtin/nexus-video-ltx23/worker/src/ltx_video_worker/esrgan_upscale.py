@@ -205,6 +205,7 @@ def try_upscale(
                 ffmpeg.input(str(src))
                 .output(str(indir / "%08d.png"), loglevel="error")
                 .overwrite_output()
+                .global_args("-nostdin")
                 .run()
             )
             if not any(indir.glob("*.png")):
@@ -228,6 +229,7 @@ def try_upscale(
                     "png",
                 ],
                 cwd=str(bin_path.parent),
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=3600,
             )
@@ -247,6 +249,7 @@ def try_upscale(
                     loglevel="error",
                 )
                 .overwrite_output()
+                .global_args("-nostdin")
                 .run()
             )
         return dst.is_file()
