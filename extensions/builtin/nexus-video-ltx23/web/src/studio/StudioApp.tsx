@@ -105,7 +105,12 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
 
   return (
     <div className={s.root}>
-      <StudioHeader readiness={readiness} viewSwitch={viewSwitch} />
+      <StudioHeader
+        readiness={readiness}
+        joinMode={state.joinMode}
+        contextFrames={state.extendContextFrames}
+        viewSwitch={viewSwitch}
+      />
       <RunStatusStrip run={studioRun.run} estimate={estimate} onView={() => focusMonitor(true)} />
       <div className={s.layout}>
         <div className={s.composeColumn}>
@@ -168,6 +173,8 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
           <RunPanel
             studioRun={studioRun}
             plannedSegments={compose.plan.segmentCount}
+            joinMode={state.joinMode}
+            contextFrames={state.extendContextFrames}
             estimate={estimate}
             signals={signals}
             headingRef={headingRef}

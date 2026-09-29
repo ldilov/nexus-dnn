@@ -1,14 +1,17 @@
 import type { ReactElement, ReactNode } from "react";
+import { type JoinMode, joinCarryPhrase, SEGMENT_SECONDS } from "../domain";
 import * as s from "../studio.css";
 import * as h from "./header.css";
 import { type ProfileReadiness, ProfileReadinessCard } from "./ProfileReadiness";
 
 interface StudioHeaderProps {
   readiness: ProfileReadiness;
+  joinMode: JoinMode;
+  contextFrames: number;
   viewSwitch?: ReactNode;
 }
 
-export function StudioHeader({ readiness, viewSwitch }: StudioHeaderProps): ReactElement {
+export function StudioHeader({ readiness, joinMode, contextFrames, viewSwitch }: StudioHeaderProps): ReactElement {
   return (
     <header className={h.header}>
       <div className={h.topRow}>
@@ -20,9 +23,9 @@ export function StudioHeader({ readiness, viewSwitch }: StudioHeaderProps): Reac
           LTX-2.5 Long I2V <span className={h.titleAccent}>Studio</span>
         </h1>
         <p className={h.lede}>
-          One source frame, one direction, chained into a single shot. Each 5 s segment starts from the
-          last frame of the one before it, rendered with the recommended LTX-2.5 recipe tuned for smooth long
-          shots.
+          One source frame, one direction, chained into a single shot: {SEGMENT_SECONDS} s segments, each{" "}
+          {joinCarryPhrase(joinMode, contextFrames)}, rendered with the recommended LTX-2.5 recipe tuned for
+          smooth long shots.
         </p>
       </div>
       <ProfileReadinessCard readiness={readiness} />

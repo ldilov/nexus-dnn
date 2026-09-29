@@ -1,3 +1,4 @@
+import { BASE_FPS } from "./length";
 import type { JoinMode, SeamMode, StudioState } from "./types";
 
 export const JOIN_MODES: readonly JoinMode[] = ["extend", "handoff"];
@@ -15,6 +16,14 @@ export function snapContextFrames(v: unknown, fallback = DEFAULT_CONTEXT_FRAMES)
   if (typeof v !== "number" || !Number.isFinite(v)) return fallback;
   const clamped = Math.min(MAX_CONTEXT_FRAMES, Math.max(MIN_CONTEXT_FRAMES, v));
   return Math.round((clamped - 1) / CONTEXT_FRAMES_STEP) * CONTEXT_FRAMES_STEP + 1;
+}
+
+/** How each segment picks up from the previous one, phrased for user-facing copy. */
+export function joinCarryPhrase(mode: JoinMode, contextFrames: number): string {
+  if (mode === "handoff") return "starting from the previous segment's last frame";
+  const seconds = contextFrames / BASE_FPS;
+  const label = seconds >= 1 ? String(Math.round(seconds)) : seconds.toFixed(1);
+  return `continuing from the last ~${label} s of the previous segment`;
 }
 
 /** Extend joins inside the latent, so it always cuts; the stored seam choice applies to handoff only. */

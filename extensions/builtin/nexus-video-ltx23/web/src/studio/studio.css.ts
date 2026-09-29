@@ -7,7 +7,7 @@ const wide = "(min-width: 1120px)";
 export const root = style({
   position: "relative",
   isolation: "isolate",
-  minHeight: "100vh",
+  minHeight: "100%",
   boxSizing: "border-box",
   padding: `${d[7]} ${d[7]} ${d[8]}`,
   background: c.surface,
@@ -66,7 +66,7 @@ export const runColumn = style({
     [wide]: {
       position: "sticky",
       top: d[5],
-      maxHeight: `calc(100vh - 2 * ${d[5]})`,
+      maxHeight: [`calc(100vh - 2 * ${d[5]})`, `calc(100cqh - 2 * ${d[5]})`],
       overflowY: "auto",
       overscrollBehavior: "contain",
       borderRadius: r.container,

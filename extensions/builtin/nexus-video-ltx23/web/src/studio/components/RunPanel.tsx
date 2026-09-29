@@ -1,5 +1,6 @@
 import { type ReactElement, type RefObject, useId } from "react";
 import type { RunEstimate } from "../compose_model";
+import { type JoinMode, joinCarryPhrase } from "../domain";
 import * as s from "../studio.css";
 import { ActiveRun } from "./ActiveRun";
 import * as mcss from "./monitor.css";
@@ -11,6 +12,8 @@ import type { StudioRun } from "./useStudioRun";
 interface RunPanelProps {
   studioRun: StudioRun;
   plannedSegments: number;
+  joinMode: JoinMode;
+  contextFrames: number;
   estimate: RunEstimate;
   signals: RunSignals;
   headingRef: RefObject<HTMLHeadingElement | null>;
@@ -42,7 +45,11 @@ export function RunPanel(props: RunPanelProps): ReactElement {
           onLoadSettings={props.onLoadSettings}
         />
       ) : (
-        <IdleRun plannedSegments={plannedSegments} loading={runId !== null && error === null} />
+        <IdleRun
+          plannedSegments={plannedSegments}
+          carry={joinCarryPhrase(props.joinMode, props.contextFrames)}
+          loading={runId !== null && error === null}
+        />
       )}
       {error ? <Banner tone="error">{error}</Banner> : null}
       {runId && !run && error ? (
@@ -54,7 +61,18 @@ export function RunPanel(props: RunPanelProps): ReactElement {
   );
 }
 
-function IdleRun({ plannedSegments, loading }: { plannedSegments: number; loading: boolean }): ReactElement {
+interface IdleRunProps {
+  plannedSegments: number;
+  carry: string;
+  loading: boolean;
+}
+
+function idleHint(plannedSegments: number, carry: string): string {
+  if (plannedSegments <= 1) return "The next run renders 1 segment.";
+  return `The next run renders ${plannedSegments} segments, each ${carry}.`;
+}
+
+function IdleRun({ plannedSegments, carry, loading }: IdleRunProps): ReactElement {
   return (
     <div className={css.idle}>
       <div className={css.idleReel} aria-hidden="true">
@@ -65,9 +83,7 @@ function IdleRun({ plannedSegments, loading }: { plannedSegments: number; loadin
       </div>
       <p className={css.idleTitle}>{loading ? "Reconnecting to the last render…" : "Nothing rendering"}</p>
       <p className={s.hint}>
-        {loading
-          ? "Fetching its status from the host."
-          : `The next run renders ${plannedSegments} segment${plannedSegments === 1 ? "" : "s"}, each seeded from the previous segment's last frame.`}
+        {loading ? "Fetching its status from the host." : idleHint(plannedSegments, carry)}
       </p>
     </div>
   );

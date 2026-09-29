@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { composePlan, runEstimate } from "../../src/studio/compose_model";
-import { effectiveSeamMode, snapContextFrames } from "../../src/studio/domain/join";
+import { effectiveSeamMode, joinCarryPhrase, snapContextFrames } from "../../src/studio/domain/join";
 import { estimateRenderPhases, extendCostMinutes } from "../../src/studio/domain/length";
 import { DEFAULT_STUDIO_STATE } from "../../src/studio/domain/profile_d";
 import { sanitizeState } from "../../src/studio/domain/sanitize";
@@ -84,5 +84,20 @@ describe("extend ETA surcharge", () => {
     const extendRun = runEstimate({ ...run, request: { advanced: { join_mode: "extend" } } } as RenderRun, null);
     expect(legacy.segmentMs).toBe(handoff.segmentMs);
     expect(extendRun.segmentMs).toBeGreaterThan(legacy.segmentMs);
+  });
+});
+
+describe("joinCarryPhrase", () => {
+  it("names the extend context in seconds at the base frame rate", () => {
+    expect(joinCarryPhrase("extend", 73)).toBe("continuing from the last ~3 s of the previous segment");
+    expect(joinCarryPhrase("extend", 97)).toBe("continuing from the last ~4 s of the previous segment");
+  });
+
+  it("keeps a decimal for sub-second context", () => {
+    expect(joinCarryPhrase("extend", 9)).toBe("continuing from the last ~0.4 s of the previous segment");
+  });
+
+  it("describes a handoff as a last-frame restart regardless of context", () => {
+    expect(joinCarryPhrase("handoff", 73)).toBe("starting from the previous segment's last frame");
   });
 });

@@ -11,9 +11,14 @@ const danger = "oklch(70% 0.22 25)";
 const success = "oklch(72% 0.16 145)";
 const warning = "oklch(80% 0.18 80)";
 
+/* The host hands us a fixed, overflow-hidden box: fill it and scroll inside it. */
 globalStyle(":host", {
   display: "block",
-  minHeight: "100%",
+  height: "100%",
+  overflowX: "hidden",
+  overflowY: "auto",
+  containerType: "size",
+  containIntrinsicHeight: "100vh",
   color: textPrimary,
   background: surfaceBg,
   fontFamily:
@@ -29,7 +34,7 @@ export const shell = style({
   gridTemplateColumns: "minmax(360px, 480px) 1fr",
   gap: "24px",
   padding: "32px",
-  minHeight: "100vh",
+  minHeight: "100%",
   boxSizing: "border-box",
   "@media": {
     "(max-width: 960px)": {
