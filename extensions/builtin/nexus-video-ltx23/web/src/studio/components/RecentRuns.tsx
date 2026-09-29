@@ -1,11 +1,12 @@
-import { type ReactElement, useId, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useId, useState } from "react";
 import { ltxApi } from "../../api";
 import * as s from "../studio.css";
 import { ConfirmCancel } from "./ConfirmCancel";
 import { formatStartedAt } from "./eta";
 import { errorText } from "./format";
+import { useCancelFlow } from "./useCancelFlow";
 import { type HistoryRow, historyStatusText } from "./history_model";
-import { Banner, Icon } from "./primitives";
+import { Icon } from "./primitives";
 import * as css from "./recent.css";
 import { useRunHistory } from "./useRunHistory";
 import type { StudioRun } from "./useStudioRun";
@@ -19,25 +20,11 @@ interface RecentRunsProps {
 export function RecentRuns({ studioRun, onOpen }: RecentRunsProps): ReactElement | null {
   const headingId = useId();
   const history = useRunHistory(studioRun.recent, studioRun.run);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
-  const [stoppingId, setStoppingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [shownIds, setShownIds] = useState<readonly string[]>([]);
   if (history.rows.length === 0 && !history.note) return null;
   const now = Date.now();
 
-  const stop = async (id: string): Promise<void> => {
-    setStoppingId(id);
-    setError(null);
-    try {
-      await ltxApi.cancel(id);
-      history.refresh();
-    } catch (e) {
-      setError(`Cancel failed: ${errorText(e)}`);
-    } finally {
-      setStoppingId(null);
-      setConfirmId(null);
-    }
-  };
+  const hide = (id: string): void => setShownIds((ids) => ids.filter((x) => x !== id));
 
   return (
     <section className={css.shell} aria-labelledby={headingId}>
@@ -55,7 +42,7 @@ export function RecentRuns({ studioRun, onOpen }: RecentRunsProps): ReactElement
                   type="button"
                   className={s.button.icon}
                   aria-label={`Cancel ${row.prompt || row.id}`}
-                  onClick={() => setConfirmId(row.id)}
+                  onClick={() => setShownIds((ids) => (ids.includes(row.id) ? ids : [...ids, row.id]))}
                 >
                   <Icon name="stop_circle" />
                 </button>
@@ -71,19 +58,50 @@ export function RecentRuns({ studioRun, onOpen }: RecentRunsProps): ReactElement
                 </button>
               ) : null}
             </div>
-            {confirmId === row.id ? (
-              <ConfirmCancel
-                completed={row.completed}
-                stopping={stoppingId === row.id}
-                onStop={() => void stop(row.id)}
-                onKeep={() => setConfirmId(null)}
-              />
+            {shownIds.includes(row.id) ? (
+              <RowConfirm row={row} refresh={history.refresh} onClose={() => hide(row.id)} />
             ) : null}
           </li>
         ))}
       </ul>
-      {error ? <Banner tone="error">{error}</Banner> : null}
     </section>
+  );
+}
+
+interface RowConfirmProps {
+  row: HistoryRow;
+  refresh: () => void;
+  onClose: () => void;
+}
+
+function RowConfirm({ row, refresh, onClose }: RowConfirmProps): ReactElement | null {
+  const { id } = row;
+  const send = useCallback(async (): Promise<string | null> => {
+    try {
+      await ltxApi.cancel(id);
+      refresh();
+      return null;
+    } catch (e) {
+      return errorText(e);
+    }
+  }, [id, refresh]);
+  const flow = useCancelFlow(send, row.live);
+  const { open, state } = flow;
+  useEffect(() => open(), [open]);
+  useEffect(() => {
+    if (!row.live) onClose();
+  }, [row.live, onClose]);
+  if (state.phase === "idle") return null;
+  return (
+    <ConfirmCancel
+      completed={row.completed}
+      state={state}
+      onStop={() => void flow.stop()}
+      onKeep={() => {
+        flow.keep();
+        onClose();
+      }}
+    />
   );
 }
 

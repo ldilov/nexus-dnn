@@ -18,12 +18,11 @@ export interface StudioRun {
   current: RecentRun | null;
   recent: RecentRun[];
   submitting: boolean;
-  cancelling: boolean;
   resumingIndex: number | null;
   error: string | null;
   busy: boolean;
   submit: (req: CreateRenderRequest, meta: SubmitMeta) => Promise<boolean>;
-  cancel: () => Promise<void>;
+  cancel: () => Promise<string | null>;
   resume: (index: number) => Promise<void>;
   attach: (id: string) => void;
   forget: (id: string) => void;
@@ -34,7 +33,6 @@ export interface StudioRun {
 export function useStudioRun(): StudioRun {
   const [runId, setRunId] = useState<string | null>(loadActiveRunId);
   const [submitting, setSubmitting] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
   const [resumingIndex, setResumingIndex] = useState<number | null>(null);
   const resumeLock = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,17 +91,15 @@ export function useStudioRun(): StudioRun {
     [record, patch],
   );
 
-  const cancel = useCallback(async () => {
-    if (!runId) return;
-    setCancelling(true);
+  const cancel = useCallback(async (): Promise<string | null> => {
+    if (!runId) return "No render is being watched.";
     setError(null);
     try {
       await ltxApi.cancel(runId);
-      await mutate();
+      void mutate();
+      return null;
     } catch (e) {
-      setError(`Cancel failed: ${errorText(e)}`);
-    } finally {
-      setCancelling(false);
+      return errorText(e);
     }
   }, [runId, mutate]);
 
@@ -147,7 +143,6 @@ export function useStudioRun(): StudioRun {
     current: list.find((r) => r.id === runId) ?? null,
     recent: list,
     submitting,
-    cancelling,
     resumingIndex,
     error: error ?? pollText,
     busy: submitting || (runId !== null && (run === undefined ? !pollError : !isTerminal(run.status))),

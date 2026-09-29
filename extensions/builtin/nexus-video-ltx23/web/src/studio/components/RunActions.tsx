@@ -1,10 +1,11 @@
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, useRef } from "react";
 import type { RenderRun } from "../../api";
 import * as s from "../studio.css";
 import { ConfirmCancel } from "./ConfirmCancel";
 import * as css from "./monitor.css";
 import { Icon } from "./primitives";
 import { isTerminal, resumeLabel } from "./run_model";
+import { useCancelFlow } from "./useCancelFlow";
 import type { NotifyState } from "./useRunSignals";
 import type { StudioRun } from "./useStudioRun";
 
@@ -28,24 +29,19 @@ const NOTIFY_LABEL: Readonly<Record<NotifyState, string>> = {
 export function RunActions(props: RunActionsProps): ReactElement | null {
   const { run, studioRun, resumeIndex, notify, onToggleNotify, onFocusMonitor } = props;
   const terminal = isTerminal(run.status);
-  const [confirming, setConfirming] = useState(false);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const flow = useCancelFlow(studioRun.cancel, !terminal);
 
-  useEffect(() => {
-    if (terminal) setConfirming(false);
-  }, [terminal]);
-
-  if (confirming && !terminal) {
+  if (flow.state.phase !== "idle" && !terminal) {
     return (
       <ConfirmCancel
         completed={run.completed_segments}
-        stopping={studioRun.cancelling}
+        state={flow.state}
         onStop={async () => {
-          await studioRun.cancel();
-          onFocusMonitor();
+          if (await flow.stop()) onFocusMonitor();
         }}
         onKeep={() => {
-          setConfirming(false);
+          flow.keep();
           requestAnimationFrame(() => cancelRef.current?.focus());
         }}
       />
@@ -70,7 +66,7 @@ export function RunActions(props: RunActionsProps): ReactElement | null {
         </button>
       ) : null}
       {terminal ? null : (
-        <button ref={cancelRef} type="button" className={s.button.danger} onClick={() => setConfirming(true)}>
+        <button ref={cancelRef} type="button" className={s.button.danger} onClick={flow.open}>
           <Icon name="stop_circle" />
           Cancel render…
         </button>
