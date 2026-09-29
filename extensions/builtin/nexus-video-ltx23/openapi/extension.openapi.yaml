@@ -209,7 +209,7 @@ paths:
   /renders/{run_id}/segments/{index}/tail:
     get:
       tags: [LTX Video Extension]
-      summary: Last frame (PNG) of a segment, when present in the run workdir
+      summary: Last frame (PNG) of a segment, from the run workdir or the saved tails/ copy
       parameters:
         - name: run_id
           in: path
@@ -659,7 +659,7 @@ components:
         tail_frame_url:
           type: string
           nullable: true
-          description: Route serving the segment's last frame; null until the file exists.
+          description: Route serving the segment last frame (workdir, else saved tails/); null until a copy exists.
 
     Ltx23ProfileInstallStatus:
       type: object

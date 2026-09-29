@@ -557,17 +557,30 @@ fn segment_last_frame(runs_dir: &std::path::Path, run_id: &str, index: u32) -> P
         .join("last_frame.png")
 }
 
+/// Tail PNG and its confinement root: the live workdir copy, else the saved `tails/` copy.
+fn segment_tail_source(
+    runs_dir: &std::path::Path,
+    run_id: &str,
+    index: u32,
+) -> Option<(PathBuf, PathBuf)> {
+    let run_root = runs_dir.join(run_id);
+    let live = segment_last_frame(runs_dir, run_id, index);
+    if live.is_file() {
+        return Some((live, run_root.join("work")));
+    }
+    let saved = run_root.join("tails").join(format!("{index:03}.png"));
+    saved.is_file().then(|| (saved, run_root.join("tails")))
+}
+
 fn summarize_segment(
     runs_dir: &std::path::Path,
     run_id: &str,
     s: RenderSegmentRow,
 ) -> SegmentSummary {
     let index = u32::try_from(s.segment_index).unwrap_or(0);
-    let tail_frame_url = segment_last_frame(runs_dir, run_id, index)
-        .is_file()
-        .then(|| {
-            format!("/api/v1/extensions/nexus.video.ltx23/renders/{run_id}/segments/{index}/tail")
-        });
+    let tail_frame_url = segment_tail_source(runs_dir, run_id, index).map(|_| {
+        format!("/api/v1/extensions/nexus.video.ltx23/renders/{run_id}/segments/{index}/tail")
+    });
     SegmentSummary {
         index,
         status: s.status,
@@ -584,14 +597,17 @@ async fn serve_segment_tail(
 ) -> ApiResult<Response> {
     validate_run_id(&run_id)?;
     let missing = || ExtensionError::NotFound(format!("tail frame {run_id}/{index}"));
-    let path = segment_last_frame(&state.runs_dir, &run_id, index);
+    let (path, root) = segment_tail_source(&state.runs_dir, &run_id, index).ok_or_else(missing)?;
     let canonical = tokio::fs::canonicalize(&path)
         .await
         .map_err(|_| missing())?;
-    let root = tokio::fs::canonicalize(state.runs_dir.join(&run_id).join("work"))
+    let root = tokio::fs::canonicalize(&root)
         .await
         .map_err(|_| missing())?;
-    if !canonical.starts_with(&root) {
+    let runs_root = tokio::fs::canonicalize(&state.runs_dir)
+        .await
+        .map_err(|_| missing())?;
+    if !root.starts_with(&runs_root) || !canonical.starts_with(&root) {
         return Err(ApiError(missing()));
     }
     let bytes = tokio::fs::read(&canonical).await.map_err(|_| missing())?;

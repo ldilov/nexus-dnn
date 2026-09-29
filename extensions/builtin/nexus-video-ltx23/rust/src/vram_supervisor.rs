@@ -53,6 +53,8 @@ pub struct VramSupervisorConfig {
     /// override. Defaults to `false`, so `from_reader(|_| None)` still
     /// equals `default()`.
     pub frag_ratio_from_env: bool,
+    /// True when `min_free_mb` came from `NEXUS_VIDEO_LTX23_VRAM_MIN_FREE_MB`.
+    pub min_free_from_env: bool,
 }
 
 impl Default for VramSupervisorConfig {
@@ -63,6 +65,7 @@ impl Default for VramSupervisorConfig {
             min_free_mb: 2_560,
             max_num_ooms: 1,
             frag_ratio_from_env: false,
+            min_free_from_env: false,
         }
     }
 }
@@ -94,6 +97,7 @@ impl VramSupervisorConfig {
         }
         if let Some(v) = parse_u64(read("NEXUS_VIDEO_LTX23_VRAM_MIN_FREE_MB")) {
             cfg.min_free_mb = v;
+            cfg.min_free_from_env = true;
         }
         if let Some(v) = parse_u64(read("NEXUS_VIDEO_LTX23_VRAM_MAX_NUM_OOMS")) {
             cfg.max_num_ooms = v;
@@ -159,6 +163,16 @@ impl VramSupervisor {
         }
     }
 
+    /// Resolve the effective `min_free_mb`: an env override wins, else the per-profile default.
+    #[must_use]
+    pub fn resolve_min_free_mb(&self, per_profile_default: u64) -> u64 {
+        if self.cfg.min_free_from_env {
+            self.cfg.min_free_mb
+        } else {
+            per_profile_default
+        }
+    }
+
     /// Evaluate a `runtime.memory_stats` payload using the CONFIG
     /// default `max_frag_ratio` (0.30 unless env-overridden).
     ///
@@ -192,6 +206,17 @@ impl VramSupervisor {
     /// whole config.
     #[must_use]
     pub fn evaluate_with_max_frag(&self, stats: &Value, max_frag_ratio: f64) -> VramVerdict {
+        self.evaluate_with_limits(stats, max_frag_ratio, self.cfg.min_free_mb)
+    }
+
+    /// Evaluate with caller-supplied `max_frag_ratio` and `min_free_mb` (per-profile values).
+    #[must_use]
+    pub fn evaluate_with_limits(
+        &self,
+        stats: &Value,
+        max_frag_ratio: f64,
+        min_free_mb: u64,
+    ) -> VramVerdict {
         let num_ooms = stats.get("num_ooms").and_then(Value::as_u64).unwrap_or(0);
         if num_ooms > self.cfg.max_num_ooms {
             return VramVerdict::Breach {
@@ -225,9 +250,9 @@ impl VramSupervisor {
         // `free_mb` is the only field where lower-is-worse; treat a
         // missing field as "we don't know, don't trip". This matters
         if let Some(free_mb) = stats.get("free_mb").and_then(Value::as_u64) {
-            if free_mb > 0 && free_mb < self.cfg.min_free_mb {
+            if free_mb > 0 && free_mb < min_free_mb {
                 return VramVerdict::Breach {
-                    reason: format!("free_mb={free_mb} below min={}", self.cfg.min_free_mb),
+                    reason: format!("free_mb={free_mb} below min={min_free_mb}"),
                 };
             }
         }
@@ -387,6 +412,16 @@ mod tests {
             cfg.min_free_mb, 2_560,
             "empty value must fall back to default"
         );
+    }
+
+    #[test]
+    fn env_min_free_override_beats_per_profile_floor() {
+        let cfg = VramSupervisorConfig::from_reader(|key| {
+            (key == "NEXUS_VIDEO_LTX23_VRAM_MIN_FREE_MB").then(|| "4096".to_string())
+        });
+        let supervisor = VramSupervisor::new(cfg);
+        assert_eq!(supervisor.resolve_min_free_mb(256), 4096);
+        assert_eq!(VramSupervisor::default().resolve_min_free_mb(256), 256);
     }
 
     #[test]

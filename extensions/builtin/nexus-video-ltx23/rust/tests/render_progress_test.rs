@@ -200,6 +200,12 @@ fn write_tail(tmp: &tempfile::TempDir, index: u32) {
     std::fs::write(dir.join("last_frame.png"), PNG_MAGIC).expect("write png");
 }
 
+fn write_saved_tail(tmp: &tempfile::TempDir, index: u32) {
+    let dir = tmp.path().join("runs").join(RUN).join("tails");
+    std::fs::create_dir_all(&dir).expect("mkdir tails");
+    std::fs::write(dir.join(format!("{index:03}.png")), PNG_MAGIC).expect("write png");
+}
+
 async fn get(app: Router, uri: &str) -> (StatusCode, header::HeaderMap, Vec<u8>) {
     let req = Request::builder()
         .uri(uri)
@@ -303,6 +309,59 @@ async fn tail_route_rejects_symlink_escaping_work_dir() {
     std::fs::create_dir_all(&dir).expect("mkdir segment");
     if let Err(e) = link_file(&outside, &dir.join("last_frame.png")) {
         eprintln!("skipped: cannot create symlink here ({e})");
+        return;
+    }
+    let (status, _, body) = get(h.app, &format!("/renders/{RUN}/segments/0/tail")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_ne!(body, b"secret");
+}
+
+#[tokio::test]
+async fn completed_run_serves_saved_tail_after_workdir_cleanup() {
+    let h = build_app().await;
+    write_saved_tail(&h.tmp, 1);
+    let v = get_json(h.app.clone(), &format!("/renders/{RUN}")).await;
+    assert!(v["segments"][0]["tail_frame_url"].is_null());
+    assert_eq!(
+        v["segments"][1]["tail_frame_url"],
+        format!("/api/v1/extensions/nexus.video.ltx23/renders/{RUN}/segments/1/tail")
+    );
+    let (status, headers, body) = get(h.app, &format!("/renders/{RUN}/segments/1/tail")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+    assert_eq!(body, PNG_MAGIC);
+}
+
+#[tokio::test]
+async fn saved_tail_rejects_symlink_escaping_tails_dir() {
+    let h = build_app().await;
+    let outside = h.tmp.path().join("secret.png");
+    std::fs::write(&outside, b"secret").expect("write outside");
+    let dir = h.tmp.path().join("runs").join(RUN).join("tails");
+    std::fs::create_dir_all(&dir).expect("mkdir tails");
+    if let Err(e) = link_file(&outside, &dir.join("000.png")) {
+        eprintln!("skipped: cannot create symlink here ({e})");
+        return;
+    }
+    let (status, _, body) = get(h.app, &format!("/renders/{RUN}/segments/0/tail")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_ne!(body, b"secret");
+}
+
+#[tokio::test]
+async fn tail_route_rejects_symlinked_tails_dir() {
+    let h = build_app().await;
+    let outside = h.tmp.path().join("outside");
+    std::fs::create_dir_all(&outside).expect("mkdir outside");
+    std::fs::write(outside.join("000.png"), b"secret").expect("write outside");
+    let run_dir = h.tmp.path().join("runs").join(RUN);
+    std::fs::create_dir_all(&run_dir).expect("mkdir run");
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(&outside, run_dir.join("tails"));
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::symlink_dir(&outside, run_dir.join("tails"));
+    if let Err(e) = linked {
+        eprintln!("skipped: cannot create dir symlink here ({e})");
         return;
     }
     let (status, _, body) = get(h.app, &format!("/renders/{RUN}/segments/0/tail")).await;

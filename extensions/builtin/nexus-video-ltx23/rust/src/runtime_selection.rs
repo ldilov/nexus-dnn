@@ -408,6 +408,21 @@ pub fn default_max_frag_ratio_for_profile(profile: &str) -> f64 {
     }
 }
 
+/// Free-VRAM floor for LTX-2.5: the worker runs at 13-14 GB of 16.3 GB by design.
+pub const LTX25_MIN_FREE_MB: u64 = 256;
+/// Free-VRAM floor for every other profile.
+pub const DEFAULT_MIN_FREE_MB: u64 = 2_560;
+
+/// Per-profile VRAM-supervisor `min_free_mb` floor (short profile slug).
+#[must_use]
+pub fn default_min_free_mb_for_profile(profile: &str) -> u64 {
+    if is_ltx25_family(profile) {
+        LTX25_MIN_FREE_MB
+    } else {
+        DEFAULT_MIN_FREE_MB
+    }
+}
+
 /// Per-component device placement implied by a concrete `OffloadMode`.
 ///
 /// The worker dispatcher uses the placement triple directly when the

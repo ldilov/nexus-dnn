@@ -12,8 +12,9 @@ use crate::lease::LeaseAcquirer;
 use crate::notification_buffer::{NotificationBuffer, SegmentStatusWrite};
 use crate::run_progress::RunProgressStore;
 use crate::runtime_selection::{
-    default_max_frag_ratio_for_profile, default_offload_mode_for_profile,
-    default_quant_for_profile, resolve_component_placement,
+    default_max_frag_ratio_for_profile, default_min_free_mb_for_profile,
+    default_offload_mode_for_profile, default_quant_for_profile, is_ltx25_family,
+    resolve_component_placement,
 };
 use crate::schemas::{
     AdvancedSettings, DevicePreference, ModelQuant, OffloadMode, RenderPlan, SchedulerChoice,
@@ -746,6 +747,7 @@ async fn run_chain_inner(
             cfg.repos
                 .update_run_status(run_id, "completed", Some(&artifact_id), None, None)
                 .await?;
+            save_tail_frames(&workdir, &cfg.runs_dir.join(run_id).join("tails")).await;
             cleanup_workdir(&workdir, run_id).await;
             Ok(())
         }
@@ -1014,6 +1016,28 @@ async fn cleanup_workdir(workdir: &std::path::Path, run_id: &str) {
             error = %e,
             "runner: workdir cleanup failed; disk space may accumulate"
         );
+    }
+}
+
+/// Copy each `segments/NNN/last_frame.png` to `<tails_dir>/NNN.png` so the reel outlives cleanup.
+/// Best-effort: failures are logged and never fail the render.
+async fn save_tail_frames(workdir: &std::path::Path, tails_dir: &std::path::Path) {
+    let Ok(mut segments) = tokio::fs::read_dir(workdir.join("segments")).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = segments.next_entry().await {
+        let src = entry.path().join("last_frame.png");
+        if !src.is_file() {
+            continue;
+        }
+        let dest = tails_dir.join(format!("{}.png", entry.file_name().to_string_lossy()));
+        let copied = match tokio::fs::create_dir_all(tails_dir).await {
+            Ok(()) => tokio::fs::copy(&src, &dest).await.map(|_| ()),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = copied {
+            tracing::warn!(src = %src.display(), error = %e, "runner: saving tail frame failed");
+        }
     }
 }
 
@@ -1440,7 +1464,9 @@ fn segment_index(params: &Value) -> Option<i64> {
 fn evaluate_memory_stats(supervisor: &VramSupervisor, profile: &str, stats: &Value) -> VramVerdict {
     let max_frag = supervisor
         .resolve_max_frag_ratio(default_max_frag_ratio_for_profile(short_profile(profile)));
-    supervisor.evaluate_with_max_frag(stats, max_frag)
+    let min_free =
+        supervisor.resolve_min_free_mb(default_min_free_mb_for_profile(short_profile(profile)));
+    supervisor.evaluate_with_limits(stats, max_frag, min_free)
 }
 
 /// Decide what a latched supervisor breach means once a segment has
@@ -1689,9 +1715,15 @@ fn short_profile(full: &str) -> &str {
 #[allow(clippy::too_many_lines)]
 fn build_advanced_block(advanced: &AdvancedSettings, runtime_profile: &str) -> Value {
     const DEFAULT_GUIDANCE_SCALE: f32 = 4.0;
+    const LTX25_GUIDANCE_SCALE: f32 = 1.0;
     const DEFAULT_NUM_INFERENCE_STEPS: u32 = 8;
+    let default_guidance = if is_ltx25_family(short_profile(runtime_profile)) {
+        LTX25_GUIDANCE_SCALE
+    } else {
+        DEFAULT_GUIDANCE_SCALE
+    };
     let guidance_scale = Value::from(f64::from(
-        advanced.guidance_scale.unwrap_or(DEFAULT_GUIDANCE_SCALE),
+        advanced.guidance_scale.unwrap_or(default_guidance),
     ));
     let num_inference_steps = Value::from(
         advanced
@@ -2430,6 +2462,33 @@ mod tests {
     }
 
     #[test]
+    fn build_advanced_block_ltx25_defaults_guidance_to_one() {
+        let block = build_advanced_block(
+            &AdvancedSettings::default(),
+            "nexus.video.ltx23.rtx50-ltx25-nvfp4",
+        );
+        assert_eq!(block["guidance_scale"].as_f64(), Some(1.0));
+    }
+
+    #[test]
+    fn build_advanced_block_ltx25_explicit_guidance_wins() {
+        let advanced = AdvancedSettings {
+            guidance_scale: Some(2.5),
+            ..AdvancedSettings::default()
+        };
+        let block = build_advanced_block(&advanced, "nexus.video.ltx23.rtx50-ltx25-nvfp4");
+        assert_eq!(block["guidance_scale"].as_f64(), Some(2.5));
+    }
+
+    #[test]
+    fn build_advanced_block_other_profiles_keep_default_guidance() {
+        for profile in ["nexus.video.ltx23.rtx50-nvfp4", "nexus.video.ltx23.fake"] {
+            let block = build_advanced_block(&AdvancedSettings::default(), profile);
+            assert_eq!(block["guidance_scale"].as_f64(), Some(4.0), "{profile}");
+        }
+    }
+
+    #[test]
     fn build_advanced_block_resolves_placement_from_offload_mode() {
         // Auto on rtx50-nvfp4 → Model (bnb-quantised; sequential is
         // bnb-incompatible). placement_for_offload_mode(Model) =
@@ -3077,6 +3136,25 @@ mod tests {
                 "profile={profile} benign post-render frag must not breach"
             );
         }
+    }
+
+    #[test]
+    fn evaluate_memory_stats_ltx25_tolerates_low_free_mb_but_others_breach() {
+        let supervisor = VramSupervisor::default();
+        let at = |free_mb: u64| serde_json::json!({"free_mb": free_mb});
+        let ltx25 = "nexus.video.ltx23.rtx50-ltx25-nvfp4";
+        assert_eq!(
+            evaluate_memory_stats(&supervisor, ltx25, &at(984)),
+            VramVerdict::Healthy
+        );
+        assert!(matches!(
+            evaluate_memory_stats(&supervisor, ltx25, &at(128)),
+            VramVerdict::Breach { .. }
+        ));
+        assert!(matches!(
+            evaluate_memory_stats(&supervisor, "nexus.video.ltx23.rtx50-nvfp4", &at(984)),
+            VramVerdict::Breach { .. }
+        ));
     }
 
     #[test]
@@ -4053,6 +4131,12 @@ mod tests {
                 !workdir.exists(),
                 "workdir is cleaned once the final is published"
             );
+            let saved = runs_dir.join(run_id).join("tails");
+            assert!(
+                saved.join("000.png").is_file(),
+                "tails saved before cleanup"
+            );
+            assert!(saved.join("001.png").is_file());
         }
 
         const API_RUN: &str = "run_api_1";
