@@ -2,6 +2,7 @@ export type Sampler = "euler" | "euler_ancestral";
 export type UpscaleTarget = "1080p" | "1440p" | "2160p";
 export type SeamMode = "cut" | "rife_bridge";
 export type JoinMode = "extend" | "handoff";
+export type ContextTiling = "temporal" | "width";
 export type OutputFps = 48 | 60;
 export type FrameAspect = "16:9" | "9:16" | "1:1" | "4:3" | "3:4" | "21:9";
 export type AspectChoice = "auto" | FrameAspect;
@@ -53,6 +54,7 @@ export interface StudioState {
   seamMode: SeamMode;
   joinMode: JoinMode;
   extendContextFrames: number;
+  extendContextTiling: ContextTiling;
   colorLock: boolean;
   presetId: string;
   knobs: Ltx25Knobs;

@@ -128,6 +128,8 @@ export interface AdvancedSettings {
   join_mode?: "extend" | "handoff";
   /** Extend context frames: 9–97 with (C-1)%8==0. Default 73. */
   extend_context_frames?: number;
+  /** Extend context VAE tiling: temporal is X1t (default), width is X1 (lower VRAM). */
+  extend_context_tiling?: "temporal" | "width";
   color_lock?: boolean;
 }
 

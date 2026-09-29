@@ -849,7 +849,8 @@ def test_extend_conditioning_is_a_single_latent_index_zero_pin(monkeypatch):
     calls: list = []
     monkeypatch.setattr(
         N, "encode_context_clip",
-        lambda vae, mp4, geo, c, logger: calls.append((geo["width"], c)) or _Latent(f"CTX{geo['width']}"),
+        lambda vae, mp4, geo, c, logger, tiling=None: calls.append((geo["width"], c, tiling))
+        or _Latent(f"CTX{geo['width']}"),
         raising=False,
     )
     monkeypatch.setattr(N, "build_context_condition", lambda lat: ("PIN", str(lat)), raising=False)
@@ -865,7 +866,31 @@ def test_extend_conditioning_is_a_single_latent_index_zero_pin(monkeypatch):
     )
 
     assert cond.stage1 == [("PIN", "CTX768")] and cond.stage2 == [("PIN", "CTX1536")]
-    assert calls == [(768, 73), (1536, 73)]
+    assert calls == [(768, 73, "temporal"), (1536, 73, "temporal")]
+
+
+def test_extend_conditioning_forwards_width_tiling_to_both_encodes(monkeypatch):
+    import asyncio
+
+    seen: list = []
+    monkeypatch.setattr(
+        N, "encode_context_clip",
+        lambda vae, mp4, geo, c, logger, tiling=None: seen.append(tiling) or _Latent("CTX"),
+        raising=False,
+    )
+    monkeypatch.setattr(N, "build_context_condition", lambda lat: "PIN", raising=False)
+    monkeypatch.setattr(N, "encode_reference_video", lambda *a, **k: "REF")
+    monkeypatch.setattr(N, "build_reference_condition", lambda ref, s: "R")
+
+    asyncio.run(
+        R._encode_conditioning(
+            paths=_SegPaths(), recipe=R.resolve_recipe({}, {"extend_context_tiling": "width"}),
+            geometry={"width": 1536, "height": 896, "num_frames": 193, "frame_rate": 24},
+            image_path="in.png", logger=_Log(), context_video=Path("prev.mp4"), context_frames=73,
+        )
+    )
+
+    assert seen == ["width", "width"]
 
 
 def test_extend_conditioning_keeps_the_reference_last(monkeypatch):
@@ -902,6 +927,13 @@ def test_stage2_keep_defaults_to_16_above_121_frames_and_explicit_wins():
     assert R._resolve_keep_resident_stage2({}, 32) == 32
     assert R._resolve_keep_resident_stage2({"keep_resident_blocks_stage2": 24}, 32, 193) == 24
     assert R._resolve_keep_resident_stage2({"keep_resident_blocks_stage2": -1}, 32, 193) == 32
+
+
+def test_context_tiling_defaults_temporal_and_parses_overrides():
+    assert R.resolve_recipe({}, {}).extend_context_tiling == "temporal"
+    assert R.resolve_recipe({}, {"extend_context_tiling": "width"}).extend_context_tiling == "width"
+    assert R.resolve_recipe({}, {"extend_context_tiling": "Temporal"}).extend_context_tiling == "temporal"
+    assert R.resolve_recipe({}, {"extend_context_tiling": "diagonal"}).extend_context_tiling == "temporal"
 
 
 def test_join_knobs_default_to_extend_73_and_parse_overrides():

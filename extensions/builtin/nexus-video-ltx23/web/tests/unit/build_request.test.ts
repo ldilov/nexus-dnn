@@ -95,8 +95,12 @@ describe("buildLtx25Request", () => {
       color_lock: true,
     });
   });
-  it("defaults to extend joins with 73 context frames", () => {
-    expect(buildLtx25Request(DEFAULT_STUDIO_STATE).advanced).toMatchObject({ join_mode: "extend", extend_context_frames: 73 });
+  it("defaults to extend joins with 73 context frames and temporal tiling (X1t)", () => {
+    expect(buildLtx25Request(DEFAULT_STUDIO_STATE).advanced).toMatchObject({ join_mode: "extend", extend_context_frames: 73, extend_context_tiling: "temporal" });
+  });
+  it("emits width tiling for X1 and no tiling for handoff", () => {
+    expect(buildLtx25Request({ ...DEFAULT_STUDIO_STATE, extendContextTiling: "width" }).advanced).toMatchObject({ join_mode: "extend", extend_context_tiling: "width" });
+    expect(buildLtx25Request({ ...DEFAULT_STUDIO_STATE, joinMode: "handoff" }).advanced).not.toHaveProperty("extend_context_tiling");
   });
   it("forces a cut seam under extend and snaps the context length onto the 8n+1 grid", () => {
     const req = buildLtx25Request({ ...DEFAULT_STUDIO_STATE, seamMode: "rife_bridge", joinMode: "extend", extendContextFrames: 30 });

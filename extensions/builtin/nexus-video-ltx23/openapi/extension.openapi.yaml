@@ -522,6 +522,10 @@ components:
           type: string
           enum: [extend, handoff]
           description: LTX-2.5 segment join. extend continues the previous clip; handoff starts from its last frame. Defaults to extend.
+        extend_context_tiling:
+          type: string
+          enum: [temporal, width]
+          description: How the extend context clip is VAE-encoded. temporal (X1t) tiles over frames; width (X1) tiles spatially for lower VRAM. Ignored in handoff mode. Defaults to temporal.
         extend_context_frames:
           type: integer
           minimum: 9

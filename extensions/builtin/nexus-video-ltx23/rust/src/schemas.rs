@@ -488,6 +488,10 @@ pub struct AdvancedSettings {
     /// Must be 8n+1 in 9..=97; worker default 73.
     #[serde(default)]
     pub extend_context_frames: Option<u32>,
+    /// How the extend context clip is VAE-encoded: `temporal` (X1t, worker
+    /// default) or `width` (X1, lower VRAM). Ignored in `handoff` mode.
+    #[serde(default)]
+    pub extend_context_tiling: Option<ContextTiling>,
 }
 
 pub const EXTEND_CONTEXT_MIN: u32 = 9;
@@ -530,6 +534,13 @@ pub enum SeamMode {
 pub enum JoinMode {
     Extend,
     Handoff,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextTiling {
+    Temporal,
+    Width,
 }
 
 fn check_f32_range(name: &str, v: Option<f32>, lo: f32, hi: f32) -> Result<(), String> {
@@ -1310,6 +1321,32 @@ mod tests {
             assert_eq!(serde_json::to_value(k).unwrap(), json!(s));
             assert_eq!(serde_json::from_value::<JoinMode>(json!(s)).unwrap(), k);
         }
+    }
+
+    #[test]
+    fn context_tiling_wire_names_round_trip() {
+        for (k, s) in [
+            (ContextTiling::Temporal, "temporal"),
+            (ContextTiling::Width, "width"),
+        ] {
+            assert_eq!(serde_json::to_value(k).unwrap(), json!(s));
+            assert_eq!(
+                serde_json::from_value::<ContextTiling>(json!(s)).unwrap(),
+                k
+            );
+        }
+    }
+
+    #[test]
+    fn advanced_rejects_unknown_extend_context_tiling() {
+        let err = serde_json::from_value::<AdvancedSettings>(
+            json!({"extend_context_tiling": "diagonal"}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("diagonal"), "{err}");
+        let ok: AdvancedSettings = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(ok.extend_context_tiling, None);
     }
 
     #[test]

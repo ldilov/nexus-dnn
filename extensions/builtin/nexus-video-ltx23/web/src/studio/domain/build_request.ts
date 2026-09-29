@@ -34,6 +34,7 @@ function buildAdvanced(s: StudioState): AdvancedSettings {
     seam_mode: effectiveSeamMode(s),
     join_mode: s.joinMode,
     extend_context_frames: snapContextFrames(s.extendContextFrames),
+    ...(s.joinMode === "extend" ? { extend_context_tiling: s.extendContextTiling } : {}),
     color_lock: s.colorLock,
   };
 }

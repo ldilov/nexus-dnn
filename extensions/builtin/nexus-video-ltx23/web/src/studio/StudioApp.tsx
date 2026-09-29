@@ -27,6 +27,8 @@ import {
   type StudioState,
   buildLtx25Request,
   loadStudioState,
+  recipeOf,
+  recipePatch,
   saveStudioState,
   seedForSubmit,
 } from "./domain";
@@ -143,10 +145,10 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
             onDuration={(durationSeconds) => patch({ durationSeconds })}
           >
             <JoinControl
-              joinMode={state.joinMode}
+              recipe={recipeOf(state)}
               segmentCount={compose.plan.segmentCount}
               extendCost={compose.extendCost}
-              onChange={(joinMode) => patch({ joinMode })}
+              onChange={(recipe) => patch(recipePatch(recipe))}
             />
             <SeedControl value={state} onChange={patch} />
           </LengthSection>

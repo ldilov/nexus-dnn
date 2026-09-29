@@ -1,5 +1,5 @@
 import { FRAME_ASPECTS, FRAME_TIERS } from "./frame";
-import { JOIN_MODES, snapContextFrames } from "./join";
+import { CONTEXT_TILINGS, JOIN_MODES, snapContextFrames } from "./join";
 import { MAX_DURATION_S, MIN_DURATION_S } from "./length";
 import { DEFAULT_STUDIO_STATE } from "./profile_d";
 import { MAX_SEED, SEED_MODES } from "./seed";
@@ -72,6 +72,7 @@ export function sanitizeState(raw: Rec): StudioState {
     seamMode: oneOf(raw.seamMode, SEAM_MODES, d.seamMode),
     joinMode: oneOf(raw.joinMode, JOIN_MODES, d.joinMode),
     extendContextFrames: snapContextFrames(raw.extendContextFrames, d.extendContextFrames),
+    extendContextTiling: oneOf(raw.extendContextTiling, CONTEXT_TILINGS, d.extendContextTiling),
     colorLock: bool(raw.colorLock, d.colorLock),
     presetId: str(raw.presetId, d.presetId),
     knobs: sanitizeKnobs(knobs),

@@ -37,6 +37,7 @@ _DEFAULT_KEEP_RESIDENT_LONG = 8
 
 _DEFAULT_JOIN_MODE = "extend"
 _DEFAULT_EXTEND_CONTEXT_FRAMES = 73
+_DEFAULT_CONTEXT_TILING = "temporal"
 _EXTEND_KEEP_STAGE2 = 16
 _LEAN_STAGE2_FRAMES = 121
 
@@ -105,6 +106,7 @@ class RenderRecipe:
     gemma_resident_layers: int | None = None
     join_mode: str = _DEFAULT_JOIN_MODE
     extend_context_frames: int = _DEFAULT_EXTEND_CONTEXT_FRAMES
+    extend_context_tiling: str = _DEFAULT_CONTEXT_TILING
 
 
 def _opt_float(advanced: dict[str, Any], key: str, default: float) -> float:
@@ -158,6 +160,11 @@ def _join_mode(advanced: dict[str, Any]) -> str:
     return "handoff" if raw == "handoff" else _DEFAULT_JOIN_MODE
 
 
+def _context_tiling(advanced: dict[str, Any]) -> str:
+    raw = str(advanced.get("extend_context_tiling") or _DEFAULT_CONTEXT_TILING).strip().lower()
+    return "width" if raw == "width" else _DEFAULT_CONTEXT_TILING
+
+
 def resolve_recipe(raw_params: dict[str, Any], advanced: dict[str, Any]) -> RenderRecipe:
     """Profile D, overridden key-by-key by explicit `advanced` values (0 included)."""
     from . import pipeline_ltx2 as p2
@@ -197,6 +204,7 @@ def resolve_recipe(raw_params: dict[str, Any], advanced: dict[str, Any]) -> Rend
         join_mode=_join_mode(advanced),
         extend_context_frames=_opt_int(advanced, "extend_context_frames")
         or _DEFAULT_EXTEND_CONTEXT_FRAMES,
+        extend_context_tiling=_context_tiling(advanced),
     )
 
 
@@ -452,10 +460,12 @@ async def _encode_extend_conditioning(
 ) -> _Conditioning:
     code = "keyframe_encode_failed"
     stage1 = [native.build_context_condition(await run_stage(
-        code, native.encode_context_clip, vae, context_video, geo_half, context_frames, logger
+        code, native.encode_context_clip, vae, context_video, geo_half, context_frames, logger,
+        recipe.extend_context_tiling,
     ))]
     stage2 = [native.build_context_condition(await run_stage(
-        code, native.encode_context_clip, vae, context_video, geometry, context_frames, logger
+        code, native.encode_context_clip, vae, context_video, geometry, context_frames, logger,
+        recipe.extend_context_tiling,
     ))]
     if image_path and recipe.ref_on_stage1:
         ref = await run_stage(

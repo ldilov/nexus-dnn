@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { composePlan, runEstimate } from "../../src/studio/compose_model";
-import { effectiveSeamMode, joinCarryPhrase, snapContextFrames } from "../../src/studio/domain/join";
+import { effectiveSeamMode, joinCarryPhrase, recipeOf, recipePatch, snapContextFrames } from "../../src/studio/domain/join";
 import { estimateRenderPhases, extendCostMinutes } from "../../src/studio/domain/length";
 import { DEFAULT_STUDIO_STATE } from "../../src/studio/domain/profile_d";
 import { sanitizeState } from "../../src/studio/domain/sanitize";
@@ -41,6 +41,21 @@ describe("join state", () => {
   it("defaults new compositions to extend with 73 context frames", () => {
     expect(DEFAULT_STUDIO_STATE.joinMode).toBe("extend");
     expect(DEFAULT_STUDIO_STATE.extendContextFrames).toBe(73);
+  });
+
+  it("defaults to the X1t recipe and sanitizes tiling", () => {
+    expect(DEFAULT_STUDIO_STATE.extendContextTiling).toBe("temporal");
+    expect(recipeOf(DEFAULT_STUDIO_STATE)).toBe("x1t");
+    expect(sanitizeState({}).extendContextTiling).toBe("temporal");
+    expect(sanitizeState({ extendContextTiling: "diagonal" }).extendContextTiling).toBe("temporal");
+    expect(sanitizeState({ extendContextTiling: "width" }).extendContextTiling).toBe("width");
+  });
+
+  it("maps recipes to state patches and back", () => {
+    expect(recipePatch("x1")).toEqual({ joinMode: "extend", extendContextTiling: "width" });
+    expect(recipePatch("x1t")).toEqual({ joinMode: "extend", extendContextTiling: "temporal" });
+    expect(recipePatch("handoff").joinMode).toBe("handoff");
+    for (const id of ["x1t", "x1", "handoff"] as const) expect(recipeOf({ ...DEFAULT_STUDIO_STATE, ...recipePatch(id) })).toBe(id);
   });
 
   it("whitelists the join mode and snaps stored context frames", () => {

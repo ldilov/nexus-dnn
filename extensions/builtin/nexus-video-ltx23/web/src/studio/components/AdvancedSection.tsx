@@ -2,28 +2,25 @@ import { type ReactElement, useId, useState } from "react";
 import {
   CONTEXT_FRAMES_STEP,
   DEFAULT_STUDIO_STATE,
+  type AdvancedFields,
   type Ltx25Knobs,
+  RECIPE_RESET,
   MAX_CONTEXT_FRAMES,
   MIN_CONTEXT_FRAMES,
   PROFILE_D_ID,
   PROFILE_D_KNOBS,
   type Sampler,
   type SeamMode,
-  type StudioState,
   effectiveSeamMode,
+  isRecommendedRecipe,
 } from "../domain";
 import * as s from "../studio.css";
 import * as css from "./advanced.css";
 import { KnobSlider } from "./KnobSlider";
 import { Icon, Segmented, Toggle } from "./primitives";
 
-type AdvancedFields = Pick<
-  StudioState,
-  "presetId" | "negativePrompt" | "seamMode" | "colorLock" | "extendContextFrames" | "knobs"
->;
-
 interface AdvancedSectionProps {
-  value: AdvancedFields & Pick<StudioState, "joinMode">;
+  value: AdvancedFields;
   onChange: (patch: Partial<AdvancedFields>) => void;
 }
 
@@ -37,29 +34,8 @@ const SEAMS: readonly { value: SeamMode; label: string }[] = [
   { value: "rife_bridge", label: "RIFE bridge" },
 ];
 
-const RECIPE_RESET: AdvancedFields = {
-  presetId: PROFILE_D_ID,
-  negativePrompt: DEFAULT_STUDIO_STATE.negativePrompt,
-  seamMode: DEFAULT_STUDIO_STATE.seamMode,
-  colorLock: DEFAULT_STUDIO_STATE.colorLock,
-  extendContextFrames: DEFAULT_STUDIO_STATE.extendContextFrames,
-  knobs: PROFILE_D_KNOBS,
-};
-
 const two = (v: number): string => v.toFixed(2);
 const blocks = (v: number): string => (v < 0 ? "all" : String(v));
-
-/** Every field Advanced owns still matches the recommended recipe (the inert negative prompt excluded). */
-export function isRecommendedRecipe(v: AdvancedFields): boolean {
-  const knobKeys = Object.keys(PROFILE_D_KNOBS) as (keyof Ltx25Knobs)[];
-  return (
-    v.presetId === PROFILE_D_ID &&
-    v.seamMode === DEFAULT_STUDIO_STATE.seamMode &&
-    v.colorLock === DEFAULT_STUDIO_STATE.colorLock &&
-    v.extendContextFrames === DEFAULT_STUDIO_STATE.extendContextFrames &&
-    knobKeys.every((k) => v.knobs[k] === PROFILE_D_KNOBS[k])
-  );
-}
 
 export function AdvancedSection({ value, onChange }: AdvancedSectionProps): ReactElement {
   const regionId = useId();
@@ -154,7 +130,7 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
           <KnobSlider label="GPU blocks · refine pass" hint="Fewer = less VRAM in the 1536×896 pass, slightly slower. -1 = same as above." value={value.knobs.keepResidentBlocksStage2} min={-1} max={48} step={1} profileValue={PROFILE_D_KNOBS.keepResidentBlocksStage2} format={blocks} onChange={(v) => knob("keepResidentBlocksStage2", v)} />
         </div>
         <div className={css.foot}>
-          <p className={s.hint}>Reset restores every setting in this panel. Seed lives under Length and seed.</p>
+          <p className={s.hint}>Reset restores every setting in this panel, and the X1t join recipe. Seed lives under Length and seed.</p>
           <button type="button" className={s.button.ghost} aria-disabled={pristine} onClick={pristine ? undefined : () => onChange(RECIPE_RESET)}>
             <Icon name="restart_alt" />
             Reset to recommended

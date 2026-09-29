@@ -1,6 +1,6 @@
 import type { CreateRenderRequest } from "../../api";
 import { FRAME_ASPECTS, FRAME_PRESETS, nearestAspect } from "./frame";
-import { LEGACY_JOIN_MODE } from "./join";
+import { LEGACY_CONTEXT_TILING, LEGACY_JOIN_MODE } from "./join";
 import { BASE_FPS, clampDuration } from "./length";
 import { sanitizeState } from "./sanitize";
 import type { FrameAspect, FrameDims, FrameTier, SegmentOverride, StudioState } from "./types";
@@ -62,6 +62,8 @@ export function requestToStudioState(req: StoredRenderRequest, fallback: StudioS
     seamMode: adv.seam_mode ?? fallback.seamMode,
     joinMode: adv.join_mode ?? LEGACY_JOIN_MODE,
     extendContextFrames: adv.extend_context_frames ?? fallback.extendContextFrames,
+    extendContextTiling:
+      adv.extend_context_tiling ?? (adv.join_mode === "extend" ? LEGACY_CONTEXT_TILING : fallback.extendContextTiling),
     colorLock: adv.color_lock ?? fallback.colorLock,
     knobs: {
       keyframeStrength: adv.keyframe_strength,

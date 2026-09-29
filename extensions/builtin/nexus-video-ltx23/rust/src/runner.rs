@@ -1906,6 +1906,11 @@ fn insert_ltx25_keys(block: &mut Value, a: &AdvancedSettings) {
         "extend_context_frames",
         a.extend_context_frames.map(Value::from),
     );
+    put(
+        "extend_context_tiling",
+        a.extend_context_tiling
+            .and_then(|v| serde_json::to_value(v).ok()),
+    );
 }
 
 #[cfg(test)]
@@ -2640,6 +2645,7 @@ mod tests {
             "color_lock",
             "join_mode",
             "extend_context_frames",
+            "extend_context_tiling",
         ];
         let d = build_advanced_block(&AdvancedSettings::default(), "nexus.video.ltx23.fake");
         for k in keys {
@@ -2664,6 +2670,7 @@ mod tests {
             color_lock: Some(true),
             join_mode: Some(crate::schemas::JoinMode::Handoff),
             extend_context_frames: Some(41),
+            extend_context_tiling: Some(crate::schemas::ContextTiling::Width),
             ..AdvancedSettings::default()
         };
         let b = build_advanced_block(&advanced, "nexus.video.ltx23.fake");
@@ -2685,6 +2692,7 @@ mod tests {
         assert_eq!(b["color_lock"].as_bool(), Some(true));
         assert_eq!(b["join_mode"].as_str(), Some("handoff"));
         assert_eq!(b["extend_context_frames"].as_u64(), Some(41));
+        assert_eq!(b["extend_context_tiling"].as_str(), Some("width"));
     }
 
     #[test]

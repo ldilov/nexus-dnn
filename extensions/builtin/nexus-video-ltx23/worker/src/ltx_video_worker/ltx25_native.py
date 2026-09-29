@@ -484,6 +484,9 @@ def encode_keyframe(
 
 _CONTEXT_TILE_WIDTH = 832
 _CONTEXT_TILE_OVERLAP = 128
+_CONTEXT_TILE_FRAMES = 48
+_CONTEXT_TILE_FRAMES_OVERLAP = 16
+_CONTEXT_TEMPORAL_TILE_THRESHOLD = _CONTEXT_TILE_FRAMES + 1
 
 
 def _read_tail_frames(mp4: Path, count: int) -> list[Any]:
@@ -501,13 +504,33 @@ def _read_tail_frames(mp4: Path, count: int) -> list[Any]:
     return [f.to_image() for f in tail]
 
 
+def _context_tile_config(tiling: str, width: int, context_frames: int) -> Any:
+    """Tile config for the context encode, or None for a plain encode."""
+    from ltx_core.tiling import DimensionSizeConfig, TileSizeConfig
+
+    if tiling == "width":
+        if width <= _CONTEXT_TILE_WIDTH:
+            return None
+        return TileSizeConfig(width=DimensionSizeConfig(_CONTEXT_TILE_WIDTH, _CONTEXT_TILE_OVERLAP))
+    if context_frames <= _CONTEXT_TEMPORAL_TILE_THRESHOLD:
+        return None
+    return TileSizeConfig(
+        frames=DimensionSizeConfig(_CONTEXT_TILE_FRAMES, _CONTEXT_TILE_FRAMES_OVERLAP)
+    )
+
+
 def encode_context_clip(
-    vae_path: Path, mp4: Path, geometry: dict[str, int], context_frames: int, logger: Any
+    vae_path: Path,
+    mp4: Path,
+    geometry: dict[str, int],
+    context_frames: int,
+    logger: Any,
+    tiling: str = "temporal",
 ) -> Any:
     """VAE-encode the last `context_frames` of `mp4` at `geometry` -> `[1,128,1+(C-1)/8,h,w]`.
 
-    Above 832 px wide the encode is tiled: untiled full-res spilled to shared
-    memory (14.98 G) while tiled peaks at 8.42 G with a near-identical latent.
+    `temporal` (X1t) tiles frames 48/16 above 49 frames; `width` (X1) tiles 832/128
+    above 832 px wide. Untiled full-res spilled to shared memory (14.98 G).
     """
     import numpy as np
     import torch
@@ -528,15 +551,9 @@ def encode_context_clip(
             .to(device=device, dtype=torch.bfloat16)
         )
         with torch.no_grad():
-            if width > _CONTEXT_TILE_WIDTH:
-                from ltx_core.tiling import DimensionSizeConfig, TileSizeConfig
-
-                tiling = TileSizeConfig(
-                    width=DimensionSizeConfig(_CONTEXT_TILE_WIDTH, _CONTEXT_TILE_OVERLAP)
-                )
-                latent = encoder.tiled_encode(pixels, tiling)
-            else:
-                latent = encoder(pixels)
+            tile_config = _context_tile_config(tiling, width, int(context_frames))
+            latent = encoder(pixels) if tile_config is None else encoder.tiled_encode(pixels, tile_config)
+            effective_tiling = "none" if tile_config is None else tiling
     finally:
         del encoder
         gc.collect()
@@ -545,7 +562,9 @@ def encode_context_clip(
     expected = 1 + (int(context_frames) - 1) // _VAE_TIME_SCALE
     if int(latent.shape[2]) != expected:
         raise RuntimeError(f"context clip encoded to {latent.shape[2]} latent frames, expected {expected}")
-    logger.info("ltx25.context_encoded", latent_shape=list(latent.shape), width=width, height=height)
+    logger.info(
+        "ltx25.context_encoded", latent_shape=list(latent.shape), width=width, height=height, tiling=effective_tiling
+    )
     return latent.to(torch.bfloat16)
 
 

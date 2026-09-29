@@ -81,6 +81,13 @@ describe("requestToStudioState", () => {
     });
   });
 
+  it("reverses a stored extend run without tiling to X1 and keeps an explicit tiling", () => {
+    const stored = buildLtx25Request({ ...DEFAULT_STUDIO_STATE, prompt: "p", imageArtifactId: "img" });
+    const { extend_context_tiling: _t, ...advanced } = stored.advanced ?? {};
+    expect(requestToStudioState({ ...stored, advanced }, DEFAULT_STUDIO_STATE).extendContextTiling).toBe("width");
+    expect(requestToStudioState(stored, DEFAULT_STUDIO_STATE).extendContextTiling).toBe("temporal");
+  });
+
   it("treats a run stored before join modes as a last-frame handoff", () => {
     const legacy = buildLtx25Request(rich);
     const { join_mode: _mode, extend_context_frames: _frames, ...advanced } = legacy.advanced ?? {};
