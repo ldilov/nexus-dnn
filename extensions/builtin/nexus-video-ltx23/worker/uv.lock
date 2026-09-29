@@ -1,6 +1,10 @@
 version = 1
 revision = 3
 requires-python = "==3.11.*"
+resolution-markers = [
+    "sys_platform == 'win32'",
+    "sys_platform != 'win32'",
+]
 
 [manifest]
 overrides = [
@@ -423,8 +427,31 @@ dependencies = [
 name = "ltx-kernels"
 version = "1.3.0"
 source = { git = "https://github.com/Lightricks/LTX-2.git?subdirectory=packages%2Fltx-kernels&rev=a95ab856#a95ab856bf29407b6b066ede0abe1846050db56c" }
+resolution-markers = [
+    "sys_platform != 'win32'",
+]
 dependencies = [
     { name = "nvidia-cutlass-dsl", marker = "sys_platform == 'linux'" },
+    { name = "torch" },
+]
+
+[[package]]
+name = "ltx-kernels"
+version = "1.3.0"
+source = { path = "wheels/ltx_kernels-1.3.0-cp311-cp311-win_amd64.whl" }
+resolution-markers = [
+    "sys_platform == 'win32'",
+]
+dependencies = [
+    { name = "torch" },
+]
+wheels = [
+    { filename = "ltx_kernels-1.3.0-cp311-cp311-win_amd64.whl", hash = "sha256:171ba8b12adae9128533656a3e1adb2cf6d29d0b5155479dac29f5dd3ec136b4" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "nvidia-cutlass-dsl", marker = "sys_platform == 'linux'", specifier = ">=4.6.0.dev0,<5" },
     { name = "torch" },
 ]
 
@@ -527,7 +554,8 @@ diffusers = [
     { name = "gguf" },
     { name = "huggingface-hub" },
     { name = "ltx-core" },
-    { name = "ltx-kernels" },
+    { name = "ltx-kernels", version = "1.3.0", source = { git = "https://github.com/Lightricks/LTX-2.git?subdirectory=packages%2Fltx-kernels&rev=a95ab856#a95ab856bf29407b6b066ede0abe1846050db56c" }, marker = "sys_platform != 'win32'" },
+    { name = "ltx-kernels", version = "1.3.0", source = { path = "wheels/ltx_kernels-1.3.0-cp311-cp311-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
     { name = "opencv-python-headless" },
     { name = "protobuf" },
     { name = "safetensors" },
@@ -555,7 +583,8 @@ requires-dist = [
     { name = "huggingface-hub", specifier = ">=0.26" },
     { name = "huggingface-hub", marker = "extra == 'diffusers'", specifier = ">=0.26" },
     { name = "ltx-core", marker = "extra == 'diffusers'", git = "https://github.com/Lightricks/LTX-2.git?subdirectory=packages%2Fltx-core&rev=a95ab856" },
-    { name = "ltx-kernels", marker = "extra == 'diffusers'", git = "https://github.com/Lightricks/LTX-2.git?subdirectory=packages%2Fltx-kernels&rev=a95ab856" },
+    { name = "ltx-kernels", marker = "sys_platform == 'win32' and extra == 'diffusers'", path = "wheels/ltx_kernels-1.3.0-cp311-cp311-win_amd64.whl" },
+    { name = "ltx-kernels", marker = "sys_platform != 'win32' and extra == 'diffusers'", git = "https://github.com/Lightricks/LTX-2.git?subdirectory=packages%2Fltx-kernels&rev=a95ab856" },
     { name = "numpy", specifier = ">=1.26,<3.0" },
     { name = "opencv-python-headless", marker = "extra == 'diffusers'", specifier = ">=4.10" },
     { name = "pillow", specifier = ">=10.0" },
