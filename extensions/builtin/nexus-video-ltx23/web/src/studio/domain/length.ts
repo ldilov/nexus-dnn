@@ -15,6 +15,9 @@ const FIXED_PER_SEGMENT = { low: 0.15, high: 0.65 };
 const ONCE_PER_RUN = { low: 1.17, high: 1.68 };
 const RIFE_PER_SEGMENT = { low: 0.14, high: 0.2 };
 const UPSCALE_PER_SEGMENT = { low: 3.6, high: 4.3 };
+/* Below the ESRGAN threshold the worker does a Lanczos resize: seconds per 5 s segment. */
+const LANCZOS_PER_SEGMENT = { low: 0.01, high: 0.03 };
+export const ESRGAN_MIN_FACTOR = 1.5;
 const UHD_ENCODE_FACTOR = 1.1;
 /* Extend segments after the first: 150-180 s against 120 s for a last-frame handoff segment. */
 const EXTEND_SURCHARGE = { low: 0.25, high: 0.5 };
@@ -33,6 +36,8 @@ export interface RenderEtaOptions {
   rife: boolean;
   upscale: boolean;
   frame?: FrameDims | null;
+  /** Delivered size; upscale and RIFE then price at its pixel area and the enlargement picks ESRGAN or Lanczos. */
+  delivered?: FrameDims | null;
   outputFps?: number;
   upscaleTarget?: UpscaleTarget;
   joinMode?: JoinMode;
@@ -193,16 +198,25 @@ function segmentRaw(k: number): MinutesRange {
   };
 }
 
-/** Per-segment finishing cost; upscale runs after RIFE, so it processes the interpolated frame count. */
+/** Short-side enlargement of the render into the delivered size; 1 when either is unknown. */
+export function enlargementFactor(frame: FrameDims | null | undefined, delivered: FrameDims | null | undefined): number {
+  if (!frame || !delivered) return 1;
+  const short = Math.min(frame.width, frame.height);
+  return short > 0 ? Math.min(delivered.width, delivered.height) / short : 1;
+}
+
+/* Upscale runs first on base-fps frames (ESRGAN only from 1.5x, else Lanczos); RIFE then runs at the delivered size. */
 function finishingRaw(opts: RenderEtaOptions, k: number): MinutesRange {
   const fps = opts.outputFps ?? 2 * BASE_FPS;
   const rifeFactor = opts.rife ? Math.max(0, fps / BASE_FPS - 1) : 0;
-  const frameFactor = opts.rife ? fps / BASE_FPS : 1;
+  const deliveredScale = opts.delivered ? frameAreaScale(opts.delivered) : k;
+  const lanczos = Boolean(opts.delivered) && enlargementFactor(opts.frame, opts.delivered) < ESRGAN_MIN_FACTOR;
   const encode = opts.upscaleTarget === UHD_TARGET ? UHD_ENCODE_FACTOR : 1;
-  const upscaleFactor = opts.upscale ? frameFactor * encode : 0;
+  const upscale = lanczos ? LANCZOS_PER_SEGMENT : UPSCALE_PER_SEGMENT;
+  const upscaleUnits = opts.upscale ? (lanczos ? 1 : deliveredScale * encode) : 0;
   return {
-    low: (RIFE_PER_SEGMENT.low * rifeFactor + UPSCALE_PER_SEGMENT.low * upscaleFactor) * k,
-    high: (RIFE_PER_SEGMENT.high * rifeFactor + UPSCALE_PER_SEGMENT.high * upscaleFactor) * k,
+    low: RIFE_PER_SEGMENT.low * rifeFactor * deliveredScale + upscale.low * upscaleUnits,
+    high: RIFE_PER_SEGMENT.high * rifeFactor * deliveredScale + upscale.high * upscaleUnits,
   };
 }
 
@@ -249,7 +263,7 @@ export function estimateRenderMinutes(segmentCount: number, opts: RenderEtaOptio
   return estimateRenderPhases(segmentCount, opts).total;
 }
 
-/** Marginal minutes one toggle adds given the others (RIFE also multiplies the upscale's frame count). */
+/** Marginal minutes one toggle adds given the others (RIFE runs at the delivered size when upscaled). */
 export function toggleCostMinutes(
   segmentCount: number,
   toggle: PostToggle,

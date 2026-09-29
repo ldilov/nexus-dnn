@@ -81,8 +81,8 @@ describe("composePlan", () => {
     expect(skipped.phases.finishing).toEqual({ low: 0, high: 0 });
   });
   it("makes Draft cheaper than Standard and names the finishing pass", () => {
-    const std = composePlan({ ...ready, durationSeconds: 60, upscale: true }, null);
-    const dft = composePlan({ ...ready, durationSeconds: 60, upscale: true, tier: "draft" }, null);
+    const std = composePlan({ ...ready, durationSeconds: 60, upscale: true, upscaleTarget: "1440p" }, null);
+    const dft = composePlan({ ...ready, durationSeconds: 60, upscale: true, upscaleTarget: "1440p", tier: "draft" }, null);
     expect(dft.eta.high).toBeLessThan(std.eta.high);
     expect(std.phases.finishing.low).toBeGreaterThanOrEqual(43);
     expect(std.summary).toContain("60 s");
@@ -113,7 +113,7 @@ describe("runEstimate", () => {
       prompt: "",
       seconds: 60.5,
       frame: { width: 1536, height: 896 },
-      output: { width: 1852, height: 1080, fps: 24 },
+      output: { width: 2468, height: 1440, fps: 24 },
       seed: 1,
       thumb: null,
     };

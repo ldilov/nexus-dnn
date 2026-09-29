@@ -7,6 +7,8 @@ import {
   collapseRanges,
   deriveSegments,
   estimateRenderMinutes,
+  ESRGAN_MIN_FACTOR,
+  enlargementFactor,
   estimateRenderPhases,
   formatSeconds,
   frameAreaScale,
@@ -198,17 +200,40 @@ describe("toggleCostMinutes (calibrated on the RTX 5070 Ti smoke)", () => {
     const cost = toggleCostMinutes(12, "upscale");
     expect(cost).toEqual({ low: 43, high: 52 });
   });
-  it("adds ~10% for a 4K encode and doubles when RIFE has doubled the frames first", () => {
+  it("adds ~10% for a 4K encode; ESRGAN cost does not depend on RIFE fps", () => {
     const hd = toggleCostMinutes(12, "upscale", { upscaleTarget: "1080p" });
     const uhd = toggleCostMinutes(12, "upscale", { upscaleTarget: "2160p" });
     expect(uhd.high).toBeGreaterThan(hd.high);
     expect(uhd.high).toBeLessThanOrEqual(Math.ceil(hd.high * 1.11));
-    expect(toggleCostMinutes(12, "upscale", { rife: true, outputFps: 48 }).low).toBeGreaterThanOrEqual(2 * hd.low);
+    expect(toggleCostMinutes(12, "upscale", { rife: true, outputFps: 48 })).toEqual(hd);
+    expect(toggleCostMinutes(12, "upscale", { rife: true, outputFps: 60 })).toEqual(hd);
   });
-  it("charges RIFE for the extra upscale frames it causes", () => {
+  it("does not charge RIFE for the upscale: it runs on base-fps frames first", () => {
     const alone = toggleCostMinutes(12, "rife");
-    const withUpscale = toggleCostMinutes(12, "rife", { upscale: true });
-    expect(withUpscale.low).toBeGreaterThan(alone.high);
+    expect(toggleCostMinutes(12, "rife", { upscale: true })).toEqual(alone);
+  });
+  it("prices a sub-1.5x delivered size as a Lanczos resize, near zero", () => {
+    const frame = { width: 896, height: 1536 };
+    const delivered = { width: 1080, height: 1920 };
+    expect(enlargementFactor(frame, delivered)).toBeLessThan(ESRGAN_MIN_FACTOR);
+    const cost = toggleCostMinutes(1, "upscale", { frame, delivered, rife: true, outputFps: 48 });
+    expect(cost.low).toBe(0);
+    expect(cost.high).toBeLessThanOrEqual(1);
+  });
+  it("prices >= 1.5x as ESRGAN over base-fps frames, independent of RIFE fps", () => {
+    const frame = { width: 896, height: 1536 };
+    const delivered = { width: 1440, height: 2560 };
+    expect(enlargementFactor(frame, delivered)).toBeGreaterThanOrEqual(ESRGAN_MIN_FACTOR);
+    const plain = toggleCostMinutes(12, "upscale", { frame, delivered });
+    expect(plain.low).toBeGreaterThan(30);
+    expect(toggleCostMinutes(12, "upscale", { frame, delivered, rife: true, outputFps: 48 })).toEqual(plain);
+    expect(toggleCostMinutes(12, "upscale", { frame, delivered, rife: true, outputFps: 60 })).toEqual(plain);
+  });
+  it("scales RIFE with the delivered pixel area once upscaled", () => {
+    const frame = { width: 896, height: 1536 };
+    const native = toggleCostMinutes(60, "rife", { frame });
+    const delivered = toggleCostMinutes(60, "rife", { frame, delivered: { width: 1440, height: 2560 }, upscale: true });
+    expect(delivered.high).toBeGreaterThan(native.high);
   });
   it("scales with frame area and is zero for zero segments", () => {
     expect(toggleCostMinutes(12, "upscale", { frame: { width: 1024, height: 576 } }).high).toBeLessThan(30);

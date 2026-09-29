@@ -27,6 +27,7 @@ FIT_MODES = ("trim", "pad")
 _BRIDGE_FRAMES = 3
 _CRF = "14"
 _PAIR_FPS = 2
+_ESRGAN_MIN_SCALE = 1.5
 _BRIDGE_LINEAR = "bridge:linear"
 
 CancelCheck = Callable[[], None]
@@ -337,7 +338,10 @@ def _deliver_exact(
     if (src_w, src_h) == size:
         return current
     scaled = _fit_scaled(src_w, src_h, dst_w, dst_h, mode)
-    if engine != "off" and scaled[0] > src_w and scaled[1] > src_h:
+    enlarges = scaled[0] > src_w and scaled[1] > src_h
+    enlargement = max(scaled[0] / src_w, scaled[1] / src_h)
+    lanczos_by_choice = engine != "off" and enlarges and enlargement < _ESRGAN_MIN_SCALE
+    if engine != "off" and enlarges and not lanczos_by_choice:
         esrgan = work / "esrgan.mp4"
         target = (_even_up(scaled[0]), _even_up(scaled[1]))
         if _attempt(lambda: try_upscale(current, esrgan, target[0], target[1], logger), esrgan):
@@ -348,6 +352,8 @@ def _deliver_exact(
     _check(cancel_check)
     fitted = work / "fit.mp4"
     if _attempt(lambda: _fit_exact(current, fitted, scaled, size, mode, fps), fitted):
+        if lanczos_by_choice:
+            applied.append("lanczos")
         applied.append("fit")
         return fitted
     fallbacks.append("fit:failed")
@@ -370,14 +376,16 @@ def _upscale(
     applied: list[str],
     fallbacks: list[str],
     cancel_check: CancelCheck | None,
+    src_size: tuple[int, int],
 ) -> Path:
     width, height = dims
     dst = work / "esrgan.mp4"
-    if _attempt(lambda: try_upscale(current, dst, width, height, logger), dst):
-        applied.append("esrgan")
-        return dst
-    fallbacks.append("esrgan:unavailable")
-    _check(cancel_check)
+    if min(dims) / min(src_size) >= _ESRGAN_MIN_SCALE:
+        if _attempt(lambda: try_upscale(current, dst, width, height, logger), dst):
+            applied.append("esrgan")
+            return dst
+        fallbacks.append("esrgan:unavailable")
+        _check(cancel_check)
     dst = work / "lanczos.mp4"
     if _attempt(lambda: _scale_lanczos(current, dst, width, height, fps), dst):
         applied.append("lanczos")
@@ -402,7 +410,7 @@ def apply_post(
     output_height: int | None = None,
     fit_mode: str = "trim",
 ) -> PostResult:
-    """RIFE, then Real-ESRGAN / Lanczos to the delivered size (or legacy short-side target).
+    """Fit to the delivered size (ESRGAN only for real enlargements), then RIFE.
 
     cancel_check runs before every stage and may raise to abort.
     """
@@ -412,17 +420,6 @@ def apply_post(
     out.parent.mkdir(parents=True, exist_ok=True)
     with _scratch(work_dir, "ltx25_post_") as work:
         current = src
-
-        if output_fps > base_fps:
-            _check(cancel_check)
-            _progress(on_progress, "rife", 0.0)
-            dst = work / "rife.mp4"
-            if _attempt(lambda: try_interpolate(current, dst, base_fps, output_fps, logger), dst):
-                current, fps = dst, output_fps
-                applied.append("rife")
-            else:
-                fallbacks.append("rife:unavailable")
-            _progress(on_progress, "rife", 1.0)
 
         if output_width and output_height:
             _check(cancel_check)
@@ -445,8 +442,22 @@ def apply_post(
             if dims == (src_w, src_h):
                 _log(logger, event="upscale_skipped", width=src_w, height=src_h, target=short_side)
             else:
-                current = _upscale(current, work, dims, fps, logger, applied, fallbacks, cancel_check)
+                current = _upscale(
+                    current, work, dims, fps, logger, applied, fallbacks, cancel_check,
+                    (src_w, src_h),
+                )
             _progress(on_progress, "upscale", 1.0)
+
+        if output_fps > base_fps:
+            _check(cancel_check)
+            _progress(on_progress, "rife", 0.0)
+            dst = work / "rife.mp4"
+            if _attempt(lambda: try_interpolate(current, dst, base_fps, output_fps, logger), dst):
+                current, fps = dst, output_fps
+                applied.append("rife")
+            else:
+                fallbacks.append("rife:unavailable")
+            _progress(on_progress, "rife", 1.0)
 
         _check(cancel_check)
         shutil.copyfile(current, out)

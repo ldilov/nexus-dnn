@@ -89,7 +89,13 @@ export function FrameSection(props: FrameSectionProps): ReactElement {
   const target = activeTarget(value);
   const crop = source ? coverCrop(frame, source) : null;
   const upscaleCost = spec.upscaled
-    ? formatCost(toggleCostMinutes(segmentCount, "upscale", { frame, outputFps: value.outputFps, rife: value.rife }))
+    ? formatCost(toggleCostMinutes(segmentCount, "upscale", {
+        frame,
+        delivered: spec,
+        outputFps: value.outputFps,
+        rife: value.rife,
+        upscaleTarget: value.upscaleTarget,
+      }))
     : null;
   const note = value.upscale ? scaleNote(spec) : null;
 

@@ -37,6 +37,7 @@ export function OutputSection({ value, frame, spec, segmentCount, eta, onChange 
   const rifeCost = formatCost(
     toggleCostMinutes(segmentCount, "rife", {
       frame,
+      delivered: spec,
       outputFps: value.outputFps,
       upscale: spec.upscaled,
       weightedSegments: plan.weightedSegments,
