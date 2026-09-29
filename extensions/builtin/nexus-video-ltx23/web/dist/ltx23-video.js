@@ -11816,7 +11816,7 @@ const ki = "ltx25-i2v-official", tn = {
   seed: 42,
   seedMode: "keep",
   overrides: [],
-  rife: !1,
+  rife: !0,
   outputFps: 48,
   upscale: !1,
   upscaleTarget: "1080p",

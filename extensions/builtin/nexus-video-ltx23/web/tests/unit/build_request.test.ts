@@ -29,7 +29,7 @@ describe("profile D defaults", () => {
     expect(DEFAULT_STUDIO_STATE).toMatchObject({
       seed: 42,
       durationSeconds: 10,
-      rife: false,
+      rife: true,
       outputFps: 48,
       upscale: false,
       upscaleTarget: "1080p",
@@ -64,13 +64,18 @@ describe("buildLtx25Request", () => {
       s_noise: 1,
       keep_resident_blocks: 32,
       keep_resident_blocks_stage2: -1,
-      output_fps: 24,
+      output_fps: 48,
       upscale_engine: "off",
       upscale_target: "1080p",
       seam_mode: "cut",
       color_lock: false,
     });
     expect(req.scenes).toBeUndefined();
+  });
+  it("builds a fresh default request with 48 fps, no upscale and no output_width", () => {
+    const req = buildLtx25Request(DEFAULT_STUDIO_STATE);
+    expect(req.advanced).toMatchObject({ output_fps: 48, upscale_engine: "off" });
+    expect(req.advanced).not.toHaveProperty("output_width");
   });
   it("omits the image id when none is chosen", () => {
     expect("input_image_artifact_id" in buildLtx25Request(DEFAULT_STUDIO_STATE)).toBe(false);

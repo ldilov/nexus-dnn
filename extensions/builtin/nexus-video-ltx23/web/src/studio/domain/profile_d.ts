@@ -27,7 +27,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   seed: 42,
   seedMode: "keep",
   overrides: [],
-  rife: false,
+  rife: true,
   outputFps: 48,
   upscale: false,
   upscaleTarget: "1080p",

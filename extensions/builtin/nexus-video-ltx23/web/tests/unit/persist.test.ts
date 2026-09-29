@@ -55,6 +55,12 @@ describe("persist", () => {
     storage.setItem(STORAGE_KEY, JSON.stringify({ seed: "abc", rife: "yes", overrides: 3 }));
     expect(loadStudioState(storage)).toEqual(DEFAULT_STUDIO_STATE);
   });
+  it("falls back to rife on when missing but keeps a stored explicit false", () => {
+    storage.setItem(STORAGE_KEY, JSON.stringify({ seed: 7 }));
+    expect(loadStudioState(storage).rife).toBe(true);
+    storage.setItem(STORAGE_KEY, JSON.stringify({ rife: false }));
+    expect(loadStudioState(storage).rife).toBe(false);
+  });
   it("keeps valid aspect and tier and drops unknown ones", () => {
     storage.setItem(STORAGE_KEY, JSON.stringify({ aspect: "9:16", tier: "draft" }));
     expect(loadStudioState(storage)).toMatchObject({ aspect: "9:16", tier: "draft" });

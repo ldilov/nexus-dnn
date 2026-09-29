@@ -76,7 +76,7 @@ describe("blockersFor / runtimeWarning", () => {
 
 describe("composePlan", () => {
   it("charges no upscale time when the frame already meets the target", () => {
-    const skipped = composePlan({ ...ready, aspect: "1:1", upscale: true, upscaleTarget: "1080p" }, null);
+    const skipped = composePlan({ ...ready, rife: false, aspect: "1:1", upscale: true, upscaleTarget: "1080p" }, null);
     expect(skipped.upscaleOn).toBe(false);
     expect(skipped.phases.finishing).toEqual({ low: 0, high: 0 });
   });
