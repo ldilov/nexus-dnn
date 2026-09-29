@@ -3,7 +3,7 @@ import { c, d, motion, r } from "../tokens.css";
 
 export const bar = style({
   position: "sticky",
-  bottom: d[3],
+  bottom: `calc(${d[3]} + env(safe-area-inset-bottom, 0px))`,
   zIndex: 2,
   display: "flex",
   alignItems: "center",
@@ -18,13 +18,29 @@ export const bar = style({
   "@media": { "(max-width: 480px)": { padding: d[3] } },
 });
 
+export const barStatic = style({ position: "static" });
+
 export const text = style({ display: "flex", flexDirection: "column", gap: "2px", minWidth: 0, flex: "1 1 200px" });
 
-export const summary = style({ fontSize: "12px", color: c.text });
+export const summary = style({
+  fontSize: "12px",
+  color: c.text,
+  "@media": {
+    "(max-width: 480px)": { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  },
+});
 
-export const eta = style({ fontSize: "12px", color: c.accent });
+export const eta = style({
+  fontSize: "12px",
+  color: c.accent,
+  "@media": { "(max-width: 480px)": { display: "none" } },
+});
 
-export const ready = style({ fontSize: "12px", color: c.textMuted });
+export const ready = style({
+  fontSize: "12px",
+  color: c.textMuted,
+  "@media": { "(max-width: 480px)": { display: "none" } },
+});
 
 export const actions = style({
   display: "flex",
@@ -59,5 +75,8 @@ export const generate = style({
     "&:focus-visible": { boxShadow: `0 0 0 2px ${c.surface}, 0 0 0 4px ${c.magma}` },
     "&:disabled, &[aria-disabled='true']": { opacity: 0.4, cursor: "not-allowed" },
   },
-  "@media": { "(max-width: 480px)": { flex: "1 1 100%" } },
+  "@media": {
+    "(max-width: 640px)": { minHeight: "44px" },
+    "(max-width: 480px)": { flex: "1 1 100%" },
+  },
 });

@@ -1,5 +1,6 @@
 import { type ReactElement, useCallback, useEffect, useId, useState } from "react";
 import { ltxApi } from "../../api";
+import { finishedClock } from "../domain/length";
 import * as s from "../studio.css";
 import { ConfirmCancel } from "./ConfirmCancel";
 import { formatStartedAt } from "./eta";
@@ -94,7 +95,7 @@ function RowConfirm({ row, refresh, onClose }: RowConfirmProps): ReactElement | 
   if (state.phase === "idle") return null;
   return (
     <ConfirmCancel
-      completed={row.completed}
+      keptClock={row.completed > 0 ? finishedClock(row.completed, row.segments, row.seconds) : null}
       state={state}
       onStop={() => void flow.stop()}
       onKeep={() => {

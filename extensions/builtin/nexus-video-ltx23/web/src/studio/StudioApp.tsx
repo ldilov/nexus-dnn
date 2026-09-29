@@ -1,7 +1,8 @@
-import { type ReactElement, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { inputImageUrl } from "../api";
 import { AdvancedSection } from "./components/AdvancedSection";
 import { formatEstimate, formatTotal } from "./components/eta";
-import { FrameControls } from "./components/FrameSection";
+import { FrameSection } from "./components/FrameSection";
 import { GenerateBar } from "./components/GenerateBar";
 import { JoinControl } from "./components/JoinControl";
 import type { HistoryRow } from "./components/history_model";
@@ -36,6 +37,11 @@ import * as s from "./studio.css";
 
 const CLOCK_TICK_MS = 30_000;
 
+function sourceImageUrl(artifactId: string | null): string | null {
+  if (artifactId === null) return null;
+  return readCachedPreview(artifactId)?.dataUrl ?? inputImageUrl(artifactId);
+}
+
 function cachedSourceDims(artifactId: string | null): FrameDims | null {
   const preview = readCachedPreview(artifactId);
   return preview ? { width: preview.width, height: preview.height } : null;
@@ -50,6 +56,7 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
   const signals = useRunSignals(studioRun.run, studioRun.current?.prompt || "LTX-2.5 render");
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const now = useNow(true, CLOCK_TICK_MS);
+  const [sizeError, setSizeError] = useState<string | null>(null);
 
   useEffect(() => saveStudioState(state), [state]);
   const patch = useCallback((next: Partial<StudioState>) => setState((prev) => ({ ...prev, ...next })), []);
@@ -71,7 +78,9 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
   const loadMonitored = monitored && !loadFailure(monitored) ? () => requestLoad(monitored.id) : undefined;
 
   const compose = composePlan(state, sourceDims);
-  const blockers = blockersFor(state, readiness.state, studioRun.busy);
+  const { frame, spec } = compose;
+  const imageUrl = useMemo(() => sourceImageUrl(state.imageArtifactId), [state.imageArtifactId]);
+  const blockers = [...blockersFor(state, readiness.state, studioRun.busy), ...(sizeError ? [sizeError] : [])];
   const offer = resumeOffer(studioRun.run, studioRun.busy, readiness.state, studioRun.resumingIndex);
   const estimate = studioRun.run
     ? runEstimate(studioRun.run, studioRun.current)
@@ -88,7 +97,7 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
     if (blockers.length > 0 || studioRun.submitting) return;
     const seed = seedForSubmit(state);
     if (seed !== state.seed) patch({ seed });
-    const { frame, spec, plan } = compose;
+    const { plan } = compose;
     const ok = await studioRun.submit(buildLtx25Request({ ...state, seed }, sourceDims), {
       prompt: state.prompt,
       seconds: plan.actualSeconds,
@@ -98,7 +107,7 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
       thumbSource: readCachedPreview(state.imageArtifactId)?.dataUrl ?? null,
     });
     if (ok) focusMonitor(false);
-  }, [blockers.length, compose, focusMonitor, patch, sourceDims, state, studioRun]);
+  }, [blockers.length, compose, focusMonitor, frame, patch, sourceDims, spec, state, studioRun]);
 
   const resume = useCallback(() => {
     if (!offer || offer.pending || offer.blocked) return;
@@ -121,22 +130,30 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
           ) : null}
           <SourceImageCard
             artifactId={state.imageArtifactId}
-            frame={compose.frame}
             onChange={(imageArtifactId, dims) => {
               setSourceDims(dims);
               patch({ imageArtifactId });
             }}
             onDims={setSourceDims}
-          >
-            <FrameControls frame={compose.frame} source={sourceDims} onChange={patch} />
-          </SourceImageCard>
+          />
           <PromptSection
             prompt={state.prompt}
             overrides={state.overrides}
             segmentCount={compose.plan.segmentCount}
+            ranges={compose.plan.ranges}
             onPrompt={(prompt) => patch({ prompt })}
             onOverrides={(overrides) => patch({ overrides })}
             onSubmitShortcut={offer ? resume : () => void generate()}
+          />
+          <FrameSection
+            value={state}
+            frame={frame}
+            spec={spec}
+            source={sourceDims}
+            imageUrl={imageUrl}
+            segmentCount={compose.plan.segmentCount}
+            onChange={patch}
+            onInvalid={setSizeError}
           />
           <LengthSection
             durationSeconds={state.durationSeconds}
@@ -154,7 +171,8 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
           </LengthSection>
           <OutputSection
             value={state}
-            frame={compose.frame}
+            frame={frame}
+            spec={spec}
             segmentCount={compose.plan.segmentCount}
             eta={formatTotal(compose.eta, compose.phases.finishing)}
             onChange={patch}

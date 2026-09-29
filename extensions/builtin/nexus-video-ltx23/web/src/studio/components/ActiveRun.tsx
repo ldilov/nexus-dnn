@@ -1,11 +1,12 @@
 import type { ReactElement } from "react";
 import type { RenderRun } from "../../api";
 import type { RunEstimate } from "../compose_model";
+import { type SegmentRange, rangesOfSegments } from "../domain/length";
 import * as s from "../studio.css";
 import { finishClock, formatDuration, formatRemaining } from "./eta";
 import { formatElapsed } from "./format";
 import * as mcss from "./monitor.css";
-import { Banner, Icon } from "./primitives";
+import { Banner, Icon, type RangeState, TimelineBar } from "./primitives";
 import { downloadName } from "./recent_runs";
 import * as css from "./run.css";
 import {
@@ -18,7 +19,6 @@ import {
   remainingMs,
   resumeSegmentIndex,
   runDurationMs,
-  runPosition,
   segmentElapsedMs,
   segmentTone,
 } from "./run_model";
@@ -48,6 +48,27 @@ function finishedLine(run: RenderRun): string | null {
   return took === null ? at : `${at} · took ${formatDuration(took / 60_000)}`;
 }
 
+interface RunPosition {
+  label: string;
+  value: string;
+}
+
+function positionOf(run: RenderRun, ranges: readonly SegmentRange[], resumeIndex: number | null): RunPosition {
+  const total = ranges[ranges.length - 1]?.endS ?? 0;
+  if (run.status === "completed") return { label: "length", value: `${Math.round(total)} s` };
+  const at = resumeIndex ?? currentSegment(run)?.index ?? run.completed_segments;
+  const value = ranges[at]?.label ?? "finishing";
+  return { label: isTerminal(run.status) ? "stopped at" : "now", value };
+}
+
+function rangeStates(run: RenderRun, ranges: readonly SegmentRange[]): RangeState[] {
+  const byIndex = new Map(run.segments.map((seg) => [seg.index, segmentTone(seg.status)]));
+  return ranges.map((range) => {
+    const tone = byIndex.get(range.index);
+    return tone === "ok" ? "done" : tone === "running" ? "running" : "pending";
+  });
+}
+
 export function ActiveRun(props: ActiveRunProps): ReactElement {
   const { run, studioRun, estimate, signals, onFocusMonitor, onReuseSeed } = props;
   const terminal = isTerminal(run.status);
@@ -61,6 +82,8 @@ export function ActiveRun(props: ActiveRunProps): ReactElement {
   const artifact = run.status === "completed" && run.final_artifact_id ? run.final_artifact_id : null;
   const resumeIndex = resumeSegmentIndex(run);
   const percent = Math.max(0, Math.min(100, run.progress_percent));
+  const ranges = rangesOfSegments(run.segments);
+  const position = positionOf(run, ranges, resumeIndex);
 
   return (
     <>
@@ -84,16 +107,13 @@ export function ActiveRun(props: ActiveRunProps): ReactElement {
         </p>
       ) : null}
       <div className={css.counter}>
-        <span className={css.counterLabel}>segment</span>
-        <span className={css.counterValue}>
-          {runPosition(run)}
-          <span className={css.counterTotal}>/{run.segment_count}</span>
-        </span>
+        <span className={css.counterLabel}>{position.label}</span>
+        <span className={`${css.counterValue} ${css.counterRange}`}>{position.value}</span>
       </div>
       <p className={`${s.mono} ${css.detail}`}>
         {[
           step ? `step ${step.step}/${step.total}` : null,
-          elapsed !== null ? `${formatElapsed(elapsed)} in segment` : null,
+          elapsed !== null ? `${formatElapsed(elapsed)} in this range` : null,
           left !== null ? formatRemaining(left, now) : null,
           `${artifact ? "delivered " : ""}${spec.width}×${spec.height} · ${spec.fps} fps`,
         ]
@@ -104,6 +124,7 @@ export function ActiveRun(props: ActiveRunProps): ReactElement {
       <div className={css.progress} aria-hidden="true">
         <span className={css.progressFill} style={{ width: `${Math.max(2, percent)}%` }} />
       </div>
+      <TimelineBar ranges={ranges} states={rangeStates(run, ranges)} />
       {run.error_code ? (
         <Banner tone="error">
           <strong className={s.mono}>{run.error_code}</strong> {run.error_message ?? ""}

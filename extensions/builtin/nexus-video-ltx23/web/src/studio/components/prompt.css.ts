@@ -43,6 +43,7 @@ export const disclosure = style({
   fontWeight: 500,
   cursor: "pointer",
   outline: "none",
+  "@media": { "(max-width: 640px)": { minHeight: "44px" } },
   selectors: {
     "&:hover": { background: "rgba(255,255,255,0.04)" },
     "&:focus-visible": { boxShadow: shadow.focus },
@@ -59,9 +60,15 @@ export const reel = style({
   padding: 0,
   listStyle: "none",
   minWidth: 0,
+  "@media": { "(max-width: 640px)": { flexWrap: "wrap" } },
 });
 
-export const reelItem = style({ flex: "1 1 0", minWidth: "6px", maxWidth: "48px" });
+export const reelItem = style({
+  flex: "1 1 0",
+  minWidth: "6px",
+  maxWidth: "48px",
+  "@media": { "(max-width: 640px)": { flex: "0 0 44px", minWidth: "44px" } },
+});
 
 export const reelCell = style({
   display: "block",
@@ -70,6 +77,7 @@ export const reelCell = style({
   padding: 0,
   border: "none",
   borderRadius: "3px",
+  "@media": { "(max-width: 640px)": { height: "44px" } },
   background: c.highest,
   cursor: "pointer",
   outline: "none",

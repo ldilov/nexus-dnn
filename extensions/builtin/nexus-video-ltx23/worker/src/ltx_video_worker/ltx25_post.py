@@ -21,6 +21,8 @@ from .fps_interp import try_interpolate
 from .seam import _color_match, _linear_bridge
 
 UPSCALE_TARGETS: dict[str, int] = {"1080p": 1080, "1440p": 1440, "2160p": 2160}
+MAX_SHORT_SIDE = 1440
+FIT_MODES = ("trim", "pad")
 
 _BRIDGE_FRAMES = 3
 _CRF = "14"
@@ -219,11 +221,12 @@ def stitch_segments(
     work_dir: Path | None = None,
     cancel_check: CancelCheck | None = None,
     fallbacks: list[str] | None = None,
+    keep_frames: int | None = None,
 ) -> Path:
     """Concatenate segment mp4s into one constant-fps h264 file at out.
 
     Scratch frames live under work_dir (system temp when None) and are removed
-    on exit. Degraded bridges are appended to fallbacks.
+    on exit. Degraded bridges go to fallbacks; keep_frames trims from the end.
     """
     if not segments:
         raise ValueError("no segments to stitch")
@@ -250,6 +253,8 @@ def stitch_segments(
                 )
             timeline.extend(frames[drop:])
         _check(cancel_check)
+        if keep_frames is not None and 0 < keep_frames < len(timeline):
+            timeline = timeline[:keep_frames]
         _encode_frames(timeline, out, fps, work)
     _log(logger, event="stitched", segments=len(segments), mode=seam_mode)
     return out
@@ -271,6 +276,81 @@ def _scale_lanczos(src: Path, dst: Path, width: int, height: int, fps: int) -> b
         "-preset", "medium", "-r", str(fps), "-movflags", "+faststart", str(dst),
     )
     return True
+
+
+def clamp_delivered(width: int, height: int) -> tuple[int, int]:
+    """Even dims with the short side capped at MAX_SHORT_SIDE (aspect kept)."""
+    short = min(width, height)
+    if short > MAX_SHORT_SIDE:
+        width, height = width * MAX_SHORT_SIDE / short, height * MAX_SHORT_SIDE / short
+    return _even(width), _even(height)
+
+
+def _fit_scaled(src_w: int, src_h: int, dst_w: int, dst_h: int, mode: str) -> tuple[int, int]:
+    """Size before crop (trim: cover) or pad (pad: contain)."""
+    if mode == "pad":
+        ratio = min(dst_w / src_w, dst_h / src_h)
+        return min(dst_w, round(src_w * ratio)), min(dst_h, round(src_h * ratio))
+    ratio = max(dst_w / src_w, dst_h / src_h)
+    return max(dst_w, math.ceil(src_w * ratio - 1e-9)), max(dst_h, math.ceil(src_h * ratio - 1e-9))
+
+
+def _fit_filter(scaled: tuple[int, int], dst: tuple[int, int], mode: str) -> str:
+    sw, sh = scaled
+    dw, dh = dst
+    scale = f"scale={sw}:{sh}:flags=lanczos"
+    if mode == "pad":
+        return f"{scale},pad={dw}:{dh}:(ow-iw)/2:(oh-ih)/2:color=black"
+    return f"{scale},crop={dw}:{dh}"
+
+
+def _fit_exact(
+    src: Path, dst: Path, scaled: tuple[int, int], size: tuple[int, int], mode: str, fps: int
+) -> bool:
+    _run(
+        "-i", str(src), "-vf", _fit_filter(scaled, size, mode),
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", _CRF,
+        "-preset", "medium", "-r", str(fps), "-movflags", "+faststart", str(dst),
+    )
+    return True
+
+
+def _even_up(value: int) -> int:
+    return value + (value % 2)
+
+
+def _deliver_exact(
+    current: Path,
+    work: Path,
+    size: tuple[int, int],
+    mode: str,
+    engine: str,
+    fps: int,
+    logger: Any,
+    applied: list[str],
+    fallbacks: list[str],
+    cancel_check: CancelCheck | None,
+) -> Path:
+    src_w, src_h = _frame_size(current, work)
+    dst_w, dst_h = size
+    if (src_w, src_h) == size:
+        return current
+    scaled = _fit_scaled(src_w, src_h, dst_w, dst_h, mode)
+    if engine != "off" and scaled[0] > src_w and scaled[1] > src_h:
+        esrgan = work / "esrgan.mp4"
+        target = (_even_up(scaled[0]), _even_up(scaled[1]))
+        if _attempt(lambda: try_upscale(current, esrgan, target[0], target[1], logger), esrgan):
+            applied.append("esrgan")
+            current = esrgan
+        else:
+            fallbacks.append("esrgan:unavailable")
+    _check(cancel_check)
+    fitted = work / "fit.mp4"
+    if _attempt(lambda: _fit_exact(current, fitted, scaled, size, mode, fps), fitted):
+        applied.append("fit")
+        return fitted
+    fallbacks.append("fit:failed")
+    return current
 
 
 def _attempt(fn: Callable[[], bool], dst: Path) -> bool:
@@ -317,8 +397,11 @@ def apply_post(
     on_progress: Callable[[str, float], None] | None = None,
     work_dir: Path | None = None,
     cancel_check: CancelCheck | None = None,
+    output_width: int | None = None,
+    output_height: int | None = None,
+    fit_mode: str = "trim",
 ) -> PostResult:
-    """RIFE fps interpolation, then Real-ESRGAN / Lanczos to the short-side target.
+    """RIFE, then Real-ESRGAN / Lanczos to the delivered size (or legacy short-side target).
 
     cancel_check runs before every stage and may raise to abort.
     """
@@ -340,10 +423,22 @@ def apply_post(
                 fallbacks.append("rife:unavailable")
             _progress(on_progress, "rife", 1.0)
 
-        if upscale_engine != "off":
+        if output_width and output_height:
             _check(cancel_check)
             _progress(on_progress, "upscale", 0.0)
-            short_side = UPSCALE_TARGETS.get(upscale_target, UPSCALE_TARGETS["1080p"])
+            mode = fit_mode if fit_mode in FIT_MODES else "trim"
+            size = clamp_delivered(output_width, output_height)
+            current = _deliver_exact(
+                current, work, size, mode, upscale_engine, fps, logger, applied, fallbacks,
+                cancel_check,
+            )
+            _progress(on_progress, "upscale", 1.0)
+        elif upscale_engine != "off":
+            _check(cancel_check)
+            _progress(on_progress, "upscale", 0.0)
+            short_side = min(
+                UPSCALE_TARGETS.get(upscale_target, UPSCALE_TARGETS["1080p"]), MAX_SHORT_SIDE
+            )
             src_w, src_h = _frame_size(current, work)
             dims = fit_dims(src_w, src_h, short_side)
             if dims == (src_w, src_h):

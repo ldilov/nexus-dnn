@@ -1,11 +1,12 @@
 import type { AdvancedSettings, CreateRenderRequest } from "../../api";
+import { deliveredClassOf } from "./delivered";
 import { resolveFrame } from "./frame";
 import { effectiveSeamMode, snapContextFrames } from "./join";
 import { clampDuration, deriveSegments } from "./length";
 import { computeOutputSpec } from "./output";
 import { clampKnobs, sanitizeOverrides } from "./sanitize";
 import { overridesToScenes } from "./timeline";
-import type { FrameDims, StudioState } from "./types";
+import type { FrameDims, OutputSpec, StudioState } from "./types";
 
 export const LTX25_RUNTIME_PROFILE = "rtx50-ltx25-nvfp4";
 
@@ -16,7 +17,12 @@ export function isLtx25Profile(id: string | null | undefined): boolean {
 
 export type Ltx25RenderRequest = CreateRenderRequest & FrameDims;
 
-function buildAdvanced(s: StudioState): AdvancedSettings {
+function sizeFields(s: StudioState, spec: OutputSpec): AdvancedSettings {
+  if (!s.upscale) return {};
+  return { output_width: spec.width, output_height: spec.height, fit_mode: s.fitMode };
+}
+
+function buildAdvanced(s: StudioState, spec: OutputSpec): AdvancedSettings {
   const k = clampKnobs(s.knobs as unknown as Record<string, unknown>);
   return {
     keyframe_strength: k.keyframeStrength,
@@ -28,9 +34,10 @@ function buildAdvanced(s: StudioState): AdvancedSettings {
     s_noise: k.sNoise,
     keep_resident_blocks: k.keepResidentBlocks,
     keep_resident_blocks_stage2: k.keepResidentBlocksStage2,
-    output_fps: computeOutputSpec(s).fps,
-    upscale_engine: s.upscale ? "realesrgan" : "off",
-    upscale_target: s.upscaleTarget,
+    output_fps: spec.fps,
+    upscale_engine: spec.upscaled ? "realesrgan" : "off",
+    upscale_target: s.deliveredExact ? deliveredClassOf(spec) : s.upscaleTarget,
+    ...sizeFields(s, spec),
     seam_mode: effectiveSeamMode(s),
     join_mode: s.joinMode,
     extend_context_frames: snapContextFrames(s.extendContextFrames),
@@ -39,11 +46,19 @@ function buildAdvanced(s: StudioState): AdvancedSettings {
   };
 }
 
+/** Stored 4K state loads as 1440p; the UI never offers 4K. */
+function clampLegacyTarget(s: StudioState): StudioState {
+  return (s.upscaleTarget as string) === "2160p" ? { ...s, upscaleTarget: "1440p" } : s;
+}
+
 /** `source` resolves the "auto" aspect; without it auto falls back to 16:9. */
-export function buildLtx25Request(s: StudioState, source?: FrameDims | null): Ltx25RenderRequest {
-  const { width, height } = resolveFrame(s.aspect, s.tier, source);
-  const { segmentCount } = deriveSegments(s.durationSeconds);
-  const scenes = overridesToScenes(sanitizeOverrides(s.overrides), segmentCount);
+export function buildLtx25Request(input: StudioState, source?: FrameDims | null): Ltx25RenderRequest {
+  const s = clampLegacyTarget(input);
+  const frame = resolveFrame(s.aspect, s.tier, source, s.customRatio);
+  const { width, height } = frame;
+  const spec = computeOutputSpec(s, frame);
+  const { segmentCount, actualSeconds } = deriveSegments(s.durationSeconds);
+  const scenes = overridesToScenes(sanitizeOverrides(s.overrides), segmentCount, actualSeconds);
   const req: Ltx25RenderRequest = {
     prompt: s.prompt,
     duration_seconds: clampDuration(s.durationSeconds),
@@ -52,7 +67,7 @@ export function buildLtx25Request(s: StudioState, source?: FrameDims | null): Lt
     width,
     height,
     seed: Number.isInteger(s.seed) && s.seed >= 0 ? s.seed : 0,
-    advanced: buildAdvanced(s),
+    advanced: buildAdvanced(s, spec),
   };
   if (scenes.length > 0) req.scenes = scenes;
   if (s.imageArtifactId) req.input_image_artifact_id = s.imageArtifactId;

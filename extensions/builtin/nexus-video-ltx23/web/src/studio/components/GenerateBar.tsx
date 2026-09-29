@@ -1,4 +1,4 @@
-import { type ReactElement, useId } from "react";
+import { type ReactElement, type RefObject, useEffect, useId, useRef, useState } from "react";
 import * as s from "../studio.css";
 import * as css from "./generate.css";
 import { Icon } from "./primitives";
@@ -9,6 +9,8 @@ export interface ResumeOffer {
   index: number;
   finalize: boolean;
   finished: number;
+  from: string;
+  range: string;
   pending: boolean;
   blocked: string | null;
 }
@@ -25,9 +27,56 @@ interface GenerateBarProps {
 }
 
 function resumeText(offer: ResumeOffer): string {
-  if (offer.finalize) return "All segments finished; stitching did not complete. A new render starts over.";
-  const kept = `${offer.finished} finished segment${offer.finished === 1 ? "" : "s"} kept`;
-  return `Stopped at segment ${offer.index + 1} · ${kept}. A new render starts over; this one stays in Recent renders.`;
+  if (offer.finalize) return "Every range finished; the final video did not complete. A new render starts over.";
+  const kept = offer.finished > 0 ? `0:00–${offer.from} kept` : "nothing finished yet";
+  return `Stopped at ${offer.range} · ${kept}. A new render starts over; this one stays in Recent renders.`;
+}
+
+const BAR_HEIGHT_VAR = "--generate-bar-h";
+const TEXT_INPUT_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
+
+const NON_TEXT_INPUT_TYPES = new Set(["range", "checkbox", "radio", "file", "button", "submit", "reset", "color", "image"]);
+
+function isTextEntry(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el instanceof HTMLInputElement && NON_TEXT_INPUT_TYPES.has(el.type)) return false;
+  return TEXT_INPUT_TAGS.has(el.tagName) || el.isContentEditable;
+}
+
+/** Publishes the bar height as a CSS variable and reports whether a field outside the bar has focus. */
+function useBarLayout(bar: RefObject<HTMLDivElement | null>): boolean {
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    const el = bar.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const root = el.ownerDocument.documentElement;
+    const publish = (): void => root.style.setProperty(BAR_HEIGHT_VAR, `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    publish();
+    const observer = new ResizeObserver(publish);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty(BAR_HEIGHT_VAR);
+    };
+  }, [bar]);
+  useEffect(() => {
+    const onIn = (e: FocusEvent): void => setEditing(isTextEntry(e.target) && !bar.current?.contains(e.target as Node));
+    const onOut = (e: FocusEvent): void => {
+      const el = bar.current;
+      if (el && e.relatedTarget instanceof Node && el.contains(e.relatedTarget)) {
+        el.addEventListener("click", () => setEditing(false), { once: true });
+        return;
+      }
+      setEditing(false);
+    };
+    document.addEventListener("focusin", onIn);
+    document.addEventListener("focusout", onOut);
+    return () => {
+      document.removeEventListener("focusin", onIn);
+      document.removeEventListener("focusout", onOut);
+    };
+  }, [bar]);
+  return editing;
 }
 
 function statusLine(blockers: string[], resume: ResumeOffer | null): string {
@@ -38,10 +87,12 @@ function statusLine(blockers: string[], resume: ResumeOffer | null): string {
 export function GenerateBar(props: GenerateBarProps): ReactElement {
   const { summary, eta, blockers, warning, submitting, resume, onGenerate, onResume } = props;
   const reasonId = useId();
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const editing = useBarLayout(barRef);
   const blocked = blockers.length > 0 || submitting;
   const tone = (resume ? resume.blocked : blockers.length > 0) ? css.blocker : css.ready;
   return (
-    <div className={css.bar}>
+    <div ref={barRef} className={`${css.bar} ${editing ? css.barStatic : ""}`} data-unstuck={editing || undefined}>
       <div className={css.text}>
         <span className={`${s.mono} ${css.summary}`}>{summary}</span>
         <span className={`${s.mono} ${css.eta}`}>{eta}</span>
@@ -73,7 +124,7 @@ export function GenerateBar(props: GenerateBarProps): ReactElement {
               onClick={resume.pending || resume.blocked !== null ? undefined : onResume}
             >
               <Icon name="play_arrow" />
-              {resume.pending ? "Resuming…" : resume.finalize ? FINALIZE_LABEL : `Resume from segment ${resume.index + 1}`}
+              {resume.pending ? "Resuming…" : resume.finalize ? FINALIZE_LABEL : `Resume from ${resume.from}`}
             </button>
           </>
         ) : (

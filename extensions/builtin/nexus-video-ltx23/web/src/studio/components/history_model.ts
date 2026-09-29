@@ -1,6 +1,7 @@
 import { type RenderRun, type RenderRunSummary, inputImageUrl } from "../../api";
 import { isLtx25Profile } from "../domain";
 import type { RecentRun } from "./recent_runs";
+import { finishedClock } from "../domain/length";
 import { isTerminal, resumeSegmentIndex } from "./run_model";
 
 export const HISTORY_LIMIT = 8;
@@ -80,7 +81,7 @@ export function withLiveRun(row: HistoryRow, run: RenderRun | undefined): Histor
 export function historyStatusText(row: HistoryRow): string {
   if (row.missing) return "expired · no longer on the host";
   if (row.status === null) return row.unreachable ? "status unavailable" : "checking…";
-  const where = `${row.completed}/${row.segments}`;
+  const where = finishedClock(row.completed, row.segments, row.seconds);
   const state = `${row.status.replace(/_/g, " ")}${row.resumable ? ` at ${where} · resumable` : ` · ${where}`}`;
   return row.legacy ? `${state} · view only` : state;
 }

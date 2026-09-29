@@ -2,7 +2,8 @@ import type { SceneSpec } from "../../api";
 import { SEGMENT_SECONDS } from "./length";
 import type { SegmentOverride } from "./types";
 
-export function overridesToScenes(overrides: SegmentOverride[], segmentCount: number): SceneSpec[] {
+/** One scene per range; the final scene lasts only the remainder when `totalSeconds` is given. */
+export function overridesToScenes(overrides: SegmentOverride[], segmentCount: number, totalSeconds?: number): SceneSpec[] {
   const actions = new Map<number, string>();
   for (const o of overrides) {
     const action = o.action.trim();
@@ -11,6 +12,9 @@ export function overridesToScenes(overrides: SegmentOverride[], segmentCount: nu
   if (actions.size === 0) return [];
   return Array.from({ length: segmentCount }, (_, i) => ({
     prompt: actions.get(i) ?? "",
-    duration_seconds: SEGMENT_SECONDS,
+    duration_seconds:
+      totalSeconds !== undefined && i === segmentCount - 1
+        ? Math.min(SEGMENT_SECONDS, Math.max(1, totalSeconds - SEGMENT_SECONDS * (segmentCount - 1)))
+        : SEGMENT_SECONDS,
   }));
 }

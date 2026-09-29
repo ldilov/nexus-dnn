@@ -657,3 +657,30 @@ def test_module_imports(mod):
     import importlib
 
     assert importlib.import_module(f"ltx_video_worker.{mod}") is not None
+
+
+def test_total_frames_becomes_keep_frames_and_absent_means_no_trim(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch)
+    params = _params(tmp_path)
+    params["video"]["total_frames"] = 288
+    h.run(params)
+    assert h.stitches[0][1]["keep_frames"] == 288
+
+    h2 = _Harness(monkeypatch)
+    (tmp_path / "b").mkdir()
+    h2.run(_params(tmp_path / "b"))
+    assert h2.stitches[0][1]["keep_frames"] is None
+
+
+def test_delivered_size_and_fit_are_forwarded_and_absent_means_native(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch)
+    h.run(_params(tmp_path, advanced={
+        "output_width": 1920, "output_height": 1080, "fit_mode": "pad",
+    }))
+    pkw = h.posts[0][2]
+    assert (pkw["output_width"], pkw["output_height"], pkw["fit_mode"]) == (1920, 1080, "pad")
+
+    h2 = _Harness(monkeypatch)
+    (tmp_path / "b").mkdir()
+    h2.run(_params(tmp_path / "b"))
+    assert "output_width" not in h2.posts[0][2] and "fit_mode" not in h2.posts[0][2]

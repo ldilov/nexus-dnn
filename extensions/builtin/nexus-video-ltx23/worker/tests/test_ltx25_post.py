@@ -326,3 +326,178 @@ def test_apply_post_uses_and_cleans_the_work_dir(tmp_path: Path) -> None:
     work = tmp_path / "wd" / "post"
     post.apply_post(src, tmp_path / "o.mp4", base_fps=FPS, output_fps=FPS, work_dir=work)
     assert not list(work.rglob("*.mp4")) and not list(work.rglob("*.png"))
+
+
+def _colour_at(mp4: Path, tmp: Path, x: int, y: int) -> tuple[int, int, int]:
+    from PIL import Image
+
+    png = tmp / "px.png"
+    subprocess.run(
+        [FFMPEG, "-nostdin", "-loglevel", "error", "-y", "-i", str(mp4), "-frames:v", "1", str(png)],
+        check=True,
+    )
+    return Image.open(png).convert("RGB").getpixel((x, y))
+
+
+def test_stitch_keep_frames_trims_the_end_of_the_timeline(tmp_path: Path) -> None:
+    segs = [_make_clip(tmp_path / f"{i}.mp4", "red", 9) for i in range(3)]
+    full = post.stitch_segments(segs, tmp_path / "f.mp4", fps=FPS)
+    cut = post.stitch_segments(segs, tmp_path / "c.mp4", fps=FPS, keep_frames=20)
+    assert _count(full) == 9 + 8 + 8 and _count(cut) == 20
+
+
+def test_stitch_keep_frames_larger_than_timeline_is_a_no_op(tmp_path: Path) -> None:
+    seg = _make_clip(tmp_path / "s.mp4", "red", 9)
+    out = post.stitch_segments([seg], tmp_path / "o.mp4", fps=FPS, keep_frames=500)
+    assert _count(out) == 9
+
+
+def test_stitch_trim_does_not_touch_stored_raw_clips(tmp_path: Path) -> None:
+    seg = _make_clip(tmp_path / "s.mp4", "red", 9)
+    before = seg.read_bytes()
+    post.stitch_segments([seg], tmp_path / "o.mp4", fps=FPS, keep_frames=4)
+    assert seg.read_bytes() == before and _count(seg) == 9
+
+
+def test_trim_before_rife_keeps_the_exact_frame_count(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(post, "try_interpolate", _rife_like())
+    segs = [_make_clip(tmp_path / f"{i}.mp4", "red", 9) for i in range(2)]
+    stitched = post.stitch_segments(segs, tmp_path / "s.mp4", fps=FPS, keep_frames=10)
+    res = post.apply_post(stitched, tmp_path / "o.mp4", base_fps=FPS, output_fps=FPS * 2)
+    assert _count(stitched) == 10 and "rife" in res.applied
+
+
+def test_exact_smaller_size_uses_lanczos_crop_and_never_esrgan(tmp_path: Path, monkeypatch) -> None:
+    def no_esrgan(*a: object, **k: object) -> bool:
+        raise AssertionError("ESRGAN ran for a smaller delivered size")
+
+    monkeypatch.setattr(post, "try_upscale", no_esrgan)
+    src = _make_clip(tmp_path / "s.mp4", "red", 4, w=160, h=96)
+    res = post.apply_post(
+        src, tmp_path / "o.mp4", base_fps=FPS, output_fps=FPS,
+        upscale_engine="realesrgan", output_width=128, output_height=72, fit_mode="trim",
+    )
+    assert (res.width, res.height) == (128, 72) and res.fallbacks == ()
+    assert _size(res.path) == (128, 72) and _count(res.path) == 4
+
+
+def test_larger_delivered_size_runs_esrgan_at_cover_dims_then_crops(
+    tmp_path: Path, monkeypatch
+) -> None:
+    calls: list[tuple[int, int]] = []
+
+    def fake_up(src: Path, dst: Path, tw: int, th: int, logger: object = None) -> bool:
+        calls.append((tw, th))
+        _make_clip(dst, "red", 4, w=tw, h=th)
+        return True
+
+    monkeypatch.setattr(post, "try_upscale", fake_up)
+    src = _make_clip(tmp_path / "s.mp4", "red", 4, w=96, h=56)
+    res = post.apply_post(
+        src, tmp_path / "o.mp4", base_fps=FPS, output_fps=FPS,
+        upscale_engine="realesrgan", output_width=120, output_height=68, fit_mode="trim",
+    )
+    assert calls == [(120, 70)]
+    assert (res.width, res.height) == (120, 68) and res.applied == ("esrgan", "fit")
+
+
+def test_esrgan_missing_falls_back_to_lanczos_and_records_it(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(post, "try_upscale", lambda *a, **k: False)
+    src = _make_clip(tmp_path / "s.mp4", "red", 4, w=96, h=56)
+    res = post.apply_post(
+        src, tmp_path / "o.mp4", base_fps=FPS, output_fps=FPS,
+        upscale_engine="realesrgan", output_width=120, output_height=68,
+    )
+    assert res.fallbacks == ("esrgan:unavailable",)
+    assert (res.width, res.height) == (120, 68)
+
+
+def test_engine_off_upscales_with_lanczos_only(tmp_path: Path, monkeypatch) -> None:
+    def no_esrgan(*a: object, **k: object) -> bool:
+        raise AssertionError("ESRGAN ran with the engine off")
+
+    monkeypatch.setattr(post, "try_upscale", no_esrgan)
+    src = _make_clip(tmp_path / "s.mp4", "red", 4, w=96, h=56)
+    res = post.apply_post(
+        src, tmp_path / "o.mp4", base_fps=FPS, output_fps=FPS,
+        output_width=120, output_height=68,
+    )
+    assert (res.width, res.height) == (120, 68) and res.applied == ("fit",)
+
+
+def test_pad_mode_contains_and_adds_black_bars(tmp_path: Path) -> None:
+    src = _make_clip(tmp_path / "s.mp4", "white", 4, w=96, h=160)
+    res = post.apply_post(
+        src, tmp_path / "o.mp4", base_fps=FPS, output_fps=FPS,
+        output_width=108, output_height=192, fit_mode="pad",
+    )
+    assert _size(res.path) == (108, 192)
+    assert sum(_colour_at(res.path, tmp_path, 54, 1)) < 60
+    assert sum(_colour_at(res.path, tmp_path, 54, 96)) > 600
+
+
+def test_trim_mode_fills_the_frame_without_bars(tmp_path: Path) -> None:
+    src = _make_clip(tmp_path / "s.mp4", "white", 4, w=96, h=160)
+    res = post.apply_post(
+        src, tmp_path / "o.mp4", base_fps=FPS, output_fps=FPS,
+        output_width=108, output_height=192, fit_mode="trim",
+    )
+    assert _size(res.path) == (108, 192)
+    assert sum(_colour_at(res.path, tmp_path, 54, 1)) > 600
+
+
+def test_fit_scaled_matches_the_spec_vectors() -> None:
+    assert post._fit_scaled(1536, 896, 1920, 1080, "trim") == (1920, 1120)
+    assert post._fit_scaled(896, 1536, 1080, 1920, "pad") == (1080, 1851)
+
+
+def test_clamp_delivered_caps_short_side_and_keeps_even() -> None:
+    assert post.clamp_delivered(3840, 2160) == (2560, 1440)
+    assert post.clamp_delivered(1920, 1080) == (1920, 1080)
+    assert all(v % 2 == 0 for v in post.clamp_delivered(2561, 1441))
+
+
+def test_legacy_2160p_target_is_clamped_to_1440(tmp_path: Path, monkeypatch) -> None:
+    seen: list[tuple[int, int]] = []
+
+    def fake_up(src: Path, dst: Path, tw: int, th: int, logger: object = None) -> bool:
+        seen.append((tw, th))
+        return False
+
+    monkeypatch.setattr(post, "try_upscale", fake_up)
+    monkeypatch.setattr(post, "_scale_lanczos", lambda *a, **k: True)
+    src = _make_clip(tmp_path / "s.mp4", "red", 2, w=1152, h=896)
+    post.apply_post(
+        src, tmp_path / "o.mp4", base_fps=FPS, output_fps=FPS,
+        upscale_engine="realesrgan", upscale_target="2160p",
+    )
+    assert seen and min(seen[0]) == 1440
+
+
+def test_exact_size_cancel_is_checked_before_the_fit_stage(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(post, "try_upscale", lambda *a, **k: False)
+    src = _make_clip(tmp_path / "s.mp4", "red", 2, w=96, h=56)
+    calls = {"n": 0}
+
+    def check() -> None:
+        calls["n"] += 1
+        if calls["n"] >= 3:
+            raise RuntimeError("cancelled")
+
+    with pytest.raises(RuntimeError, match="cancelled"):
+        post.apply_post(
+            src, tmp_path / "o.mp4", base_fps=FPS, output_fps=FPS,
+            upscale_engine="realesrgan", output_width=120, output_height=68, cancel_check=check,
+        )
+    assert not (tmp_path / "o.mp4").exists()
+
+
+def test_pad_that_shrinks_the_frame_never_runs_esrgan(tmp_path: Path, monkeypatch) -> None:
+    calls: list[object] = []
+    monkeypatch.setattr(post, "try_upscale", lambda *a, **k: calls.append(a) or False)
+    src = _make_clip(tmp_path / "s.mp4", "red", 2, w=96, h=160)
+    res = post.apply_post(
+        src, tmp_path / "o.mp4", base_fps=FPS, output_fps=FPS,
+        upscale_engine="realesrgan", output_width=200, output_height=100, fit_mode="pad",
+    )
+    assert _size(res.path) == (200, 100) and res.applied == ("fit",) and not calls

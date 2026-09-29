@@ -1,4 +1,5 @@
 import type { RenderRun, RenderRunSegment } from "../../api";
+import { rangesOfSegments } from "../domain/length";
 
 export type SegmentTone = "idle" | "running" | "ok" | "failed";
 
@@ -39,12 +40,12 @@ export function isFinalizeResume(index: number, segmentCount: number): boolean {
 
 export const FINALIZE_LABEL = "Finish video (re-stitch)";
 
-/** Button label for a resume at `index`. */
-export function resumeLabel(index: number, segmentCount: number): string {
-  return isFinalizeResume(index, segmentCount) ? FINALIZE_LABEL : `Resume from segment ${index + 1}`;
+/** Button label for a resume at `index`, given the clock time that index starts at. */
+export function resumeLabel(index: number, segmentCount: number, startClock: string): string {
+  return isFinalizeResume(index, segmentCount) ? FINALIZE_LABEL : `Resume from ${startClock}`;
 }
 
-export const FINALIZE_EXPIRED = "Segments expired; start a new render.";
+export const FINALIZE_EXPIRED = "Saved ranges expired; start a new render.";
 
 
 export function segmentTone(status: string): SegmentTone {
@@ -156,11 +157,12 @@ const TITLE_PREFIX: Readonly<Record<string, string>> = {
   cancelled: "Cancelled",
 };
 
-/** Browser tab title for a run: "[3/12] base" while live, "Done · base" once terminal. */
+/** Browser tab title for a run: "[0:10–0:15] base" while live, "Done · base" once terminal. */
 export function runTitle(run: RenderRun, base: string): string {
   const prefix = TITLE_PREFIX[run.status];
   if (prefix) return `${prefix} · ${base}`;
-  return `[${runPosition(run)}/${run.segment_count}] ${base}`;
+  const at = rangesOfSegments(run.segments ?? [])[currentSegment(run)?.index ?? run.completed_segments]?.label;
+  return at ? `[${at}] ${base}` : `Rendering · ${base}`;
 }
 
 /** True exactly when this page watched a live run reach a terminal status. */

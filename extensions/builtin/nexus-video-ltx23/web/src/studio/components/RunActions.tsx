@@ -1,5 +1,6 @@
 import { type ReactElement, useRef } from "react";
 import type { RenderRun } from "../../api";
+import { rangesOfSegments, resumeClock } from "../domain/length";
 import * as s from "../studio.css";
 import { ConfirmCancel } from "./ConfirmCancel";
 import * as css from "./monitor.css";
@@ -25,6 +26,11 @@ const NOTIFY_LABEL: Readonly<Record<NotifyState, string>> = {
   blocked: "Notifications blocked by the browser",
 };
 
+function resumeButtonLabel(run: RenderRun, index: number): string {
+  const durations = rangesOfSegments(run.segments).map((range) => range.seconds);
+  return resumeLabel(index, run.segment_count, resumeClock(durations, index));
+}
+
 /** Primary run actions: resume a stopped run, two-step cancel, opt-in completion notification. */
 export function RunActions(props: RunActionsProps): ReactElement | null {
   const { run, studioRun, resumeIndex, notify, onToggleNotify, onFocusMonitor } = props;
@@ -35,7 +41,7 @@ export function RunActions(props: RunActionsProps): ReactElement | null {
   if (flow.state.phase !== "idle" && !terminal) {
     return (
       <ConfirmCancel
-        completed={run.completed_segments}
+        keptClock={run.completed_segments > 0 ? resumeClock(rangesOfSegments(run.segments).map((r) => r.seconds), run.completed_segments) : null}
         state={flow.state}
         onStop={async () => {
           if (await flow.stop()) onFocusMonitor();
@@ -62,7 +68,7 @@ export function RunActions(props: RunActionsProps): ReactElement | null {
           onClick={pending ? undefined : () => void studioRun.resume(resumeIndex).then(onFocusMonitor)}
         >
           <Icon name="play_arrow" />
-          {pending ? "Resuming…" : resumeLabel(resumeIndex, run.segment_count)}
+          {pending ? "Resuming…" : resumeButtonLabel(run, resumeIndex)}
         </button>
       ) : null}
       {terminal ? null : (

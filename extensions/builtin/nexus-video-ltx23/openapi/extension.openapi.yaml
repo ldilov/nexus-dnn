@@ -526,6 +526,20 @@ components:
           type: string
           enum: [temporal, width]
           description: How the extend context clip is VAE-encoded. temporal (X1t) tiles over frames; width (X1) tiles spatially for lower VRAM. Ignored in handoff mode. Defaults to temporal.
+        output_width:
+          type: integer
+          minimum: 256
+          maximum: 2560
+          description: Delivered width (even). Set together with output_height; absent means the native render size. Short side must be at most 1440.
+        output_height:
+          type: integer
+          minimum: 256
+          maximum: 2560
+          description: Delivered height (even). Set together with output_width.
+        fit_mode:
+          type: string
+          enum: [trim, pad]
+          description: How the render is fitted to the delivered size. trim covers and centre-crops; pad contains and adds black bars. Defaults to trim.
         extend_context_frames:
           type: integer
           minimum: 9
@@ -545,6 +559,7 @@ components:
         output_fps: { type: integer }
         requested_duration_seconds: { type: number }
         planned_duration_seconds: { type: number }
+        total_frames: { type: integer, nullable: true, description: Exact delivered frame count for LTX-2.5 plans. }
         segment_count: { type: integer }
         runtime_profile: { type: string }
         gpu_memory_budget_mb: { type: integer }

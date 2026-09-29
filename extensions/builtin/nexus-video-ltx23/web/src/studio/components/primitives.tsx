@@ -1,4 +1,5 @@
 import { type ReactElement, type ReactNode, useId } from "react";
+import { RANGE_LABEL_LIMIT, type SegmentRange } from "../domain/length";
 import * as s from "../studio.css";
 import * as p from "./primitives.css";
 
@@ -146,5 +147,34 @@ export function Banner({ tone, icon, children }: BannerProps): ReactElement {
       <Icon name={icon ?? BANNER_ICON[tone]} />
       <div>{children}</div>
     </div>
+  );
+}
+
+export type RangeState = "ready" | "pending" | "running" | "done";
+
+interface TimelineBarProps {
+  ranges: readonly SegmentRange[];
+  states?: readonly RangeState[];
+}
+
+/** One block per time range, widths by seconds; labelled up to four ranges, decorative beyond. */
+export function TimelineBar({ ranges, states }: TimelineBarProps): ReactElement {
+  const labelled = ranges.length <= RANGE_LABEL_LIMIT;
+  return (
+    <ol className={p.timeline} aria-hidden={labelled ? undefined : true} aria-label="Timeline">
+      {ranges.map((range, i) => {
+        const state = states?.[i] ?? "ready";
+        return (
+          <li key={range.index} className={`${p.timelineItem} ${labelled ? p.timelineItemLabelled : ""}`} style={{ flexGrow: range.seconds }} data-state={state}>
+            <span className={`${p.timelineBlock} ${p.timelineState[state]}`} />
+            {labelled ? (
+              <span className={`${p.timelineLabel} ${p.timelineLabelState[state]}`} aria-label={range.ariaLabel}>
+                {range.label}
+              </span>
+            ) : null}
+          </li>
+        );
+      })}
+    </ol>
   );
 }

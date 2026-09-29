@@ -65,9 +65,9 @@ describe("resumeSegmentIndex", () => {
 });
 
 describe("resumeLabel", () => {
-  it("labels a mid-chain resume by segment and a past-the-end index as the re-stitch", () => {
-    expect(resumeLabel(1, 3)).toBe("Resume from segment 2");
-    expect(resumeLabel(3, 3)).toBe("Finish video (re-stitch)");
+  it("labels a mid-chain resume by clock time and a past-the-end index as the re-stitch", () => {
+    expect(resumeLabel(1, 3, "0:05")).toBe("Resume from 0:05");
+    expect(resumeLabel(3, 3, "0:12")).toBe("Finish video (re-stitch)");
   });
 });
 
@@ -130,7 +130,8 @@ describe("runPosition / runTitle / becameTerminal", () => {
     expect(runPosition(run("failed", [seg(0, "completed"), seg(1, "failed")]))).toBe(1);
   });
   it("puts progress or the outcome in the tab title", () => {
-    expect(runTitle(live, "LTX studio")).toBe("[3/4] LTX studio");
+    expect(runTitle(live, "LTX studio")).toBe("[0:10–0:15] LTX studio");
+    expect(runTitle(run("rendering", []), "LTX studio")).toBe("Rendering · LTX studio");
     expect(runTitle(run("completed", []), "LTX studio")).toBe("Done · LTX studio");
     expect(runTitle(run("failed", []), "LTX studio")).toBe("Failed · LTX studio");
   });

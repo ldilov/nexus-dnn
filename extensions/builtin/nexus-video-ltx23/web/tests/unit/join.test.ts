@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { composePlan, runEstimate } from "../../src/studio/compose_model";
-import { effectiveSeamMode, joinCarryPhrase, recipeOf, recipePatch, snapContextFrames } from "../../src/studio/domain/join";
+import { RECIPE_COPY, RECIPE_ORDER, effectiveSeamMode, joinCarryPhrase, recipeOf, recipePatch, snapContextFrames } from "../../src/studio/domain/join";
 import { estimateRenderPhases, extendCostMinutes } from "../../src/studio/domain/length";
 import { DEFAULT_STUDIO_STATE } from "../../src/studio/domain/profile_d";
 import { sanitizeState } from "../../src/studio/domain/sanitize";
@@ -104,15 +104,32 @@ describe("extend ETA surcharge", () => {
 
 describe("joinCarryPhrase", () => {
   it("names the extend context in seconds at the base frame rate", () => {
-    expect(joinCarryPhrase("extend", 73)).toBe("continuing from the last ~3 s of the previous segment");
-    expect(joinCarryPhrase("extend", 97)).toBe("continuing from the last ~4 s of the previous segment");
+    expect(joinCarryPhrase("extend", 73)).toBe("continuing from the last ~3 s of the previous range");
+    expect(joinCarryPhrase("extend", 97)).toBe("continuing from the last ~4 s of the previous range");
   });
 
   it("keeps a decimal for sub-second context", () => {
-    expect(joinCarryPhrase("extend", 9)).toBe("continuing from the last ~0.4 s of the previous segment");
+    expect(joinCarryPhrase("extend", 9)).toBe("continuing from the last ~0.4 s of the previous range");
   });
 
   it("describes a handoff as a last-frame restart regardless of context", () => {
-    expect(joinCarryPhrase("handoff", 73)).toBe("starting from the previous segment's last frame");
+    expect(joinCarryPhrase("handoff", 73)).toBe("starting from the last frame of the previous range");
+  });
+});
+
+describe("recipe copy", () => {
+  it("labels the three recipes Best, Balanced and Fast with the default first", () => {
+    expect(RECIPE_ORDER.map((id) => RECIPE_COPY[id].label)).toEqual(["Best (default)", "Balanced (less VRAM)", "Fast (may drift)"]);
+    expect(RECIPE_ORDER[0]).toBe("x1t");
+    expect(recipeOf(DEFAULT_STUDIO_STATE)).toBe(RECIPE_ORDER[0]);
+  });
+  it("never shows a codename and only Best carries the VRAM hint", () => {
+    for (const id of RECIPE_ORDER) {
+      const { label, gloss, hint } = RECIPE_COPY[id];
+      expect(`${label} ${gloss} ${hint ?? ""}`).not.toMatch(/x1|handoff|extend|profile d|segment|clip/i);
+    }
+    expect(RECIPE_COPY.x1t.hint).toMatch(/VRAM/);
+    expect(RECIPE_COPY.x1.hint).toBeUndefined();
+    expect(RECIPE_COPY.handoff.hint).toBeUndefined();
   });
 });

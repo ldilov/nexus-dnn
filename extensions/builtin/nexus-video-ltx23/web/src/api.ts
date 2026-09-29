@@ -123,6 +123,11 @@ export interface AdvancedSettings {
   keep_resident_blocks_stage2?: number;
   upscale_engine?: "off" | "realesrgan";
   upscale_target?: "1080p" | "1440p" | "2160p";
+  /** Delivered file size; omitted means Native (the render size). Even, 256..2560, short side up to 1440. */
+  output_width?: number;
+  output_height?: number;
+  /** How the render fits the delivered shape: centre-crop or black bars. Default trim. */
+  fit_mode?: "trim" | "pad";
   seam_mode?: "cut" | "rife_bridge";
   /** Segment join: extend continues the previous latent tail; handoff restarts from its last frame. Default extend. */
   join_mode?: "extend" | "handoff";

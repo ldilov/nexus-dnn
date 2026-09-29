@@ -1,12 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { c, d, font, r } from "../tokens.css";
 
-export const grid = style({
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
-  gap: d[3],
-});
-
 export const option = style({ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: d[2] });
 
 export const cost = style({

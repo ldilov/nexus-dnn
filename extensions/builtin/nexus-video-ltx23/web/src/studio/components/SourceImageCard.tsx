@@ -1,30 +1,16 @@
-import {
-  type CSSProperties,
-  type DragEvent,
-  type ReactElement,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
-import { INPUT_IMAGE_ACCEPTED_MIMES, INPUT_IMAGE_MAX_BYTES, inputImageUrl, ltxApi } from "../../api";
-import { type CoverCrop, type FrameDims, type ResolvedFrame, coverCrop } from "../domain";
+import { type DragEvent, type ReactElement, useCallback, useEffect, useId, useRef, useState } from "react";
+import { INPUT_IMAGE_ACCEPTED_MIMES, inputImageUrl, ltxApi } from "../../api";
+import type { FrameDims } from "../domain";
 import * as s from "../studio.css";
 import { Banner, Icon, Section } from "./primitives";
 import * as css from "./source.css";
-import { cropNote, pasteTargetsTextField, placeholderTitle, validate, viewfinderStyle } from "./source_model";
+import { pasteTargetsTextField, placeholderTitle, validate } from "./source_model";
 import { type SourcePreview, makeThumbnail, readCachedPreview, writeCachedPreview } from "./source_image_cache";
-
-const NOTABLE_CROP_PERCENT = 5;
 
 interface SourceImageCardProps {
   artifactId: string | null;
-  frame: ResolvedFrame;
   onChange: (next: string | null, dims: FrameDims | null) => void;
   onDims?: (dims: FrameDims) => void;
-  children?: ReactNode;
 }
 
 interface RemoteImage {
@@ -33,7 +19,8 @@ interface RemoteImage {
   failed: boolean;
 }
 
-export function SourceImageCard({ artifactId, frame, onChange, onDims, children }: SourceImageCardProps): ReactElement {
+/** 01 Source: pick or replace the image; only a small thumbnail lives here, the viewfinder is in 03. */
+export function SourceImageCard({ artifactId, onChange, onDims }: SourceImageCardProps): ReactElement {
   const inputId = useId();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [preview, setPreview] = useState<SourcePreview | null>(() => readCachedPreview(artifactId));
@@ -92,15 +79,12 @@ export function SourceImageCard({ artifactId, frame, onChange, onDims, children 
   const shown = preview !== null && preview.artifactId === artifactId ? preview : null;
   const remoteHere = remote?.artifactId === artifactId ? remote : null;
   const remoteUrl = artifactId && !shown && !remoteHere?.failed ? inputImageUrl(artifactId) : null;
-  const shownDims = shown ?? remoteHere?.dims ?? null;
-  const crop = shownDims ? coverCrop(frame, shownDims) : null;
+  const thumbUrl = shown?.dataUrl ?? remoteUrl;
+  const dims = shown ?? remoteHere?.dims ?? null;
+  const pick = (): void => fileRef.current?.click();
 
   return (
-    <Section
-      index="01"
-      title="Source frame"
-      aside={<span className={`${s.mono} ${css.frameSpec}`}>{`${frame.width}×${frame.height}`}</span>}
-    >
+    <Section index="01" title="Source">
       <input
         ref={fileRef}
         id={inputId}
@@ -114,69 +98,61 @@ export function SourceImageCard({ artifactId, frame, onChange, onDims, children 
           if (file) void consume(file);
         }}
       />
-      <button
-        type="button"
-        className={`${css.stage} ${dragging ? css.stageDragging : ""}`}
-        style={viewfinderStyle(frame, shown === null && remoteUrl === null)}
-        onClick={() => fileRef.current?.click()}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={onDrop}
-        aria-busy={uploading}
-        aria-label={artifactId ? "Replace source image" : "Upload source image"}
-      >
-        {shown ? (
-          <img className={css.image} src={shown.dataUrl} alt={`Source frame ${shown.fileName}`} />
-        ) : remoteUrl && artifactId ? (
-          <img
-            className={css.image}
-            src={remoteUrl}
-            alt="Source frame from the loaded render"
-            onLoad={(e) => {
-              const dims = { width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight };
-              setRemote({ artifactId, dims, failed: false });
-              onDims?.(dims);
-            }}
-            onError={() => setRemote({ artifactId, dims: null, failed: true })}
-          />
-        ) : (
-          <span className={css.placeholder}>
-            <Icon name={artifactId ? "image" : "add_photo_alternate"} />
-            <strong>{placeholderTitle(uploading, dragging, artifactId)}</strong>
-            <span className={css.placeholderHint}>PNG · JPEG · WEBP · drop, paste or click</span>
-          </span>
-        )}
-        <span className={css.frameGuide} aria-hidden="true" />
-      </button>
-      {artifactId ? (
-        <div className={css.metaRow}>
-          <span className={`${s.mono} ${css.metaText}`}>
-            {shown ? `${shown.fileName} · ${shown.width}×${shown.height}` : artifactId}
-            {!shown && remoteHere?.dims ? ` · ${remoteHere.dims.width}×${remoteHere.dims.height}` : ""}
-          </span>
-          {crop ? <CropChip crop={crop} /> : null}
-          <button type="button" className={s.button.quiet} onClick={() => onChange(null, null)}>
-            <Icon name="close" />
-            Remove
-          </button>
-        </div>
-      ) : null}
-      {crop?.axis ? <p className={s.hint}>{cropNote(crop, frame)}</p> : null}
-      {children}
+      <div className={css.row}>
+        <button
+          type="button"
+          className={`${css.thumb} ${thumbUrl ? "" : css.thumbEmpty} ${dragging ? css.thumbDragging : ""}`}
+          onClick={pick}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+          aria-busy={uploading}
+          aria-label={artifactId ? "Replace source image" : "Upload source image"}
+        >
+          {thumbUrl && artifactId ? (
+            <img
+              className={css.image}
+              src={thumbUrl}
+              alt=""
+              onLoad={(e) => {
+                if (shown) return;
+                const loaded = { width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight };
+                setRemote({ artifactId, dims: loaded, failed: false });
+                onDims?.(loaded);
+              }}
+              onError={() => setRemote({ artifactId, dims: null, failed: true })}
+            />
+          ) : (
+            <span className={css.placeholder}>
+              <Icon name={artifactId ? "image" : "add_photo_alternate"} />
+              <strong>{placeholderTitle(uploading, dragging, artifactId)}</strong>
+              <span className={css.placeholderHint}>PNG · JPEG · WEBP · drop, paste or click</span>
+            </span>
+          )}
+        </button>
+        {artifactId ? (
+          <div className={css.meta}>
+            <span className={`${s.mono} ${css.metaText}`}>
+              {shown ? shown.fileName : artifactId}
+              {dims ? ` · ${dims.width}×${dims.height}` : ""}
+            </span>
+            <div className={css.actions}>
+              <button type="button" className={s.button.ghost} onClick={pick}>
+                <Icon name="image" />
+                Replace image
+              </button>
+              <button type="button" className={s.button.quiet} onClick={() => onChange(null, null)}>
+                <Icon name="close" />
+                Remove
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
       {error ? <Banner tone="error">{error}</Banner> : null}
     </Section>
-  );
-}
-
-function CropChip({ crop }: { crop: CoverCrop }): ReactElement {
-  const notable = crop.percent > NOTABLE_CROP_PERCENT;
-  return (
-    <span className={s.chip}>
-      <span className={s.dot[notable ? "warn" : "ok"]} aria-hidden="true" />
-      {crop.axis ? `crops ${crop.percent}%` : "fills frame"}
-    </span>
   );
 }

@@ -1,14 +1,11 @@
+import { classDims, fitMismatch, isUpscaled, ratioNumber, roundEvenHalfUp } from "./delivered";
 import { FRAME_PRESETS } from "./frame";
-import type { FrameDims, OutputSpec, StudioState, UpscaleTarget } from "./types";
+import type { FrameDims, OutputSpec, ResolvedFrame, StudioState, UpscaleTarget } from "./types";
 
 const BASE_OUTPUT_FPS = 24;
 const TARGET_SHORT_SIDE: Readonly<Record<UpscaleTarget, number>> = { "1080p": 1080, "1440p": 1440, "2160p": 2160 };
 const BITS_PER_PIXEL = 0.1;
 const PROFILE_D_FRAME = FRAME_PRESETS["16:9"].standard;
-
-function roundEvenHalfUp(value: number): number {
-  return Math.floor(value / 2 + 0.5) * 2;
-}
 
 /** Short-side upscale class; never downscales. Mirrors worker `ltx25_post.fit_dims`. */
 export function upscaleDims(frame: FrameDims, target: UpscaleTarget): FrameDims {
@@ -26,13 +23,37 @@ export function upscaleApplies(frame: FrameDims, target: UpscaleTarget): boolean
   return out.width !== frame.width || out.height !== frame.height;
 }
 
-export function computeOutputSpec(
-  s: Pick<StudioState, "rife" | "outputFps" | "upscale" | "upscaleTarget">,
-  frame: FrameDims = PROFILE_D_FRAME,
-): OutputSpec {
-  const { width, height } = s.upscale ? upscaleDims(frame, s.upscaleTarget) : frame;
+type SpecFields = Pick<StudioState, "rife" | "outputFps" | "upscale"> & {
+  upscaleTarget: UpscaleTarget;
+} & Partial<Pick<StudioState, "aspect" | "customRatio" | "deliveredExact" | "exactWidth" | "exactHeight">>;
+
+type SpecFrame = FrameDims & { aspect?: ResolvedFrame["aspect"] };
+
+const NO_CUSTOM_RATIO = { w: 1, h: 1 };
+
+/** Size the file is delivered at: Native, a short-side class, or the typed Exact size. */
+export function deliveredDims(s: SpecFields, frame: SpecFrame): FrameDims {
+  if (!s.upscale) return { width: frame.width, height: frame.height };
+  if (s.deliveredExact && s.exactWidth !== undefined && s.exactHeight !== undefined) {
+    return { width: s.exactWidth, height: s.exactHeight };
+  }
+  const ratio = ratioNumber({ aspect: s.aspect ?? "auto", customRatio: s.customRatio ?? NO_CUSTOM_RATIO }, frame);
+  return ratio === null ? upscaleDims(frame, s.upscaleTarget) : classDims(ratio, TARGET_SHORT_SIDE[s.upscaleTarget]);
+}
+
+export function computeOutputSpec(s: SpecFields, frame: SpecFrame = PROFILE_D_FRAME): OutputSpec {
+  const { width, height } = deliveredDims(s, frame);
   const fps = s.rife ? s.outputFps : BASE_OUTPUT_FPS;
-  return { width, height, fps, label: `${width}x${height} @ ${fps} fps` };
+  const render = { width: frame.width, height: frame.height };
+  return {
+    width,
+    height,
+    fps,
+    label: `${width}x${height} @ ${fps} fps`,
+    render,
+    upscaled: isUpscaled(render, { width, height }),
+    fit: fitMismatch(render, { width, height }),
+  };
 }
 
 export function estimateFileSizeMb(

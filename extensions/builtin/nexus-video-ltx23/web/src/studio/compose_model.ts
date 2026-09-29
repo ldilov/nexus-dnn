@@ -8,21 +8,24 @@ import {
   type FrameDims,
   type MinutesRange,
   type OutputSpec,
+  type LengthPlan,
   type RenderPhases,
   type ResolvedFrame,
-  type SegmentPlan,
   type StudioState,
   LEGACY_JOIN_MODE,
   computeOutputSpec,
   deriveSegments,
   estimateRenderPhases,
+  formatSeconds,
   extendCostMinutes,
+  rangesOfSegments,
   resolveFrame,
-  upscaleApplies,
+  resumeClock,
+  weightedSegmentCount,
 } from "./domain";
 
 export interface ComposePlan {
-  plan: SegmentPlan;
+  plan: LengthPlan;
   frame: ResolvedFrame;
   spec: OutputSpec;
   phases: RenderPhases;
@@ -52,10 +55,11 @@ export function segmentEstimateMs(segmentCount: number, segments: MinutesRange):
 /** Everything the compose form derives from state: plan, resolved frame, output spec and ETA. */
 export function composePlan(state: StudioState, source: FrameDims | null): ComposePlan {
   const plan = deriveSegments(state.durationSeconds);
-  const frame = resolveFrame(state.aspect, state.tier, source);
+  const frame = resolveFrame(state.aspect, state.tier, source, state.customRatio);
   const spec = computeOutputSpec(state, frame);
-  const upscaleOn = state.upscale && upscaleApplies(frame, state.upscaleTarget);
+  const upscaleOn = spec.upscaled;
   const phases = estimateRenderPhases(plan.segmentCount, {
+    weightedSegments: plan.weightedSegments,
     rife: state.rife,
     upscale: upscaleOn,
     frame,
@@ -64,8 +68,7 @@ export function composePlan(state: StudioState, source: FrameDims | null): Compo
     joinMode: state.joinMode,
   });
   const summary = [
-    `${plan.segmentCount} seg`,
-    `${plan.actualSeconds.toFixed(1)} s`,
+    formatSeconds(plan.actualSeconds),
     `${spec.width}×${spec.height} @ ${spec.fps} fps${frame.tier === "draft" ? " draft" : ""}`,
   ].join(" · ");
   return {
@@ -89,7 +92,10 @@ export function runEstimate(run: RenderRun, recent: RecentRun | null): RunEstima
   const frame = recent?.frame ?? { width: run.width, height: run.height };
   const output = recent?.output ?? { width: run.width, height: run.height, fps: run.output_fps };
   const upscale = output.width !== frame.width || output.height !== frame.height;
+  const ranges = rangesOfSegments(run.segments ?? []);
+  const weighted = ranges.length === run.segment_count ? weightedSegmentCount(ranges) : run.segment_count;
   const phases = estimateRenderPhases(run.segment_count, {
+    weightedSegments: weighted,
     rife: output.fps > BASE_FPS,
     upscale,
     frame,
@@ -103,7 +109,7 @@ export function runEstimate(run: RenderRun, recent: RecentRun | null): RunEstima
 export function blockersFor(state: StudioState, readiness: ReadinessState, busy: boolean): string[] {
   const out: string[] = [];
   if (busy) return ["Rendering · edits here apply to the next render"];
-  if (!state.imageArtifactId) out.push("Add a source frame");
+  if (!state.imageArtifactId) out.push("Add a source image to generate");
   if (!state.prompt.trim()) out.push("Write a prompt");
   if (readiness === "missing") out.push("Install the runtime");
   if (readiness === "installing") out.push("Runtime is installing");
@@ -117,7 +123,7 @@ export function runtimeWarning(readiness: ReadinessState, statusMessage: string 
   return null;
 }
 
-/** Resume-aware Generate: offer "Resume from segment k" while the monitored run stopped with work kept. */
+/** Resume-aware Generate: offer "Resume from 0:05" while the monitored run stopped with work kept. */
 export function resumeOffer(
   run: RenderRun | undefined,
   busy: boolean,
@@ -128,5 +134,15 @@ export function resumeOffer(
   if (busy || !run || action.kind !== "resume") return null;
   const blocked =
     readiness === "missing" ? "Install the runtime to resume" : readiness === "installing" ? "Runtime is installing" : null;
-  return { index: action.index, finalize: isFinalizeResume(action.index, run.segment_count), finished: run.completed_segments, pending: resumingIndex !== null, blocked };
+  const ranges = rangesOfSegments(run.segments);
+  const range = ranges[action.index]?.label ?? "";
+  return {
+    index: action.index,
+    finalize: isFinalizeResume(action.index, run.segment_count),
+    finished: run.completed_segments,
+    from: resumeClock(ranges.map((r) => r.seconds), action.index),
+    range,
+    pending: resumingIndex !== null,
+    blocked,
+  };
 }

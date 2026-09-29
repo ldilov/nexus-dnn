@@ -1,15 +1,5 @@
-import type { CSSProperties } from "react";
 import { INPUT_IMAGE_ACCEPTED_MIMES, INPUT_IMAGE_MAX_BYTES } from "../../api";
-import type { CoverCrop, FrameDims, ResolvedFrame } from "../domain";
-
-const VIEWFINDER_MAX_HEIGHT_PX = 440;
-const EMPTY_WELL_MAX_HEIGHT_PX = 240;
-
-export function viewfinderStyle(frame: FrameDims, empty: boolean): CSSProperties {
-  const maxHeight = empty ? EMPTY_WELL_MAX_HEIGHT_PX : VIEWFINDER_MAX_HEIGHT_PX;
-  const widthCap = Math.round((maxHeight * frame.width) / frame.height);
-  return { aspectRatio: `${frame.width} / ${frame.height}`, width: `min(100%, ${widthCap}px)` };
-}
+import type { CoverCrop, ResolvedFrame } from "../domain";
 
 export function validate(file: File): string | null {
   if (!INPUT_IMAGE_ACCEPTED_MIMES.includes(file.type)) return "Use a PNG, JPEG or WEBP image.";
@@ -29,12 +19,13 @@ export function pasteTargetsTextField(event: ClipboardEvent): boolean {
 
 export function cropNote(crop: CoverCrop, frame: ResolvedFrame): string {
   const where = crop.axis === "sides" ? "the sides" : "the top and bottom";
+  const shape = frame.aspect === "custom" ? "the custom shape" : frame.aspect;
   if (frame.auto) return `Trims ${crop.percent}% from ${where}. The viewfinder shows exactly what is kept.`;
-  return `Crops ${crop.percent}% from ${where} to fill ${frame.aspect}. Choose Match source to keep more of the image.`;
+  return `Crops ${crop.percent}% from ${where} to fill ${shape}. Choose Match source to keep more of the image.`;
 }
 
 export function placeholderTitle(uploading: boolean, dragging: boolean, artifactId: string | null): string {
   if (uploading) return "Uploading…";
   if (dragging) return "Drop to use as the first frame";
-  return artifactId ? "Image attached · click to replace" : "Add the first frame";
+  return artifactId ? "Image attached · click to replace" : "Add a source image";
 }

@@ -1,3 +1,4 @@
+import { DEFAULT_CUSTOM_RATIO } from "./frame";
 import { DEFAULT_CONTEXT_FRAMES, DEFAULT_CONTEXT_TILING, DEFAULT_JOIN_MODE } from "./join";
 import type { Ltx25Knobs, StudioState } from "./types";
 
@@ -21,6 +22,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   negativePrompt: "",
   durationSeconds: 10,
   aspect: "auto",
+  customRatio: DEFAULT_CUSTOM_RATIO,
   tier: "standard",
   seed: 42,
   seedMode: "keep",
@@ -29,6 +31,10 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   outputFps: 48,
   upscale: false,
   upscaleTarget: "1080p",
+  deliveredExact: false,
+  exactWidth: 1920,
+  exactHeight: 1080,
+  fitMode: "trim",
   seamMode: "cut",
   joinMode: DEFAULT_JOIN_MODE,
   extendContextFrames: DEFAULT_CONTEXT_FRAMES,

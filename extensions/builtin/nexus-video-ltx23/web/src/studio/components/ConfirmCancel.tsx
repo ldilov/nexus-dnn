@@ -6,7 +6,7 @@ import { Icon } from "./primitives";
 import { useNow } from "./useNow";
 
 interface ConfirmCancelProps {
-  completed: number;
+  keptClock: string | null;
   state: CancelState;
   onStop: () => void;
   onKeep: () => void;
@@ -15,14 +15,13 @@ interface ConfirmCancelProps {
 const STOPPING_TEXT = "Stopping… the current stage finishes first (up to ~1 min).";
 const STILL_STOPPING_TEXT = "Still stopping — the worker is finishing a long stage.";
 
-function keptText(done: number): string {
-  if (done === 0) return "No segment has finished yet, so nothing is kept.";
-  const kept = `${done} finished segment${done === 1 ? " is" : "s are"} kept`;
-  return `${kept} and you can resume from segment ${done + 1} later.`;
+function keptText(keptClock: string | null): string {
+  if (keptClock === null) return "Nothing has finished yet, so nothing is kept.";
+  return `Everything up to ${keptClock} is kept and you can resume from ${keptClock} later.`;
 }
 
 /** Second step of every cancel: says what survives, focuses the safe choice. */
-export function ConfirmCancel({ completed, state, onStop, onKeep }: ConfirmCancelProps): ReactElement {
+export function ConfirmCancel({ keptClock, state, onStop, onKeep }: ConfirmCancelProps): ReactElement {
   const keepRef = useRef<HTMLButtonElement | null>(null);
   const stopRef = useRef<HTMLButtonElement | null>(null);
   const prevRef = useRef(state);
@@ -39,7 +38,7 @@ export function ConfirmCancel({ completed, state, onStop, onKeep }: ConfirmCance
     <fieldset className={css.confirm} aria-busy={stopping}>
       <legend className={s.srOnly}>Confirm cancel</legend>
       <p className={css.confirmText}>
-        <strong>Stop this render now?</strong> {keptText(completed)}
+        <strong>Stop this render now?</strong> {keptText(keptClock)}
       </p>
       <output className={css.confirmText} aria-live="polite">
         {state.phase === "stopping" ? STOPPING_TEXT : null}

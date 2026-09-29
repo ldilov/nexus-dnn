@@ -300,6 +300,32 @@ impl CreateRenderRequest {
                 ));
             }
         }
+        self.validate_output_size()
+    }
+
+    fn validate_output_size(&self) -> Result<(), String> {
+        let a = &self.advanced;
+        let (w, h) = match (a.output_width, a.output_height) {
+            (None, None) => return Ok(()),
+            (Some(w), Some(h)) => (w, h),
+            _ => {
+                return Err(
+                    "advanced.output_width and advanced.output_height must be set together".into(),
+                )
+            }
+        };
+        for (name, v) in [("output_width", w), ("output_height", h)] {
+            if !(OUTPUT_SIDE_MIN..=OUTPUT_SIDE_MAX).contains(&v) || v % 2 != 0 {
+                return Err(format!(
+                    "advanced.{name} must be even in {OUTPUT_SIDE_MIN}..={OUTPUT_SIDE_MAX} (got {v})"
+                ));
+            }
+        }
+        if w.min(h) > OUTPUT_SHORT_SIDE_MAX {
+            return Err(format!(
+                "advanced.output_width/output_height short side must be <= {OUTPUT_SHORT_SIDE_MAX} (got {w}x{h})"
+            ));
+        }
         Ok(())
     }
 }
@@ -492,6 +518,25 @@ pub struct AdvancedSettings {
     /// default) or `width` (X1, lower VRAM). Ignored in `handoff` mode.
     #[serde(default)]
     pub extend_context_tiling: Option<ContextTiling>,
+    /// Delivered width; with `output_height`. Absent = native render size.
+    #[serde(default)]
+    pub output_width: Option<u32>,
+    #[serde(default)]
+    pub output_height: Option<u32>,
+    /// How the render is fitted to the delivered size (default `trim`).
+    #[serde(default)]
+    pub fit_mode: Option<FitMode>,
+}
+
+pub const OUTPUT_SIDE_MIN: u32 = 256;
+pub const OUTPUT_SIDE_MAX: u32 = 2560;
+pub const OUTPUT_SHORT_SIDE_MAX: u32 = 1440;
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FitMode {
+    Trim,
+    Pad,
 }
 
 pub const EXTEND_CONTEXT_MIN: u32 = 9;
@@ -783,6 +828,9 @@ pub struct RenderPlan {
     pub interpolation: InterpolationMethod,
     pub warnings: Vec<PlanWarning>,
     pub vram_risk: VramRisk,
+    /// Exact delivered frame count (LTX-2.5); absent on older stored plans.
+    #[serde(default)]
+    pub total_frames: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1321,6 +1369,63 @@ mod tests {
             assert_eq!(serde_json::to_value(k).unwrap(), json!(s));
             assert_eq!(serde_json::from_value::<JoinMode>(json!(s)).unwrap(), k);
         }
+    }
+
+    fn with_output(w: Option<u32>, h: Option<u32>) -> Result<(), String> {
+        let mut req = make_valid_request();
+        req.advanced.output_width = w;
+        req.advanced.output_height = h;
+        req.validate_field_bounds()
+    }
+
+    #[test]
+    fn output_size_accepts_native_and_valid_sizes() {
+        assert!(with_output(None, None).is_ok());
+        assert!(with_output(Some(1920), Some(1080)).is_ok());
+        assert!(with_output(Some(1080), Some(1920)).is_ok());
+        assert!(with_output(Some(2560), Some(1440)).is_ok());
+        assert!(with_output(Some(256), Some(256)).is_ok());
+    }
+
+    #[test]
+    fn output_size_rejects_bad_values_naming_the_field() {
+        for (w, h) in [
+            (3840, 2160),
+            (1921, 1080),
+            (255, 512),
+            (2562, 1080),
+            (2560, 1600),
+        ] {
+            let err = with_output(Some(w), Some(h)).unwrap_err();
+            assert!(err.contains("advanced.output_"), "{w}x{h}: {err}");
+            assert!(!err.contains("  "), "{w}x{h}: {err}");
+        }
+        let err = with_output(Some(1280), None).unwrap_err();
+        assert!(err.contains("together"), "{err}");
+    }
+
+    #[test]
+    fn fit_mode_wire_names_round_trip_and_default_absent() {
+        for (k, s) in [(FitMode::Trim, "trim"), (FitMode::Pad, "pad")] {
+            assert_eq!(serde_json::to_value(k).unwrap(), json!(s));
+            assert_eq!(serde_json::from_value::<FitMode>(json!(s)).unwrap(), k);
+        }
+        let a: AdvancedSettings = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(
+            (a.output_width, a.output_height, a.fit_mode),
+            (None, None, None)
+        );
+    }
+
+    #[test]
+    fn render_plan_without_total_frames_still_deserializes() {
+        let mut v = serde_json::to_value(
+            crate::planning::plan_render(&make_valid_request(), "rtx50-ltx25-nvfp4").unwrap(),
+        )
+        .unwrap();
+        v.as_object_mut().unwrap().remove("total_frames");
+        let plan: RenderPlan = serde_json::from_value(v).unwrap();
+        assert_eq!(plan.total_frames, None);
     }
 
     #[test]

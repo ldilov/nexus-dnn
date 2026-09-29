@@ -1,10 +1,11 @@
 import type { ReactElement } from "react";
 import type { RenderRun } from "../../api";
 import type { RunEstimate } from "../compose_model";
+import { rangesOfSegments } from "../domain/length";
 import * as s from "../studio.css";
 import { formatRemaining } from "./eta";
 import { Icon } from "./primitives";
-import { isFinalizeResume, isTerminal, readStep, remainingMs, resumeSegmentIndex, runPosition } from "./run_model";
+import { currentSegment, isFinalizeResume, isTerminal, readStep, remainingMs, resumeSegmentIndex } from "./run_model";
 import * as css from "./strip.css";
 import { useNow } from "./useNow";
 
@@ -15,13 +16,15 @@ interface RunStatusStripProps {
 }
 
 function stripText(run: RenderRun, now: number, estimate: RunEstimate): string {
+  const ranges = rangesOfSegments(run.segments);
   const resumeAt = resumeSegmentIndex(run);
-  if (resumeAt !== null && isFinalizeResume(resumeAt, run.segment_count)) return `${run.status} · all segments done · finish available`;
-  if (resumeAt !== null) return `${run.status} at segment ${resumeAt + 1}/${run.segment_count} · resumable`;
+  if (resumeAt !== null && isFinalizeResume(resumeAt, run.segment_count)) return `${run.status} · every range done · finish available`;
+  if (resumeAt !== null) return `${run.status} at ${ranges[resumeAt]?.label ?? ""} · resumable`;
   const step = readStep(run);
   const left = remainingMs(run, now, estimate.segmentMs, estimate.finishingMs);
+  const allRendered = run.segment_count > 0 && run.completed_segments >= run.segment_count;
   return [
-    `SEG ${runPosition(run)}/${run.segment_count}`,
+    allRendered ? "finishing" : ranges[currentSegment(run)?.index ?? run.completed_segments]?.label,
     step ? `step ${step.step}/${step.total}` : null,
     left !== null ? formatRemaining(left, now) : run.status.replace(/_/g, " "),
   ]

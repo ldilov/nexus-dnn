@@ -220,6 +220,23 @@ def _output_fps(raw_params: dict[str, Any], advanced: dict[str, Any], base_fps: 
     return base_fps
 
 
+def _positive_int(raw: Any) -> int | None:
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _delivered_size(advanced: dict[str, Any]) -> dict[str, Any]:
+    width = _positive_int(advanced.get("output_width"))
+    height = _positive_int(advanced.get("output_height"))
+    if width is None or height is None:
+        return {}
+    fit = "pad" if advanced.get("fit_mode") == "pad" else "trim"
+    return {"output_width": width, "output_height": height, "fit_mode": fit}
+
+
 def _resumed_from(raw_params: dict[str, Any]) -> int | None:
     raw = raw_params.get("resumed_from_segment")
     try:
@@ -415,6 +432,7 @@ async def _stitch_and_post(
         work_dir=layout.workdir / _STITCH_DIR,
         cancel_check=lambda: _raise_if_cancelled(rs),
         fallbacks=stitch_fallbacks,
+        keep_frames=_positive_int(_video(raw_params).get("total_frames")),
     )
     _raise_if_cancelled(rs)
     result = await run_stage(
@@ -432,6 +450,7 @@ async def _stitch_and_post(
         ),
         work_dir=layout.workdir / _POST_DIR,
         cancel_check=lambda: _raise_if_cancelled(rs),
+        **_delivered_size(advanced),
     )
     fallbacks = [*stitch_fallbacks, *result.fallbacks]
     if fallbacks:

@@ -51,11 +51,8 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
     <section className={css.shell} aria-labelledby={`${regionId}-h`}>
       <h2 className={s.headingReset} id={`${regionId}-h`}>
         <button type="button" className={css.head} aria-expanded={open} aria-controls={regionId} onClick={() => setOpen((v) => !v)}>
-          <span className={s.stepIndex} aria-hidden="true">
-            05
-          </span>
           <span className={css.headTitle}>Advanced</span>
-          <span className={s.chip} title={`Preset ${PROFILE_D_ID} (profile D)`}>
+          <span className={s.chip} title={`Preset ${PROFILE_D_ID}`}>
             <span className={s.dot[pristine ? "ok" : "idle"]} aria-hidden="true" />
             {pristine ? "Recommended recipe" : "Custom"}
           </span>
@@ -64,7 +61,7 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
       </h2>
       <div id={regionId} className={css.body} hidden={!open}>
         <p className={s.hint}>
-          The recommended recipe (profile D, preset <span className={s.mono}>{PROFILE_D_ID}</span>) is validated for
+          The recommended recipe (preset <span className={s.mono}>{PROFILE_D_ID}</span>) is validated for
           smooth long shots on RTX 50. Changing these knobs can cause drift or visible seams.
         </p>
         <div className={s.field}>
@@ -86,9 +83,9 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
         </div>
         <div className={css.pair}>
           <div className={s.field}>
-            <span className={s.label}>Segment seam</span>
+            <span className={s.label}>Range seam</span>
             <Segmented
-              label="Segment seam"
+              label="Range seam"
               options={SEAMS}
               value={effectiveSeamMode(value)}
               disabled={extend}
@@ -96,13 +93,13 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
             />
             {extend ? (
               <p className={s.hint}>
-                Extend joins always cut: the next segment already continues the motion. RIFE bridge applies to Last frame joins.
+                Best and Balanced joins always cut: the next range already continues the motion. RIFE bridge applies to Fast joins.
               </p>
             ) : null}
           </div>
           <Toggle
             label="Color lock"
-            description="Match each segment's color to the first frame."
+            description="Match each range's color to the first frame."
             checked={value.colorLock}
             onChange={(colorLock) => onChange({ colorLock })}
           />
@@ -119,10 +116,10 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
         </div>
         <div className={css.knobs}>
           {extend ? (
-            <KnobSlider label="Extend context frames" hint="Frames of the previous segment each join continues from. More context = steadier look, slower." value={value.extendContextFrames} min={MIN_CONTEXT_FRAMES} max={MAX_CONTEXT_FRAMES} step={CONTEXT_FRAMES_STEP} profileValue={DEFAULT_STUDIO_STATE.extendContextFrames} onChange={(extendContextFrames) => onChange({ extendContextFrames })} />
+            <KnobSlider label="Context frames" hint="Frames of the previous range each join continues from. More context = steadier look, slower." value={value.extendContextFrames} min={MIN_CONTEXT_FRAMES} max={MAX_CONTEXT_FRAMES} step={CONTEXT_FRAMES_STEP} profileValue={DEFAULT_STUDIO_STATE.extendContextFrames} onChange={(extendContextFrames) => onChange({ extendContextFrames })} />
           ) : null}
           <KnobSlider label="Keyframe strength" hint="How firmly frame 0 holds the seed image. Lower lets the start drift." value={value.knobs.keyframeStrength} min={0} max={1} step={0.05} profileValue={PROFILE_D_KNOBS.keyframeStrength} format={two} onChange={(v) => knob("keyframeStrength", v)} />
-          <KnobSlider label="Reference strength" hint="Extra pull toward the seed image across the clip. Higher = steadier look, less motion." value={value.knobs.referenceStrength} min={0} max={1} step={0.05} profileValue={PROFILE_D_KNOBS.referenceStrength} format={two} onChange={(v) => knob("referenceStrength", v)} />
+          <KnobSlider label="Reference strength" hint="Extra pull toward the seed image across the video. Higher = steadier look, less motion." value={value.knobs.referenceStrength} min={0} max={1} step={0.05} profileValue={PROFILE_D_KNOBS.referenceStrength} format={two} onChange={(v) => knob("referenceStrength", v)} />
           <KnobSlider label="Still span frames" hint="Leading frames conditioned toward a still. Higher = slower take-off." value={value.knobs.stillSpanFrames} min={0} max={16} step={1} profileValue={PROFILE_D_KNOBS.stillSpanFrames} onChange={(v) => knob("stillSpanFrames", v)} />
           <KnobSlider label="Eta" hint="Fresh noise per ancestral step. Higher = livelier motion, more drift." value={value.knobs.eta} min={0} max={2} step={0.05} profileValue={PROFILE_D_KNOBS.eta} format={two} onChange={(v) => knob("eta", v)} />
           <KnobSlider label="Noise scale" hint="Size of that injected noise. Above 1 adds grain and drift." value={value.knobs.sNoise} min={0} max={2} step={0.05} profileValue={PROFILE_D_KNOBS.sNoise} format={two} onChange={(v) => knob("sNoise", v)} />
@@ -130,7 +127,7 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
           <KnobSlider label="GPU blocks · refine pass" hint="Fewer = less VRAM in the 1536×896 pass, slightly slower. -1 = same as above." value={value.knobs.keepResidentBlocksStage2} min={-1} max={48} step={1} profileValue={PROFILE_D_KNOBS.keepResidentBlocksStage2} format={blocks} onChange={(v) => knob("keepResidentBlocksStage2", v)} />
         </div>
         <div className={css.foot}>
-          <p className={s.hint}>Reset restores every setting in this panel, and the X1t join recipe. Seed lives under Length and seed.</p>
+          <p className={s.hint}>Reset restores every setting in this panel, and the Best recipe. Seed lives under Length and seed.</p>
           <button type="button" className={s.button.ghost} aria-disabled={pristine} onClick={pristine ? undefined : () => onChange(RECIPE_RESET)}>
             <Icon name="restart_alt" />
             Reset to recommended

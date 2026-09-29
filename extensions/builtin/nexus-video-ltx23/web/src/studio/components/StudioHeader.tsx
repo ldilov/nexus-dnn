@@ -23,7 +23,7 @@ export function StudioHeader({ readiness, joinMode, contextFrames, viewSwitch }:
           LTX-2.5 Long I2V <span className={h.titleAccent}>Studio</span>
         </h1>
         <p className={h.lede}>
-          One source frame, one direction, chained into a single shot: {SEGMENT_SECONDS} s segments, each{" "}
+          One source image, one direction, chained into a single shot in {SEGMENT_SECONDS} s ranges, each{" "}
           {joinCarryPhrase(joinMode, contextFrames)}, rendered with the recommended LTX-2.5 recipe tuned for
           smooth long shots.
         </p>

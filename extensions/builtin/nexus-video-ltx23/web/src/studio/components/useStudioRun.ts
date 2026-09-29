@@ -115,7 +115,7 @@ export function useStudioRun(): StudioRun {
       } catch (e) {
         const finalize = segmentCount !== undefined && isFinalizeResume(index, segmentCount);
         if (finalize && errorText(e).startsWith("409")) setError(FINALIZE_EXPIRED);
-        else setError(`${finalize ? "Finish" : `Resume from segment ${index + 1}`} failed: ${errorText(e)}`);
+        else setError(`${finalize ? "Finish" : "Resume"} failed: ${errorText(e)}`);
         resumeLock.current = false;
         setResumingIndex(null);
       }

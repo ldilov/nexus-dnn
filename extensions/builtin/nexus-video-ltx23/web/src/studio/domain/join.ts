@@ -29,6 +29,31 @@ export function recipeOf(s: Pick<StudioState, "joinMode" | "extendContextTiling"
   return s.extendContextTiling === RECIPES.x1.extendContextTiling ? "x1" : "x1t";
 }
 
+export interface RecipeCopy {
+  label: string;
+  gloss: string;
+  hint?: string;
+}
+
+/** User-facing recipe text; codenames never appear here. */
+export const RECIPE_COPY: Record<RecipeId, RecipeCopy> = {
+  x1t: {
+    label: "Best (default)",
+    gloss: "Invisible seams and steady colour. Carries camera momentum from range to range.",
+    hint: "Needs the most VRAM while encoding; close other GPU apps first.",
+  },
+  x1: {
+    label: "Balanced (less VRAM)",
+    gloss: "The same seamless join with a lower VRAM peak.",
+  },
+  handoff: {
+    label: "Fast (may drift)",
+    gloss: "Each range restarts from the last frame of the one before. Brightness and colour may drift.",
+  },
+};
+
+export const RECIPE_ORDER: readonly RecipeId[] = ["x1t", "x1", "handoff"];
+
 /** State fields a recipe sets. */
 export function recipePatch(id: RecipeId): Pick<StudioState, "joinMode" | "extendContextTiling"> {
   const { joinMode, extendContextTiling } = RECIPES[id];
@@ -47,12 +72,12 @@ export function snapContextFrames(v: unknown, fallback = DEFAULT_CONTEXT_FRAMES)
   return Math.round((clamped - 1) / CONTEXT_FRAMES_STEP) * CONTEXT_FRAMES_STEP + 1;
 }
 
-/** How each segment picks up from the previous one, phrased for user-facing copy. */
+/** How each range picks up from the previous one, phrased for user-facing copy. */
 export function joinCarryPhrase(mode: JoinMode, contextFrames: number): string {
-  if (mode === "handoff") return "starting from the previous segment's last frame";
+  if (mode === "handoff") return "starting from the last frame of the previous range";
   const seconds = contextFrames / BASE_FPS;
   const label = seconds >= 1 ? String(Math.round(seconds)) : seconds.toFixed(1);
-  return `continuing from the last ~${label} s of the previous segment`;
+  return `continuing from the last ~${label} s of the previous range`;
 }
 
 /** Extend joins inside the latent, so it always cuts; the stored seam choice applies to handoff only. */

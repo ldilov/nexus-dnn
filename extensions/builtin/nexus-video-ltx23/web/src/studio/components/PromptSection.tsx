@@ -1,4 +1,5 @@
 import { type ReactElement, useId } from "react";
+import type { SegmentRange } from "../domain/length";
 import type { SegmentOverride } from "../domain/types";
 import * as s from "../studio.css";
 import { Section } from "./primitives";
@@ -9,6 +10,7 @@ interface PromptSectionProps {
   prompt: string;
   overrides: SegmentOverride[];
   segmentCount: number;
+  ranges?: readonly SegmentRange[] | undefined;
   onPrompt: (next: string) => void;
   onOverrides: (next: SegmentOverride[]) => void;
   onSubmitShortcut: () => void;
@@ -18,6 +20,7 @@ export function PromptSection({
   prompt,
   overrides,
   segmentCount,
+  ranges,
   onPrompt,
   onOverrides,
   onSubmitShortcut,
@@ -46,7 +49,7 @@ export function PromptSection({
         />
         <div className={css.promptFoot}>
           <p className={s.hint} id={hintId}>
-            Drives every segment unless a segment below sets its own action.
+            Drives the whole video unless a time range below sets its own prompt.
           </p>
           <kbd className={css.kbd}>Ctrl ↵ generate</kbd>
         </div>
@@ -54,6 +57,7 @@ export function PromptSection({
       <SegmentOverrides
         overrides={overrides}
         segmentCount={segmentCount}
+        ranges={ranges}
         fallbackPrompt={prompt}
         onChange={onOverrides}
       />

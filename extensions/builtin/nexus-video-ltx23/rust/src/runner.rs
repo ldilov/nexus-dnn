@@ -1635,6 +1635,10 @@ fn build_render_params(
         "runtime_profile": plan.runtime_profile.clone(),
     });
 
+    if let Some(total) = plan.total_frames {
+        payload["video"]["total_frames"] = Value::from(total);
+    }
+
     if let Some(id) = input_image_artifact_id {
         if let Some(path) = resolve_input_image_path(inputs_dir, id) {
             if let Some(obj) = payload.as_object_mut() {
@@ -1898,6 +1902,12 @@ fn insert_ltx25_keys(block: &mut Value, a: &AdvancedSettings) {
         a.seam_mode.and_then(|v| serde_json::to_value(v).ok()),
     );
     put("color_lock", a.color_lock.map(Value::from));
+    put("output_width", a.output_width.map(Value::from));
+    put("output_height", a.output_height.map(Value::from));
+    put(
+        "fit_mode",
+        a.fit_mode.and_then(|v| serde_json::to_value(v).ok()),
+    );
     put(
         "join_mode",
         a.join_mode.and_then(|v| serde_json::to_value(v).ok()),
@@ -2217,6 +2227,7 @@ mod tests {
             interpolation: InterpolationMethod::Rife2x,
             warnings: vec![],
             vram_risk: VramRisk::Safe,
+            total_frames: None,
         }
     }
 
@@ -2255,6 +2266,57 @@ mod tests {
         assert_eq!(segments[0]["index"].as_u64().unwrap(), 2);
         assert_eq!(segments[1]["index"].as_u64().unwrap(), 3);
         assert_eq!(segments[2]["index"].as_u64().unwrap(), 4);
+    }
+
+    fn params_for(plan: &RenderPlan, offset: u32) -> Value {
+        build_render_params_offset(
+            "run-x",
+            plan,
+            "p",
+            None,
+            None,
+            None,
+            &AdvancedSettings::default(),
+            &PathBuf::from("/runs/run-x/work"),
+            &test_inputs_dir(),
+            None,
+            offset,
+            None,
+        )
+    }
+
+    #[test]
+    fn params_video_carries_total_frames_including_on_resume() {
+        let mut plan = sample_plan(3);
+        plan.total_frames = Some(288);
+        assert_eq!(params_for(&plan, 0)["video"]["total_frames"], 288);
+        assert_eq!(params_for(&plan, 1)["video"]["total_frames"], 288);
+    }
+
+    #[test]
+    fn params_video_omits_total_frames_for_old_plans() {
+        let plan = sample_plan(3);
+        assert!(params_for(&plan, 0)["video"].get("total_frames").is_none());
+    }
+
+    #[test]
+    fn build_advanced_block_forwards_output_size_and_fit_mode() {
+        let advanced = AdvancedSettings {
+            output_width: Some(1280),
+            output_height: Some(720),
+            fit_mode: Some(crate::schemas::FitMode::Pad),
+            ..AdvancedSettings::default()
+        };
+        let block = build_advanced_block(&advanced, "nexus.video.ltx23.rtx50-ltx25-nvfp4");
+        assert_eq!(block["output_width"], 1280);
+        assert_eq!(block["output_height"], 720);
+        assert_eq!(block["fit_mode"], "pad");
+        let native = build_advanced_block(
+            &AdvancedSettings::default(),
+            "nexus.video.ltx23.rtx50-ltx25-nvfp4",
+        );
+        assert!(native.get("output_width").is_none());
+        assert!(native.get("fit_mode").is_none());
     }
 
     #[test]
@@ -3496,6 +3558,7 @@ mod tests {
                 interpolation: InterpolationMethod::Rife2x,
                 warnings: vec![],
                 vram_risk: VramRisk::Safe,
+                total_frames: None,
             }
         }
 

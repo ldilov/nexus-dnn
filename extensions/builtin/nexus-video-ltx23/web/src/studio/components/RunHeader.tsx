@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 import type { RenderRun } from "../../api";
+import { formatSeconds } from "../domain/length";
 import * as css from "./monitor.css";
 import { Icon } from "./primitives";
 import type { RecentRun } from "./recent_runs";
@@ -31,7 +32,7 @@ export function RunHeader({ run, recent, onReuseSeed, onLoadSettings }: RunHeade
           {prompt || "Prompt not recorded for this run"}
         </p>
         <span className={css.headerMeta}>
-          <span>{`${seconds.toFixed(1)} s`}</span>
+          <span>{formatSeconds(seconds)}</span>
           <span>{`${frame.width}×${frame.height}`}</span>
           {seed !== null ? <span>{`seed ${seed}`}</span> : null}
           {seed !== null && onReuseSeed ? (

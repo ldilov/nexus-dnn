@@ -58,7 +58,16 @@ export const layout = style({
   "@media": { [wide]: { gridTemplateColumns: "minmax(0, 1.2fr) minmax(360px, 0.8fr)" } },
 });
 
-export const composeColumn = style({ display: "flex", flexDirection: "column", gap: d[4], minWidth: 0 });
+const barClearance = "calc(var(--generate-bar-h, 0px) + env(safe-area-inset-bottom, 0px))";
+
+export const composeColumn = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: d[4],
+  minWidth: 0,
+  paddingBottom: barClearance,
+  scrollPaddingBottom: barClearance,
+});
 
 export const runColumn = style({
   minWidth: 0,
@@ -145,6 +154,7 @@ export const input = style({
   fontFamily: "inherit",
   fontSize: "14px",
   boxShadow: `inset 0 0 0 1px ${c.hairline}`,
+  "@media": { [narrow]: { minHeight: "44px", fontSize: "16px" } },
   selectors: {
     "&:hover": { boxShadow: `inset 0 0 0 1px ${c.outline}` },
     "&:focus-visible": { boxShadow: `inset 0 0 0 1px ${c.accent}, 0 0 0 3px ${c.accentGlow}` },
@@ -173,6 +183,7 @@ const buttonBase = style({
   cursor: "pointer",
   textDecoration: "none",
   whiteSpace: "nowrap",
+  "@media": { [narrow]: { minHeight: "44px" } },
   selectors: {
     "&:focus-visible": { boxShadow: shadow.focus },
     "&:disabled, &[aria-disabled='true']": { opacity: 0.45, cursor: "not-allowed" },
@@ -209,6 +220,7 @@ export const button = styleVariants({
     buttonBase,
     {
       width: "var(--control-md, 32px)",
+      "@media": { [narrow]: { width: "44px" } },
       padding: 0,
       background: "transparent",
       color: c.textMuted,
@@ -246,12 +258,14 @@ export const segmented = style({
   padding: "3px",
   background: c.floor,
   borderRadius: r.card,
+  "@media": { [narrow]: { gap: "4px" } },
 });
 
 export const segment = style({
   ...focusable,
   minHeight: "30px",
   minWidth: "44px",
+  "@media": { [narrow]: { minHeight: "44px" } },
   padding: `0 ${d[3]}`,
   border: "none",
   borderRadius: r.control,

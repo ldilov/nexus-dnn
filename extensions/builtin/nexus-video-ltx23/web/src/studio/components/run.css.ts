@@ -57,7 +57,7 @@ export const counterValue = style({
   fontVariantNumeric: "tabular-nums",
 });
 
-export const counterTotal = style({ color: c.textMuted, fontWeight: 400 });
+export const counterRange = style({ fontFamily: font.mono, fontSize: "clamp(26px, 1rem + 2vw, 40px)", letterSpacing: "-0.02em" });
 
 export const detail = style({ margin: 0, fontSize: "12px", color: c.textSoft });
 
@@ -92,14 +92,13 @@ export const reel = style({
 
 export const reelRow = style({
   display: "grid",
-  gridTemplateColumns: "auto auto auto 1fr auto auto",
+  gridTemplateColumns: "auto auto auto 1fr auto",
   alignItems: "center",
   gap: d[3],
   minHeight: "44px",
   padding: `${d[1]} ${d[3]}`,
   background: c.base,
   fontSize: "12.5px",
-  "@media": { "(max-width: 420px)": { gridTemplateColumns: "auto auto auto 1fr auto" } },
 });
 
 const thumbBox = style({
@@ -124,12 +123,6 @@ export const reelTone = styleVariants({
 });
 
 export const reelIndex = style({ fontSize: "11.5px", color: c.text });
-
-export const reelTime = style({
-  fontSize: "11px",
-  color: c.textMuted,
-  "@media": { "(max-width: 420px)": { display: "none" } },
-});
 
 export const reelStatus = style({ justifySelf: "end", fontSize: "12px", color: c.textSoft });
 

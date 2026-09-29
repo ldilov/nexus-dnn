@@ -28,6 +28,8 @@ export interface MinutesRange {
 export type PostToggle = "rife" | "upscale";
 
 export interface RenderEtaOptions {
+  /** Frame-weighted part count for per-part costs (a short final part counts fractionally); joins use the real count. */
+  weightedSegments?: number;
   rife: boolean;
   upscale: boolean;
   frame?: FrameDims | null;
@@ -48,10 +50,134 @@ export function clampDuration(durationS: number): number {
   return Math.min(MAX_DURATION_S, Math.max(MIN_DURATION_S, finite));
 }
 
-export function deriveSegments(durationS: number): SegmentPlan {
-  const segmentCount = Math.ceil(clampDuration(durationS) / SEGMENT_SECONDS);
-  const totalFrames = segmentCount * FRAMES_PER_SEGMENT;
-  return { segmentCount, totalFrames, actualSeconds: totalFrames / BASE_FPS };
+const CLOCK_SECONDS = 60;
+
+function clock(totalSeconds: number): string {
+  const whole = Math.max(0, Math.round(totalSeconds));
+  return `${Math.floor(whole / CLOCK_SECONDS)}:${String(whole % CLOCK_SECONDS).padStart(2, "0")}`;
+}
+
+/** "0:05–0:10" with an en dash. */
+export function formatRange(startS: number, endS: number): string {
+  return `${clock(startS)}–${clock(endS)}`;
+}
+
+/** Frame count of one part: the next 8n+1 that covers `seconds` at the base fps (5 s is 121, 2 s is 49). */
+export function partFrames(seconds: number): number {
+  const wanted = Math.max(1, Math.round(seconds * BASE_FPS));
+  return 8 * Math.ceil((wanted - 1) / 8) + 1;
+}
+
+export interface SegmentRange {
+  index: number;
+  startS: number;
+  endS: number;
+  seconds: number;
+  frames: number;
+  label: string;
+  startLabel: string;
+  ariaLabel: string;
+}
+
+export interface LengthPlan extends SegmentPlan {
+  ranges: SegmentRange[];
+  weightedSegments: number;
+}
+
+export function rangesFromDurations(durations: readonly number[]): SegmentRange[] {
+  let start = 0;
+  return durations.map((seconds, index) => {
+    const range: SegmentRange = {
+      index,
+      startS: start,
+      endS: start + seconds,
+      seconds,
+      frames: partFrames(seconds),
+      label: formatRange(start, start + seconds),
+      startLabel: clock(start),
+      ariaLabel: `${Math.round(start)} to ${Math.round(start + seconds)} seconds`,
+    };
+    start += seconds;
+    return range;
+  });
+}
+
+export interface TimedSegment {
+  index: number;
+  duration_seconds: number;
+}
+
+/** Ranges of a stored run, ordered by segment index. */
+export function rangesOfSegments(segments: readonly TimedSegment[]): SegmentRange[] {
+  return rangesFromDurations([...segments].sort((a, b) => a.index - b.index).map((seg) => seg.duration_seconds));
+}
+
+/** Weighted part count: each part's frames over a full part's, so a 2 s remainder counts as about 0.4. */
+export function weightedSegmentCount(ranges: readonly Pick<SegmentRange, "frames">[]): number {
+  return ranges.reduce((sum, r) => sum + r.frames, 0) / FRAMES_PER_SEGMENT;
+}
+
+/** Clock time reached by `completed` finished ranges; a fully finished run reads its total length. */
+export function finishedClock(completed: number, segmentCount: number, totalSeconds = 0): string {
+  const done = completed >= segmentCount && totalSeconds > 0 ? totalSeconds : completed * SEGMENT_SECONDS;
+  return clock(done);
+}
+
+/** Clock time a resume at `index` starts from, e.g. "0:05". */
+export function resumeClock(durations: readonly number[], index: number): string {
+  return clock(durations.slice(0, Math.max(0, index)).reduce((a, b) => a + b, 0));
+}
+
+/** "10 s" for whole seconds, one decimal otherwise. */
+export function formatSeconds(seconds: number): string {
+  return Number.isInteger(seconds) ? `${seconds} s` : `${seconds.toFixed(1)} s`;
+}
+
+export const RANGE_LABEL_LIMIT = 4;
+
+/** Up to four ranges shown whole; beyond that only the first and last, with the hidden count. */
+export function collapseRanges(
+  ranges: readonly SegmentRange[],
+  limit = RANGE_LABEL_LIMIT,
+): { visible: SegmentRange[]; hidden: number } {
+  if (ranges.length <= limit) return { visible: [...ranges], hidden: 0 };
+  const first = ranges[0];
+  const last = ranges[ranges.length - 1];
+  return { visible: first && last ? [first, last] : [], hidden: ranges.length - 2 };
+}
+
+export interface LengthEdit {
+  value: number;
+  note: string | null;
+}
+
+/** Commit a typed length: whole seconds, clamped to the allowed span with a stated reason. */
+export function parseLengthInput(draft: string, current: number): LengthEdit {
+  const text = draft.trim();
+  const typed = Number(text);
+  if (text === "" || !Number.isFinite(typed)) {
+    return { value: current, note: `Enter whole seconds, ${MIN_DURATION_S}–${MAX_DURATION_S}.` };
+  }
+  const whole = Math.round(typed);
+  if (whole < MIN_DURATION_S) return { value: MIN_DURATION_S, note: `Shortest length is ${MIN_DURATION_S} s.` };
+  if (whole > MAX_DURATION_S) return { value: MAX_DURATION_S, note: `Longest length is ${MAX_DURATION_S} s.` };
+  return { value: whole, note: null };
+}
+
+/** Whole seconds, parts of at most 5 s (a shorter final remainder), delivered length equal to the request. */
+export function deriveSegments(durationS: number): LengthPlan {
+  const seconds = Math.round(clampDuration(durationS));
+  const full = Math.floor(seconds / SEGMENT_SECONDS);
+  const rest = seconds - full * SEGMENT_SECONDS;
+  const durations = [...Array.from({ length: full }, () => SEGMENT_SECONDS), ...(rest > 0 ? [rest] : [])];
+  const ranges = rangesFromDurations(durations);
+  return {
+    segmentCount: ranges.length,
+    totalFrames: seconds * BASE_FPS,
+    actualSeconds: seconds,
+    ranges,
+    weightedSegments: weightedSegmentCount(ranges),
+  };
 }
 
 /** Pixel area relative to the Standard 16:9 frame the timings were measured on; 1 when unknown. */
@@ -101,14 +227,15 @@ function scaled(raw: MinutesRange, n: number, once: MinutesRange = { low: 0, hig
 /** Wall-clock phases for a chain; the model load and one-time encode/stitch do not scale with pixels. */
 export function estimateRenderPhases(segmentCount: number, opts: RenderEtaOptions): RenderPhases {
   const n = Math.max(0, segmentCount);
+  const w = n > 0 ? Math.max(0, opts.weightedSegments ?? n) : 0;
   const k = frameAreaScale(opts.frame);
   const seg = segmentRaw(k);
   const fin = finishingRaw(opts, k);
   const once = plus(ONCE_PER_RUN, extendSurcharge(seg, n, opts.joinMode));
   return {
-    segments: scaled(seg, n, once),
-    finishing: scaled(fin, n),
-    total: scaled(plus(seg, fin), n, once),
+    segments: scaled(seg, w, once),
+    finishing: scaled(fin, w),
+    total: scaled(plus(seg, fin), w, once),
   };
 }
 
@@ -129,9 +256,10 @@ export function toggleCostMinutes(
   opts: Omit<RenderEtaOptions, "rife" | "upscale"> & { rife?: boolean; upscale?: boolean } = {},
 ): MinutesRange {
   const n = Math.max(0, segmentCount);
+  const w = n > 0 ? Math.max(0, opts.weightedSegments ?? n) : 0;
   const k = frameAreaScale(opts.frame);
   const base = { ...opts, rife: opts.rife ?? false, upscale: opts.upscale ?? false };
   const on = finishingRaw({ ...base, [toggle]: true }, k);
   const off = finishingRaw({ ...base, [toggle]: false }, k);
-  return scaled({ low: on.low - off.low, high: on.high - off.high }, n);
+  return scaled({ low: on.low - off.low, high: on.high - off.high }, w);
 }

@@ -47,13 +47,13 @@ describe("summaryToRow", () => {
   it("marks a stopped run with finished work as resumable and prefers the local thumbnail", () => {
     const row = summaryToRow(summary(), local);
     expect(row).toMatchObject({ resumable: true, live: false, legacy: false, thumb: local.thumb, prompt: "candle" });
-    expect(historyStatusText(row)).toBe("failed at 3/12 · resumable");
+    expect(historyStatusText(row)).toBe("failed at 0:15 · resumable");
   });
   it("falls back to the served input image and flags legacy runs view only", () => {
     const row = summaryToRow(summary({ runtime_profile: "rtx50-nvfp4", status: "completed" }), undefined);
     expect(row.thumb).toContain("/input-images/ltx23-input-9");
     expect(row.legacy).toBe(true);
-    expect(historyStatusText(row)).toBe("completed · 3/12 · view only");
+    expect(historyStatusText(row)).toBe("completed · 0:15 · view only");
   });
   it("classifies the host-stored full id and the short id as LTX-2.5, other profiles as legacy", () => {
     expect(summaryToRow(summary({ runtime_profile: "rtx50-ltx25-nvfp4" }), undefined).legacy).toBe(false);

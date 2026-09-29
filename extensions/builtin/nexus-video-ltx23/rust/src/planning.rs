@@ -32,9 +32,14 @@ pub fn ltx_frame_count(seconds: f32, fps: u32) -> u32 {
     if seconds <= 0.0 || fps == 0 {
         return 1;
     }
-    let raw = (seconds * fps as f32).ceil() as i64;
-    let q = ((raw - 1).max(0) as f32 / 8.0).ceil() as i64;
+    let raw = f64::from(seconds).mul_add(f64::from(fps), -1e-6).ceil() as i64;
+    let q = ((raw - 1).max(0) as f64 / 8.0).ceil() as i64;
     (8 * q + 1).max(1) as u32
+}
+
+#[must_use]
+pub fn ltx25_total_frames(seconds: f32, fps: u32) -> u32 {
+    (f64::from(seconds) * f64::from(fps)).round() as u32
 }
 
 #[must_use]
@@ -302,9 +307,14 @@ pub fn plan_render(req: &CreateRenderRequest, runtime_profile: &str) -> Result<R
     for i in 0..segment_count_val {
         let start = if i == 0 { 0.0 } else { i as f32 * stride };
         let duration = if i + 1 == segment_count_val {
-            // Last segment runs to the end of the requested duration; stretch
-            // its nominal length so cumulative coverage >= duration.
-            (req.duration_seconds - start).max(segment_seconds)
+            // Last part runs to the end: LTX-2.5 keeps the short remainder;
+            // other profiles stretch it to a full segment (coverage >= duration).
+            let remainder = req.duration_seconds - start;
+            if is_ltx25 {
+                remainder.min(segment_seconds)
+            } else {
+                remainder.max(segment_seconds)
+            }
         } else {
             segment_seconds
         };
@@ -388,6 +398,7 @@ pub fn plan_render(req: &CreateRenderRequest, runtime_profile: &str) -> Result<R
         interpolation,
         warnings,
         vram_risk: risk,
+        total_frames: is_ltx25.then(|| ltx25_total_frames(req.duration_seconds, base_fps)),
     })
 }
 
@@ -781,10 +792,39 @@ mod tests {
     }
 
     #[test]
-    fn ltx25_twelve_seconds_last_segment_stretches_to_at_least_segment_length() {
+    fn ltx25_twelve_seconds_is_5_5_2_with_a_short_final_part() {
         let plan = plan_render(&mk_plain(12.0, Some(1)), LTX25).unwrap();
         assert_eq!(plan.segment_count, 3);
-        assert!(plan.segments.iter().all(|s| s.frame_count == 121));
+        let frames: Vec<u32> = plan.segments.iter().map(|s| s.frame_count).collect();
+        assert_eq!(frames, [121, 121, 49]);
+        let secs: Vec<f32> = plan.segments.iter().map(|s| s.duration_seconds).collect();
+        assert_eq!(secs, [5.0, 5.0, 2.0]);
+        assert_eq!(plan.total_frames, Some(288));
+    }
+
+    #[test]
+    fn ltx25_ten_and_five_seconds_total_frames_are_exact() {
+        let ten = plan_render(&mk_plain(10.0, Some(1)), LTX25).unwrap();
+        assert_eq!(ten.total_frames, Some(240));
+        let five = plan_render(&mk_plain(5.0, Some(1)), LTX25).unwrap();
+        assert_eq!((five.segment_count, five.total_frames), (1, Some(120)));
+        assert_eq!(five.segments[0].frame_count, 121);
+    }
+
+    #[test]
+    fn ltx25_final_part_frames_are_next_8n_plus_1() {
+        for (secs, frames) in [(6.0, 25), (7.0, 49), (8.0, 73), (9.0, 97)] {
+            let plan = plan_render(&mk_plain(secs, Some(1)), LTX25).unwrap();
+            assert_eq!(plan.segments[1].frame_count, frames, "{secs}s");
+        }
+    }
+
+    #[test]
+    fn non_ltx25_has_no_total_frames_and_keeps_stretched_last_part() {
+        let plan = plan_render(&mk_plain(5.0, Some(1)), "rtx50-nvfp4").unwrap();
+        assert_eq!(plan.total_frames, None);
+        let last = plan.segments.last().unwrap();
+        assert!(last.duration_seconds >= 4.0);
     }
 
     #[test]

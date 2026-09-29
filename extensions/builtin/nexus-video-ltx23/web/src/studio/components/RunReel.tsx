@@ -1,7 +1,7 @@
 import { type ReactElement, type RefObject, useEffect, useRef, useState } from "react";
 import type { RenderRunSegment } from "../../api";
+import { rangesOfSegments } from "../domain/length";
 import * as s from "../studio.css";
-import { formatClock } from "./format";
 import { Icon } from "./primitives";
 import * as css from "./run.css";
 import { segmentTone, tailThumbUrl } from "./run_model";
@@ -51,13 +51,11 @@ function TailThumb({ url, label }: { url: string; label: string }): ReactElement
 export function RunReel({ segments, resumeIndex, resumingIndex, focusIndex, onResume }: RunReelProps): ReactElement {
   const listRef = useRef<HTMLOListElement | null>(null);
   useReelFocus(listRef, focusIndex);
-  const rows = segments.map((seg, i) => ({
-    seg,
-    start: segments.slice(0, i).reduce((sum, prev) => sum + prev.duration_seconds, 0),
-  }));
+  const ranges = rangesOfSegments(segments);
   return (
-    <ol ref={listRef} className={css.reel} aria-label="Segments">
-      {rows.map(({ seg, start }) => {
+    <ol ref={listRef} className={css.reel} aria-label="Time ranges">
+      {segments.map((seg) => {
+        const range = ranges[seg.index];
         const tone = segmentTone(seg.status);
         const resumable = seg.index === resumeIndex;
         const thumb = tailThumbUrl(seg);
@@ -65,13 +63,12 @@ export function RunReel({ segments, resumeIndex, resumingIndex, focusIndex, onRe
           <li key={seg.index} data-seg={seg.index} className={`${css.reelRow} ${css.reelTone[tone]}`}>
             <span className={s.dot[tone]} aria-hidden="true" />
             {thumb ? (
-              <TailThumb key={thumb} url={thumb} label={`Last frame of segment ${seg.index + 1}`} />
+              <TailThumb key={thumb} url={thumb} label={`Last frame of ${range?.label ?? "this range"}`} />
             ) : (
               <span className={css.reelThumbEmpty} aria-hidden="true" />
             )}
-            <span className={`${s.mono} ${css.reelIndex}`}>SEG {String(seg.index + 1).padStart(2, "0")}</span>
-            <span className={`${s.mono} ${css.reelTime}`}>
-              {formatClock(start)}–{formatClock(start + seg.duration_seconds)}
+            <span className={`${s.mono} ${css.reelIndex}`} aria-label={range?.ariaLabel}>
+              {range?.label}
             </span>
             <span className={css.reelStatus}>{seg.status.replace(/_/g, " ")}</span>
             {resumable ? (
@@ -83,7 +80,7 @@ export function RunReel({ segments, resumeIndex, resumingIndex, focusIndex, onRe
                 onClick={resumingIndex !== null ? undefined : () => onResume(seg.index)}
               >
                 <Icon name="play_arrow" />
-                {resumingIndex === seg.index ? "Resuming…" : `Resume from ${seg.index + 1}`}
+                {resumingIndex === seg.index ? "Resuming…" : `Resume from ${range?.startLabel}`}
               </button>
             ) : null}
           </li>

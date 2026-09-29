@@ -25,8 +25,22 @@ const ready = { ...DEFAULT_STUDIO_STATE, imageArtifactId: "img", prompt: "candle
 
 describe("resumeOffer", () => {
   const stopped = run("failed", [seg(0, "completed"), seg(1, "completed"), seg(2, "failed")]);
-  it("offers resume with the kept segment count while the monitored run is stopped", () => {
-    expect(resumeOffer(stopped, false, "ready", null)).toEqual({ index: 2, finalize: false, finished: 2, pending: false, blocked: null });
+  it("offers resume from a clock time while the monitored run is stopped", () => {
+    expect(resumeOffer(stopped, false, "ready", null)).toEqual({
+      index: 2,
+      finalize: false,
+      finished: 2,
+      from: "0:10",
+      range: "0:10–0:15",
+      pending: false,
+      blocked: null,
+    });
+  });
+  it("counts a short final range in the resume clock", () => {
+    const short = run("failed", [seg(0, "completed"), seg(1, "completed"), { ...seg(2, "failed"), duration_seconds: 2 }]);
+    expect(resumeOffer(short, false, "ready", null)).toMatchObject({ from: "0:10", range: "0:10–0:12" });
+    const finish = run("failed", [seg(0, "completed"), { ...seg(1, "completed"), duration_seconds: 2 }]);
+    expect(resumeOffer(finish, false, "ready", null)).toMatchObject({ finalize: true, from: "0:07" });
   });
   it("offers a finalize-only resume when every segment finished but the run stopped", () => {
     const done = run("failed", [seg(0, "completed"), seg(1, "completed")]);
@@ -48,7 +62,7 @@ describe("resumeOffer", () => {
 
 describe("blockersFor / runtimeWarning", () => {
   it("lists what is missing, and only the busy note while a render runs", () => {
-    expect(blockersFor(DEFAULT_STUDIO_STATE, "ready", false)).toEqual(["Add a source frame", "Write a prompt"]);
+    expect(blockersFor(DEFAULT_STUDIO_STATE, "ready", false)).toEqual(["Add a source image to generate", "Write a prompt"]);
     expect(blockersFor(ready, "missing", false)).toEqual(["Install the runtime"]);
     expect(blockersFor(ready, "ready", true)).toEqual(["Rendering · edits here apply to the next render"]);
     expect(blockersFor(ready, "degraded", false)).toEqual([]);
@@ -71,7 +85,22 @@ describe("composePlan", () => {
     const dft = composePlan({ ...ready, durationSeconds: 60, upscale: true, tier: "draft" }, null);
     expect(dft.eta.high).toBeLessThan(std.eta.high);
     expect(std.phases.finishing.low).toBeGreaterThanOrEqual(43);
-    expect(std.summary).toContain("12 seg");
+    expect(std.summary).toContain("60 s");
+    expect(std.summary).not.toMatch(/seg|frame/i);
+  });
+});
+
+describe("composePlan length", () => {
+  it("states seconds and delivered size only, with the exact length", () => {
+    const plan = composePlan({ ...ready, durationSeconds: 12 }, null);
+    expect(plan.plan.actualSeconds).toBe(12);
+    expect(plan.summary.startsWith("12 s · ")).toBe(true);
+    expect(plan.summary).toMatch(/\d+×\d+ @ \d+ fps/);
+  });
+  it("prices a short final range below a full one", () => {
+    const at = (s: number) => composePlan({ ...ready, durationSeconds: s }, null).eta.high;
+    expect(at(12)).toBeGreaterThan(at(10));
+    expect(at(12)).toBeLessThan(at(15));
   });
 });
 

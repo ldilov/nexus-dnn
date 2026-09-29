@@ -68,8 +68,8 @@ interface IdleRunProps {
 }
 
 function idleHint(plannedSegments: number, carry: string): string {
-  if (plannedSegments <= 1) return "The next run renders 1 segment.";
-  return `The next run renders ${plannedSegments} segments, each ${carry}.`;
+  if (plannedSegments <= 1) return "The next run renders one 5 s range.";
+  return `The next run renders in 5 s ranges, each ${carry}.`;
 }
 
 function IdleRun({ plannedSegments, carry, loading }: IdleRunProps): ReactElement {
