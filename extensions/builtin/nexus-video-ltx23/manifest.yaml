@@ -35,6 +35,7 @@ dependencies:
         manifest_path: "worker/pyproject.toml"
         lock_path: "worker/uv.lock"
         target: extension_local
+        extras: [diffusers]
 
     - id: ffmpeg
       type: system_binary
