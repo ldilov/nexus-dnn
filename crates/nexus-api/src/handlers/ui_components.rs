@@ -50,6 +50,8 @@ pub struct ExtensionComponentSummary {
     pub tag: String,
     pub asset_href: String,
     pub entry: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_revision: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

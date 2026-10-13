@@ -161,9 +161,460 @@ async fn list_extension_components_envelope() {
     assert_eq!(c["extension_id"], FIXTURE_ID);
     assert_eq!(c["tag"], "ext-fixture-widget");
     assert_eq!(c["entry"], "register");
+    let revision = c["asset_revision"].as_str().expect("content revision");
+    assert_eq!(revision.len(), 64);
+    assert!(revision.bytes().all(|byte| byte.is_ascii_hexdigit()));
     assert_eq!(
         c["asset_href"],
-        format!("/api/v1/extensions/{FIXTURE_ID}/ui/fixture.js")
+        format!("/api/v1/extensions/{FIXTURE_ID}/ui/_rev/{revision}/fixture.js")
+    );
+}
+
+async fn catalog_component(state: nexus_api::AppState) -> Value {
+    let (status, body, _) = call(state, "GET", "/api/v1/ui/extension-components").await;
+    assert_eq!(status, StatusCode::OK);
+    serde_json::from_slice::<Value>(&body).expect("catalog")["components"][0].clone()
+}
+
+#[tokio::test]
+async fn component_catalog_is_never_http_cached() {
+    let harness = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    let response = nexus_api::router::build(harness.state)
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/ui/extension-components")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("route");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+}
+
+#[tokio::test]
+async fn unchanged_assets_keep_revision_across_reads_and_registry_restart() {
+    let first = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    let initial = catalog_component(first.state.clone()).await;
+    assert_eq!(initial, catalog_component(first.state.clone()).await);
+    let restarted = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    assert_eq!(initial, catalog_component(restarted.state.clone()).await);
+}
+
+#[tokio::test]
+async fn same_length_javascript_edit_changes_revision() {
+    use nexus_extension::ExtensionRegistry;
+
+    let harness = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    let module = harness
+        .state
+        .extension_registry
+        .get_extension(FIXTURE_ID)
+        .expect("fixture")
+        .directory
+        .join("ui/fixture.js");
+    std::fs::write(&module, "export const value = 1;\n").expect("initial JS");
+    let initial = catalog_component(harness.state.clone()).await;
+    std::fs::write(&module, "export const value = 2;\n").expect("changed JS");
+    let changed = catalog_component(harness.state.clone()).await;
+    assert_ne!(initial["asset_revision"], changed["asset_revision"]);
+    assert_ne!(initial["asset_href"], changed["asset_href"]);
+}
+
+#[tokio::test]
+async fn css_only_edit_changes_module_revision() {
+    use nexus_extension::ExtensionRegistry;
+
+    let harness = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    let assets = harness
+        .state
+        .extension_registry
+        .get_extension(FIXTURE_ID)
+        .expect("fixture")
+        .directory
+        .join("ui");
+    let original_module = std::fs::read(assets.join("fixture.js")).expect("module");
+    std::fs::write(assets.join("theme.css"), "a{color:red}").expect("initial CSS");
+    let initial = catalog_component(harness.state.clone()).await;
+    std::fs::write(assets.join("theme.css"), "a{color:tan}").expect("changed CSS");
+    let changed = catalog_component(harness.state.clone()).await;
+    assert_eq!(
+        std::fs::read(assets.join("fixture.js")).unwrap(),
+        original_module
+    );
+    assert_ne!(initial["asset_revision"], changed["asset_revision"]);
+    assert_ne!(initial["asset_href"], changed["asset_href"]);
+}
+
+#[tokio::test]
+async fn versioned_module_and_relative_css_and_chunk_are_served() {
+    use nexus_extension::ExtensionRegistry;
+
+    let harness = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    let assets = harness
+        .state
+        .extension_registry
+        .get_extension(FIXTURE_ID)
+        .expect("fixture")
+        .directory
+        .join("ui");
+    std::fs::create_dir(assets.join("chunks")).expect("chunks");
+    std::fs::write(assets.join("theme.css"), "a{color:red}").expect("CSS");
+    std::fs::write(assets.join("chunks/lazy.js"), "export const value=42;").expect("chunk");
+    let component = catalog_component(harness.state.clone()).await;
+    let module_url = component["asset_href"].as_str().expect("URL");
+    assert!(module_url.contains("/ui/_rev/"));
+    let directory_url = module_url.rsplit_once('/').expect("module directory").0;
+    for (path, expected) in [
+        (module_url.to_owned(), "register"),
+        (format!("{directory_url}/theme.css"), "a{color:red}"),
+        (
+            format!("{directory_url}/chunks/lazy.js"),
+            "export const value=42;",
+        ),
+    ] {
+        let (status, body, _) = call(harness.state.clone(), "GET", &path).await;
+        assert_eq!(status, StatusCode::OK, "asset {path}");
+        assert!(String::from_utf8(body).unwrap().contains(expected));
+    }
+}
+
+#[tokio::test]
+async fn malformed_revision_prefixes_are_rejected() {
+    let harness = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    let revision = "a".repeat(64);
+    for path in [
+        "_rev".to_owned(),
+        "_rev/short/fixture.js".to_owned(),
+        format!("_rev/{}/fixture.js", "z".repeat(64)),
+        format!("_rev/{revision}"),
+        format!("_rev/{revision}/"),
+        format!("_rev/{revision}/..%2Fmanifest.yaml"),
+        format!("_rev/{revision}/%5Cmanifest.yaml"),
+    ] {
+        let (status, _, _) = call(
+            harness.state.clone(),
+            "GET",
+            &format!("/api/v1/extensions/{FIXTURE_ID}/ui/{path}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "path {path}");
+    }
+}
+
+#[tokio::test]
+async fn revision_routes_require_revalidation_and_use_content_etags() {
+    use nexus_extension::ExtensionRegistry;
+
+    let harness = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    let component = catalog_component(harness.state.clone()).await;
+    let url = component["asset_href"].as_str().expect("URL");
+    let response = nexus_api::router::build(harness.state.clone())
+        .oneshot(Request::builder().uri(url).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-cache");
+    let first_etag = response.headers()["etag"].to_str().unwrap().to_owned();
+    assert!(first_etag.starts_with("W/\""));
+    let module = harness
+        .state
+        .extension_registry
+        .get_extension(FIXTURE_ID)
+        .unwrap()
+        .directory
+        .join("ui/fixture.js");
+    std::fs::write(module, "export const changed = true;\n").unwrap();
+    let changed = nexus_api::router::build(harness.state.clone())
+        .oneshot(Request::builder().uri(url).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(changed.status(), StatusCode::OK);
+    assert_eq!(changed.headers()["cache-control"], "no-cache");
+    assert_ne!(changed.headers()["etag"], first_etag);
+}
+
+#[tokio::test]
+async fn broken_component_catalog_returns_retryable_error() {
+    use nexus_extension::ExtensionRegistry;
+
+    let harness = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    let module = harness
+        .state
+        .extension_registry
+        .get_extension(FIXTURE_ID)
+        .unwrap()
+        .directory
+        .join("ui/fixture.js");
+    std::fs::remove_file(module).expect("remove module after activation");
+    let (status, body, _) = call(
+        harness.state.clone(),
+        "GET",
+        "/api/v1/ui/extension-components",
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["code"],
+        "catalog_unavailable"
+    );
+}
+
+#[tokio::test]
+async fn compressed_assets_share_weak_content_validator() {
+    use nexus_extension::ExtensionRegistry;
+
+    let harness = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    let module = harness
+        .state
+        .extension_registry
+        .get_extension(FIXTURE_ID)
+        .unwrap()
+        .directory
+        .join("ui/fixture.js");
+    std::fs::write(module, "export const repeated = 'content';\n".repeat(100)).unwrap();
+    let app = nexus_api::router::build(harness.state.clone());
+    let url = format!("/api/v1/extensions/{FIXTURE_ID}/ui/fixture.js");
+    let plain = app
+        .clone()
+        .oneshot(Request::builder().uri(&url).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let compressed = app
+        .oneshot(
+            Request::builder()
+                .uri(&url)
+                .header("accept-encoding", "gzip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(compressed.headers()["content-encoding"], "gzip");
+    assert_eq!(plain.headers()["etag"], compressed.headers()["etag"]);
+    assert!(
+        plain.headers()["etag"]
+            .to_str()
+            .unwrap()
+            .starts_with("W/\"")
+    );
+}
+
+#[cfg(unix)]
+fn directory_link(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).expect("directory symlink");
+}
+
+#[cfg(windows)]
+fn directory_link(target: &Path, link: &Path) {
+    let status = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(link.components().collect::<PathBuf>())
+        .arg(target.components().collect::<PathBuf>())
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("create fixture junction");
+    assert!(status.success(), "create fixture junction");
+}
+
+#[test]
+fn legacy_component_summary_deserializes_without_revision() {
+    let summary: nexus_api::handlers::ui_components::ExtensionComponentSummary =
+        serde_json::from_value(serde_json::json!({
+            "extension_id": FIXTURE_ID,
+            "tag": "ext-fixture-widget",
+            "asset_href": "/api/v1/extensions/fixture/ui/fixture.js",
+            "entry": "register",
+        }))
+        .expect("legacy schema 1 component");
+    assert_eq!(summary.asset_revision, None);
+}
+
+#[tokio::test]
+async fn escaping_directory_link_is_rejected_by_catalog_and_versioned_assets() {
+    use nexus_extension::ExtensionRegistry;
+
+    let harness = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    let ext = harness
+        .state
+        .extension_registry
+        .get_extension(FIXTURE_ID)
+        .unwrap();
+    directory_link(&ext.directory, &ext.directory.join("ui/escape"));
+    let (status, _, _) = call(
+        harness.state.clone(),
+        "GET",
+        &format!(
+            "/api/v1/extensions/{FIXTURE_ID}/ui/_rev/{}/escape/manifest.yaml",
+            "a".repeat(64)
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body, _) = call(
+        harness.state.clone(),
+        "GET",
+        "/api/v1/ui/extension-components",
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["code"],
+        "catalog_unavailable"
+    );
+}
+
+#[tokio::test]
+async fn cyclic_directory_link_returns_retryable_error() {
+    use nexus_extension::ExtensionRegistry;
+
+    let harness = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    let assets = harness
+        .state
+        .extension_registry
+        .get_extension(FIXTURE_ID)
+        .unwrap()
+        .directory
+        .join("ui");
+    directory_link(&assets, &assets.join("cycle"));
+    let (status, body, _) = call(
+        harness.state.clone(),
+        "GET",
+        "/api/v1/ui/extension-components",
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["code"],
+        "catalog_unavailable"
+    );
+}
+
+#[tokio::test]
+async fn safe_directory_aliases_are_versioned_and_served() {
+    use nexus_extension::ExtensionRegistry;
+
+    let harness = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    let assets = harness
+        .state
+        .extension_registry
+        .get_extension(FIXTURE_ID)
+        .unwrap()
+        .directory
+        .join("ui");
+    let shared = assets.join("shared");
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::write(shared.join("theme.css"), "a{color:red}").unwrap();
+    directory_link(&shared, &assets.join("alias-one"));
+    directory_link(&shared, &assets.join("alias-two"));
+    let initial = catalog_component(harness.state.clone()).await;
+    let revision = initial["asset_revision"].as_str().unwrap();
+    for alias in ["alias-one", "alias-two", "shared"] {
+        let (status, body, _) = call(
+            harness.state.clone(),
+            "GET",
+            &format!("/api/v1/extensions/{FIXTURE_ID}/ui/_rev/{revision}/{alias}/theme.css"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, b"a{color:red}");
+    }
+    assert_eq!(initial, catalog_component(harness.state.clone()).await);
+    std::fs::write(shared.join("theme.css"), "a{color:tan}").unwrap();
+    let changed = catalog_component(harness.state.clone()).await;
+    assert_ne!(initial["asset_revision"], changed["asset_revision"]);
+}
+
+#[tokio::test]
+async fn legacy_revision_directory_files_remain_accessible() {
+    use nexus_extension::ExtensionRegistry;
+
+    let harness = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    let assets = harness
+        .state
+        .extension_registry
+        .get_extension(FIXTURE_ID)
+        .unwrap()
+        .directory
+        .join("ui");
+    std::fs::create_dir(assets.join("_rev")).unwrap();
+    std::fs::write(assets.join("_rev/widget.js"), "export const widget=42;").unwrap();
+    let component = catalog_component(harness.state.clone()).await;
+    let revision = component["asset_revision"].as_str().unwrap();
+    for url in [
+        format!("/api/v1/extensions/{FIXTURE_ID}/ui/_rev/widget.js"),
+        format!("/api/v1/extensions/{FIXTURE_ID}/ui/_rev/{revision}/_rev/widget.js"),
+    ] {
+        let (status, body, _) = call(harness.state.clone(), "GET", &url).await;
+        assert_eq!(status, StatusCode::OK, "asset {url}");
+        assert_eq!(body, b"export const widget=42;");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn safe_file_symlink_is_versioned_and_served() {
+    use nexus_extension::ExtensionRegistry;
+    use std::os::unix::fs::symlink;
+
+    let harness = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    let assets = harness
+        .state
+        .extension_registry
+        .get_extension(FIXTURE_ID)
+        .unwrap()
+        .directory
+        .join("ui");
+    symlink(assets.join("fixture.js"), assets.join("alias.js")).unwrap();
+    let component = catalog_component(harness.state.clone()).await;
+    let revision = component["asset_revision"].as_str().unwrap();
+    let (status, body, _) = call(
+        harness.state.clone(),
+        "GET",
+        &format!("/api/v1/extensions/{FIXTURE_ID}/ui/_rev/{revision}/alias.js"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, std::fs::read(assets.join("fixture.js")).unwrap());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn escaped_symlink_is_rejected_by_versioned_assets_and_catalog() {
+    use nexus_extension::ExtensionRegistry;
+    use std::os::unix::fs::symlink;
+
+    let harness = harness_with_fixtures(Arc::new(StubHf::default()), &[&fixture_path()]).await;
+    let ext = harness
+        .state
+        .extension_registry
+        .get_extension(FIXTURE_ID)
+        .unwrap();
+    symlink(
+        ext.directory.join("manifest.yaml"),
+        ext.directory.join("ui/escaped.js"),
+    )
+    .expect("escaping symlink");
+    let (status, _, _) = call(
+        harness.state.clone(),
+        "GET",
+        &format!(
+            "/api/v1/extensions/{FIXTURE_ID}/ui/_rev/{}/escaped.js",
+            "a".repeat(64)
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body, _) = call(
+        harness.state.clone(),
+        "GET",
+        "/api/v1/ui/extension-components",
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["code"],
+        "catalog_unavailable"
     );
 }
 

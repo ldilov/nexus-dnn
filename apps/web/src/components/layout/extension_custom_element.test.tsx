@@ -27,6 +27,7 @@ describe("ExtensionCustomElement", () => {
   });
 
   afterEach(() => {
+    resetExtensionUiCachesForTest();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     cleanup();

@@ -9,6 +9,7 @@ pub mod errors;
 pub mod extension_dependencies;
 pub mod extension_settings;
 pub mod extension_ui;
+mod extension_ui_revision;
 pub mod extensions;
 pub mod extensions_install;
 pub mod health;

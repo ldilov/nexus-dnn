@@ -37,6 +37,7 @@ export interface ExtensionComponentSummary {
   extension_id: string;
   tag: string;
   asset_href: string;
+  asset_revision?: string;
   entry: string;
 }
 

@@ -9,6 +9,7 @@ import type { WorkflowNodeDto } from "../api/generated/WorkflowNodeDto";
 import type { WorkflowStageDefDto } from "../api/generated/WorkflowStageDefDto";
 import type { OperatorSpecMap } from "./use_operator_specs";
 import { arePortsCompatible } from "../components/nodes/port_types";
+import { EXTENSION_UI_BEFORE_RELOAD } from "../services/extension_ui";
 
 export type WorkflowDraft = {
   id: string;
@@ -372,6 +373,13 @@ export function useWorkflowEditor(
   useEffect(() => {
     if (source) dispatch({ type: "load", dto: source });
   }, [source]);
+
+  useEffect(() => {
+    if (!state.dirty) return;
+    const deferRefresh = (event: Event): void => event.preventDefault();
+    window.addEventListener(EXTENSION_UI_BEFORE_RELOAD, deferRefresh);
+    return () => window.removeEventListener(EXTENSION_UI_BEFORE_RELOAD, deferRefresh);
+  }, [state.dirty]);
 
   const errors = useMemo(
     () => (state.draft ? runValidator(state.draft, specs) : []),
