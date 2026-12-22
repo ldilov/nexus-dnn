@@ -14,6 +14,9 @@ export const LEGACY_CONTEXT_TILING: ContextTiling = "width";
 export const ATTENTION_BACKENDS: readonly AttentionBackend[] = ["native", "sol_refine", "sage_refine", "sage"];
 export const DEFAULT_ATTENTION_BACKEND: AttentionBackend = "native";
 
+/** Runs stored before the option existed were rendered with the classic look. */
+export const LEGACY_CLASSIC_LOOK = true;
+
 export const REFINE_MODES: readonly RefineMode[] = ["standard", "dfr"];
 export const DEFAULT_REFINE_MODE: RefineMode = "standard";
 

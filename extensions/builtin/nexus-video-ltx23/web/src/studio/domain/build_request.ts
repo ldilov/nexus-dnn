@@ -44,6 +44,7 @@ function buildAdvanced(s: StudioState, spec: OutputSpec): AdvancedSettings {
     ...(s.joinMode === "extend" ? { extend_context_tiling: s.extendContextTiling } : {}),
     attention_backend: s.attentionBackend,
     generate_audio: s.generateAudio,
+    classic_look: s.classicLook,
     refine_mode: s.refineMode,
     color_lock: s.colorLock,
   };

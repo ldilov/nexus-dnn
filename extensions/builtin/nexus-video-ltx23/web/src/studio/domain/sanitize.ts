@@ -94,6 +94,7 @@ export function sanitizeState(raw: Rec): StudioState {
     extendContextTiling: oneOf(raw.extendContextTiling, CONTEXT_TILINGS, d.extendContextTiling),
     attentionBackend: oneOf(raw.attentionBackend, ATTENTION_BACKENDS, d.attentionBackend),
     generateAudio: bool(raw.generateAudio, d.generateAudio),
+    classicLook: bool(raw.classicLook, d.classicLook),
     refineMode: oneOf(raw.refineMode, REFINE_MODES, d.refineMode),
     colorLock: bool(raw.colorLock, d.colorLock),
     presetId: str(raw.presetId, d.presetId),

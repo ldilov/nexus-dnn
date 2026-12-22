@@ -119,6 +119,7 @@ class RenderRecipe:
     extend_context_tiling: str = _DEFAULT_CONTEXT_TILING
     attention_backend: str = BACKEND_NATIVE
     generate_audio: bool = False
+    classic_look: bool = False
     refine_mode: str = ltx25_dfr.REFINE_STANDARD
 
 
@@ -229,6 +230,7 @@ def resolve_recipe(raw_params: dict[str, Any], advanced: dict[str, Any]) -> Rend
         extend_context_tiling=_context_tiling(advanced),
         attention_backend=normalize_backend(advanced.get("attention_backend")),
         generate_audio=bool(advanced.get("generate_audio")),
+        classic_look=bool(advanced.get("classic_look")),
         refine_mode=ltx25_dfr.normalize_refine_mode(advanced.get("refine_mode")),
     )
 
@@ -646,7 +648,7 @@ async def render_segment(
         stack = await run_stage(
             "nvfp4_load_failed", native.load_bundle, paths, logger, device=device,
             keep_resident=keep, attention_backend=recipe.attention_backend, fallbacks=fallbacks,
-            use_reference=recipe.ref_on_stage1 or recipe.ref_on_stage2,
+            use_reference=recipe.classic_look or recipe.ref_on_stage1 or recipe.ref_on_stage2,
         )
         logger.info(
             "ltx25.loaded",

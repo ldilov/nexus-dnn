@@ -115,7 +115,7 @@ export function fallbackNotice(code: string, run: RenderRun): string {
   if (code === "audio:unavailable") return "Soundtrack unavailable — delivered without sound";
   if (code === "dfr:lora_missing") return "High-detail model not installed — used the standard detail pass";
   if (code === "reference:ignored_by_dfr") return "High detail ignores a final-pass-only reference";
-  if (code === "reference_lora:missing") return "Reference model not installed — rendered without identity guidance";
+  if (code === "reference_lora:missing") return "Reference model not installed — rendered without it";
   return code.replace(/[:_]/g, " ");
 }
 

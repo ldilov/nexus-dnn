@@ -137,6 +137,8 @@ export interface AdvancedSettings {
   extend_context_tiling?: "temporal" | "width";
   /** Generate a soundtrack with the video; omitted means silent. */
   generate_audio?: boolean;
+  /** Older look: Ingredients LoRA on every range; omitted means off. */
+  classic_look?: boolean;
   /** Full-size pass: dfr is slower with more detail; omitted means standard. */
   refine_mode?: "standard" | "dfr";
   /** Video self-attention backend; omitted means native. */

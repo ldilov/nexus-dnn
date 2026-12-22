@@ -18,6 +18,14 @@ describe("isRecommendedRecipe", () => {
   });
 });
 
+describe("classic look recipe", () => {
+  it("makes classic look Custom and Reset turns it off", () => {
+    const classic = { ...DEFAULT_STUDIO_STATE, classicLook: true };
+    expect(isRecommendedRecipe(classic)).toBe(false);
+    expect(isRecommendedRecipe({ ...classic, ...RECIPE_RESET })).toBe(true);
+  });
+});
+
 describe("detail pass recipe", () => {
   it("makes high detail Custom and Reset restores standard", () => {
     const dfr = { ...DEFAULT_STUDIO_STATE, refineMode: "dfr" as const };

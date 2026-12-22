@@ -529,6 +529,9 @@ components:
         generate_audio:
           type: boolean
           description: LTX-2.5. Generate a synchronized soundtrack with the video and mux it into the final file. Defaults to false.
+        classic_look:
+          type: boolean
+          description: LTX-2.5. Fuse the Ingredients LoRA even without reference conditioning, as older versions always did. Tends to push the camera in towards the face. Defaults to false.
         refine_mode:
           type: string
           enum: [standard, dfr]

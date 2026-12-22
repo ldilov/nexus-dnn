@@ -123,6 +123,12 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
           <Segmented label="Detail pass" options={REFINES} value={value.refineMode} onChange={(refineMode) => onChange({ refineMode })} />
           <p className={s.hint}>High detail re-renders each range from generated keyframes. Slower and uses more memory.</p>
         </div>
+        <Toggle
+          label="Classic look"
+          description="The look of older renders: the camera tends to push in to the face. Off follows the prompt more closely."
+          checked={value.classicLook}
+          onChange={(classicLook) => onChange({ classicLook })}
+        />
         <div className={s.field}>
           <span className={s.label}>Attention</span>
           <Segmented label="Attention" options={ATTENTIONS} value={value.attentionBackend} onChange={(attentionBackend) => onChange({ attentionBackend })} />

@@ -72,6 +72,7 @@ export interface StudioState {
   extendContextTiling: ContextTiling;
   attentionBackend: AttentionBackend;
   generateAudio: boolean;
+  classicLook: boolean;
   refineMode: RefineMode;
   colorLock: boolean;
   presetId: string;

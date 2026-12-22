@@ -41,6 +41,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   extendContextTiling: DEFAULT_CONTEXT_TILING,
   attentionBackend: DEFAULT_ATTENTION_BACKEND,
   generateAudio: false,
+  classicLook: false,
   refineMode: DEFAULT_REFINE_MODE,
   colorLock: false,
   presetId: PROFILE_D_ID,

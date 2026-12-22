@@ -1271,3 +1271,24 @@ def test_dfr_clip_is_trimmed_and_its_second_stage_gets_no_reference(monkeypatch,
     assert "REFERENCE" in stage1 and "REFERENCE" not in stage2
     assert decoded == [121]
     assert written == list(range(113))
+
+
+@pytest.mark.parametrize(
+    ("advanced", "fused"),
+    [({}, False), ({"classic_look": True}, True), ({"reference_strength": 0.5}, True)],
+)
+def test_reference_lora_is_requested_only_for_classic_look_or_a_reference(
+    monkeypatch, tmp_path, advanced, fused
+):
+    _patch_render_stack(monkeypatch, [])
+    inner = N.load_bundle
+    seen: list = []
+
+    def capturing(paths, logger, **kw):
+        seen.append(kw["use_reference"])
+        return inner(paths, logger, **kw)
+
+    monkeypatch.setattr(N, "load_bundle", capturing)
+    monkeypatch.setattr(N, "build_reference_condition", lambda latent, strength: _Latent("REF"))
+    _render(_SegWorker(), _SegRun(), tmp_path, R.resolve_recipe({}, advanced))
+    assert seen == [fused]

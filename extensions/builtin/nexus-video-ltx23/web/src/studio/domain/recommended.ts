@@ -3,7 +3,7 @@ import type { Ltx25Knobs, StudioState } from "./types";
 
 export type AdvancedFields = Pick<
   StudioState,
-  "presetId" | "negativePrompt" | "seamMode" | "colorLock" | "extendContextFrames" | "knobs" | "joinMode" | "extendContextTiling" | "attentionBackend" | "refineMode"
+  "presetId" | "negativePrompt" | "seamMode" | "colorLock" | "extendContextFrames" | "knobs" | "joinMode" | "extendContextTiling" | "attentionBackend" | "refineMode" | "classicLook"
 >;
 
 export const RECIPE_RESET: AdvancedFields = {
@@ -16,6 +16,7 @@ export const RECIPE_RESET: AdvancedFields = {
   extendContextTiling: DEFAULT_STUDIO_STATE.extendContextTiling,
   attentionBackend: DEFAULT_STUDIO_STATE.attentionBackend,
   refineMode: DEFAULT_STUDIO_STATE.refineMode,
+  classicLook: DEFAULT_STUDIO_STATE.classicLook,
   knobs: PROFILE_D_KNOBS,
 };
 
@@ -31,6 +32,7 @@ export function isRecommendedRecipe(v: AdvancedFields): boolean {
     v.joinMode === DEFAULT_STUDIO_STATE.joinMode &&
     v.attentionBackend === DEFAULT_STUDIO_STATE.attentionBackend &&
     v.refineMode === DEFAULT_STUDIO_STATE.refineMode &&
+    v.classicLook === DEFAULT_STUDIO_STATE.classicLook &&
     knobKeys.every((k) => v.knobs[k] === PROFILE_D_KNOBS[k])
   );
 }

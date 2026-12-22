@@ -524,6 +524,10 @@ pub struct AdvancedSettings {
     /// LTX-2.5: generate a soundtrack together with the video. Absent = silent.
     #[serde(default)]
     pub generate_audio: Option<bool>,
+    /// LTX-2.5: fuse the Ingredients `LoRA` even without a reference, as older
+    /// versions always did. Absent = off.
+    #[serde(default)]
+    pub classic_look: Option<bool>,
     /// LTX-2.5 stage-2 path: `standard` (default) or the slower `dfr`.
     #[serde(default)]
     pub refine_mode: Option<RefineMode>,
@@ -1497,9 +1501,12 @@ mod tests {
 
     #[test]
     fn advanced_reads_audio_and_refine_mode_and_rejects_unknown_mode() {
-        let on: AdvancedSettings =
-            serde_json::from_value(json!({"generate_audio": true, "refine_mode": "dfr"})).unwrap();
+        let on: AdvancedSettings = serde_json::from_value(json!({
+            "generate_audio": true, "refine_mode": "dfr", "classic_look": true
+        }))
+        .unwrap();
         assert_eq!(on.generate_audio, Some(true));
+        assert_eq!(on.classic_look, Some(true));
         assert_eq!(on.refine_mode, Some(RefineMode::Dfr));
         let absent: AdvancedSettings = serde_json::from_value(json!({})).unwrap();
         assert_eq!((absent.generate_audio, absent.refine_mode), (None, None));
