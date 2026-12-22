@@ -1231,12 +1231,14 @@ def test_render_segment_threads_backend_and_fallbacks_into_load_bundle(monkeypat
     assert fallbacks == ["attention:native"]
 
 
-def test_dfr_canvas_padding_is_trimmed_from_the_clip(monkeypatch, tmp_path):
+def test_dfr_clip_is_trimmed_and_its_second_stage_gets_no_reference(monkeypatch, tmp_path):
     import asyncio
 
     import ltx_video_worker.pipeline_ltx2 as p2
 
-    _patch_render_stack(monkeypatch, [])
+    order: list = []
+    _patch_render_stack(monkeypatch, order)
+    monkeypatch.setattr(N, "build_reference_condition", lambda latent, strength: _Latent("REFERENCE"))
     decoded: list = []
 
     def fake_decode(grid, paths, device, logger, count, tiling):
@@ -1256,12 +1258,14 @@ def test_dfr_canvas_padding_is_trimmed_from_the_clip(monkeypatch, tmp_path):
     asyncio.run(
         R.render_segment(
             _SegWorker(), _SegRun(), run_id="r1", paths=paths,
-            recipe=R.resolve_recipe({}, {"refine_mode": "dfr"}),
+            recipe=R.resolve_recipe({}, {"refine_mode": "dfr", "reference_strength": 0.8}),
             geometry={"width": 1536, "height": 896, "num_frames": 113, "frame_rate": 24},
             advanced={}, image_path="in.png", embeds={"pos_hidden": "E"}, seed=1,
             out_mp4=tmp_path / "raw.mp4", segment_index=0, segment_count=1,
             logger=_Log(), on_progress=on_progress,
         )
     )
+    ((_, _seed, stage1, stage2),) = [entry for entry in order if entry[0] == "denoise"]
+    assert "REFERENCE" in stage1 and "REFERENCE" not in stage2
     assert decoded == [121]
     assert written == list(range(113))

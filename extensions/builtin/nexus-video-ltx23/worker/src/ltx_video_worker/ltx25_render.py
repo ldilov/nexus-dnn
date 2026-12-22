@@ -786,8 +786,11 @@ def _save_audio_window(
     try:
         ltx25_audio.save_window(audio.path, latent, audio.start)
     except Exception as exc:  # noqa: BLE001
-        audio.path.unlink(missing_ok=True)
         ltx25_audio.record_unavailable(logger, fallbacks, exc)
+        try:
+            audio.path.unlink(missing_ok=True)
+        except OSError as locked:
+            logger.warning("ltx25.partial_audio_left", error=str(locked))
 
 
 def _audio_track(

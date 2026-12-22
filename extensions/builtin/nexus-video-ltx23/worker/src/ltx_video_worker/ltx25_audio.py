@@ -36,7 +36,7 @@ def save_window(path: Path, latent: Any, start: int) -> None:
 
 
 def load_timeline(paths: Sequence[Path]) -> Any:
-    """Join segment windows; each one overwrites the timeline from its own start."""
+    """Join segment windows; each overwrites the timeline from its own absolute start."""
     import torch
     from safetensors import safe_open
 
@@ -50,7 +50,9 @@ def load_timeline(paths: Sequence[Path]) -> Any:
             continue
         if start > timeline.shape[2] + _ROUNDING_GAP:
             raise RuntimeError(f"audio gap before {path}: {timeline.shape[2]} < {start}")
-        timeline = torch.cat([timeline[:, :, :start], latent], dim=2)
+        hole = max(0, start - timeline.shape[2])
+        held = timeline[:, :, -1:].expand(-1, -1, hole, -1)
+        timeline = torch.cat([timeline[:, :, :start], held, latent], dim=2)
     return timeline
 
 

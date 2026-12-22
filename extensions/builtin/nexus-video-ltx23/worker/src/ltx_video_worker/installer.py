@@ -128,6 +128,8 @@ PROFILE_OPTIONAL_REPO: dict[str, list[tuple[str, list[str]]]] = {
     ],
 }
 
+OPTIONAL_REPO_TIMEOUT_S = 900.0
+
 SENTINEL_NAME = ".nexus-install-complete"
 
 # Bounded buffer so a chatty resolver can't OOM the worker — the most
@@ -691,9 +693,13 @@ async def _install_optional_repos(
 ) -> None:
     for repo, patterns in PROFILE_OPTIONAL_REPO.get(profile, []):
         dest = _dest_dir(host_data_dir, repo)
-        result = await _do_snapshot_download(
+        download = _do_snapshot_download(
             profile=profile, repo=repo, dest=dest, allow_patterns=patterns
         )
+        try:
+            result = await asyncio.wait_for(download, OPTIONAL_REPO_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            result = _DownloadFailure(ErrorCodes.INTERNAL_ERROR, "download timed out")
         output = f"installed optional {repo}"
         if isinstance(result, _DownloadFailure):
             output = f"skipped optional {repo}: {result.message}"

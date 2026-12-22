@@ -443,3 +443,17 @@ def test_guided_runs_advance_sol_tau_once_per_step():
     for _call in range(6):
         layer(q, q, q, 2)
     assert taus == [1.0, 1.0, 1.25, 1.25, 1.5, 1.5]
+
+
+def test_refine_hook_tells_sol_when_the_run_is_guided(monkeypatch):
+    _hook_env(monkeypatch)
+    seen: list = []
+    monkeypatch.setattr(
+        R, "apply_refine_attention", lambda *args, **kwargs: seen.append(kwargs["calls_per_step"])
+    )
+    for guided in (False, True):
+        recipe = _recipe("sol_refine")
+        recipe.guided = guided
+        stack = SimpleNamespace(transformer=_Transformer())
+        R._between_stages_hook(recipe, stack, "cpu", _Log(), 32, 16, [])()
+    assert seen == [1, 2]

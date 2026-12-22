@@ -320,3 +320,23 @@ async def test_multi_repo_install_reports_done_once_after_every_download(
         await installer._run_multi_repo_install(Recorder(), **common)
     assert len(timeline) == 4
     assert timeline[-1] == "done"
+
+
+async def test_stalled_optional_download_is_given_up(monkeypatch, tmp_path: Path) -> None:
+    from ltx_video_worker import installer
+
+    async def stall(**_kwargs):
+        await asyncio.sleep(60)
+
+    outputs: list[str] = []
+
+    class Recorder:
+        async def emit_notification(self, name, payload):
+            outputs.append(payload["output"])
+
+    monkeypatch.setattr(installer, "_do_snapshot_download", stall)
+    monkeypatch.setattr(installer, "OPTIONAL_REPO_TIMEOUT_S", 0.05)
+    await installer._install_optional_repos(
+        Recorder(), profile="rtx50-ltx25-nvfp4", host_data_dir=str(tmp_path), event="progress"
+    )
+    assert "timed out" in outputs[0]

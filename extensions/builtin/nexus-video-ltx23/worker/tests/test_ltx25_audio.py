@@ -117,17 +117,17 @@ def test_dfr_without_its_lora_falls_back_to_standard(tmp_path):
     assert render._dfr_available(recipe, SimpleNamespace(detail_lora=present), _Log(), []) is True
 
 
-def test_bridged_seams_keep_the_sound_in_step(monkeypatch, tmp_path):
-    monkeypatch.setattr(chain, "_raw_frame_count", lambda path: 121)
+@pytest.mark.parametrize(("frames", "parts"), [(121, 60), (81, 12), (105, 12)])
+def test_bridged_seams_keep_the_sound_in_step(monkeypatch, tmp_path, frames, parts):
+    monkeypatch.setattr(chain, "_raw_frame_count", lambda path: frames)
     layout = chain.ChainLayout(tmp_path)
     recipe = render.resolve_recipe({}, {"generate_audio": True})
     overlap = chain._seam_overlap({"join_mode": "handoff", "seam_mode": "rife_bridge"}, _Log())
-    parts = 10
     for index in range(parts):
-        job = _job(index, 121, 0)
+        job = _job(index, frames, 0)
         _store(layout, job, chain._segment_audio(job, layout, recipe, [], _Log(), overlap))
     timeline = audio.load_timeline([layout.audio(i) for i in range(parts)])
-    assert abs(timeline.shape[2] - 121 * parts / 24 * 25) <= 1
+    assert abs(timeline.shape[2] - frames * parts / 24 * 25) <= 1
 
 
 @pytest.mark.parametrize(
@@ -168,11 +168,11 @@ def test_unknown_video_length_never_reaches_ffmpeg(tmp_path):
     assert video.read_bytes() == b"video"
 
 
-def test_one_latent_rounding_gap_is_tolerated(tmp_path):
+def test_one_latent_rounding_gap_is_filled_so_later_starts_stay_absolute(tmp_path):
     first, second = tmp_path / "a.safetensors", tmp_path / "b.safetensors"
     audio.save_window(first, torch.zeros(1, 8, 10, 16), 0)
     audio.save_window(second, torch.zeros(1, 8, 10, 16), 11)
-    assert audio.load_timeline([first, second]).shape[2] == 20
+    assert audio.load_timeline([first, second]).shape[2] == 21
 
 
 @pytest.mark.parametrize(
@@ -187,3 +187,42 @@ def test_dfr_drops_the_final_pass_reference(stages, on_stage1, reported):
     )
     assert (recipe.ref_on_stage1, recipe.ref_on_stage2) == (on_stage1, False)
     assert fallbacks == reported
+
+
+def test_render_job_uses_the_seam_mode_of_the_run(monkeypatch, tmp_path):
+    seen: list = []
+
+    class Stop(Exception):
+        pass
+
+    def spy(job, layout, recipe, fallbacks, logger, seam_overlap):
+        seen.append(seam_overlap)
+        raise Stop
+
+    class Worker:
+        async def emit_notification(self, *args):
+            pass
+
+    monkeypatch.setattr(chain, "_segment_audio", spy)
+    advanced = {"join_mode": "handoff", "seam_mode": "rife_bridge"}
+    with pytest.raises(Stop):
+        asyncio.run(
+            chain._render_job(
+                Worker(), SimpleNamespace(run_id="r"), job=_job(1, 121, 0), count=2,
+                layout=chain.ChainLayout(tmp_path), recipe=None, advanced=advanced, paths=None,
+                embeds={}, image_path=None, logger=_Log(), on_progress=None, generation=1,
+            )
+        )
+    assert seen == [0]
+
+
+def test_locked_partial_audio_does_not_fail_the_render(monkeypatch, tmp_path):
+    def denied(*args, **kwargs):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(audio, "save_window", denied)
+    monkeypatch.setattr(Path, "unlink", denied)
+    fallbacks: list[str] = []
+    slot = render.SegmentAudio(tmp_path / "audio.safetensors", 0)
+    render._save_audio_window(slot, None, _Log(), fallbacks)
+    assert fallbacks == ["audio:unavailable"]
