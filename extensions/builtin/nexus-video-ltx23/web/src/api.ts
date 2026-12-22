@@ -136,7 +136,9 @@ export interface AdvancedSettings {
   /** Extend context VAE tiling: temporal is X1t (default), width is X1 (lower VRAM). */
   extend_context_tiling?: "temporal" | "width";
   /** Video self-attention backend; omitted means native. */
-  attention_backend?: "native" | "sage" | "sage_refine";
+  generate_audio?: boolean;
+  refine_mode?: "standard" | "dfr";
+  attention_backend?: "native" | "sage" | "sage_refine" | "sol_refine";
   color_lock?: boolean;
 }
 

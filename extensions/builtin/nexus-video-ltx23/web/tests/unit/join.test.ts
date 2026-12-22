@@ -137,8 +137,10 @@ describe("recipe copy", () => {
 describe("attention backend sanitize", () => {
   it("defaults to native and rejects unknown values", () => {
     expect(sanitizeState({}).attentionBackend).toBe("native");
+    expect(sanitizeState({ generateAudio: "yes", refineMode: "ultra" })).toMatchObject({ generateAudio: false, refineMode: "standard" });
     expect(sanitizeState({ attentionBackend: "flash" }).attentionBackend).toBe("native");
     expect(sanitizeState({ attentionBackend: "sage" }).attentionBackend).toBe("sage");
     expect(sanitizeState({ attentionBackend: "sage_refine" }).attentionBackend).toBe("sage_refine");
+    expect(sanitizeState({ attentionBackend: "sol_refine" }).attentionBackend).toBe("sol_refine");
   });
 });

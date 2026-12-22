@@ -262,3 +262,25 @@ async def _drain_pending_tasks() -> None:
         if not pending:
             return
         await asyncio.sleep(0.01)
+
+
+async def test_optional_repo_failure_is_reported_without_blocking(monkeypatch, tmp_path: Path) -> None:
+    from ltx_video_worker import installer
+
+    async def denied(**kwargs):
+        return installer._DownloadFailure(403, "licence not accepted")
+
+    events: list[tuple[str, dict]] = []
+
+    class Recorder:
+        async def emit_notification(self, name, payload):
+            events.append((name, payload))
+
+    monkeypatch.setattr(installer, "_do_snapshot_download", denied)
+    await installer._install_optional_repos(
+        Recorder(), profile="rtx50-ltx25-nvfp4", host_data_dir=str(tmp_path), event="progress"
+    )
+    assert [name for name, _ in events] == ["progress"]
+    assert "skipped optional" in events[0][1]["output"]
+    required = [repo for repo, _ in installer.PROFILE_MULTI_REPO["rtx50-ltx25-nvfp4"]]
+    assert events[0][1]["repo"] not in required

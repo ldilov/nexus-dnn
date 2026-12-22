@@ -12,16 +12,18 @@ import asyncio
 import gc
 import importlib
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from collections.abc import Sequence
 from typing import Any, Callable
 
+from . import ltx25_audio
 from .io_safety import sanitize_workdir
 from .ltx25_render import (
     ProgressFn,
     RenderRecipe,
     RenderStageError,
+    SegmentAudio,
     SegmentCancelled,
     _input_image_path,
     _join_mode,
@@ -75,6 +77,9 @@ class ChainLayout:
 
     def tail(self, index: int) -> Path:
         return self.segment_dir(index) / "last_frame.png"
+
+    def audio(self, index: int) -> Path:
+        return self.segment_dir(index) / "audio.safetensors"
 
     @property
     def reference(self) -> Path:
@@ -304,6 +309,8 @@ async def _encode_for(
         if recipe.gemma_resident_layers is None
         else {"resident_layers": recipe.gemma_resident_layers}
     )
+    if recipe.generate_audio:
+        offload["with_audio"] = True
     return await run_stage(
         "text_encode_failed",
         encode_prompts,
@@ -314,6 +321,28 @@ async def _encode_for(
         logger=logger,
         **offload,
     )
+
+
+def _segment_audio(
+    job: SegmentJob, layout: ChainLayout, recipe: RenderRecipe, fallbacks: list[str] | None
+) -> SegmentAudio | None:
+    """The soundtrack slot of `job`, or None when audio is off or an earlier part has none."""
+    if not recipe.generate_audio:
+        return None
+    path = layout.audio(job.index)
+    if job.index == 0:
+        return SegmentAudio(path, start=0)
+    prior = [layout.audio(i) for i in range(job.index)]
+    if not all(p.is_file() for p in prior):
+        if fallbacks is not None and ltx25_audio.AUDIO_UNAVAILABLE not in fallbacks:
+            fallbacks.append(ltx25_audio.AUDIO_UNAVAILABLE)
+        return None
+    counts = [_raw_frame_count(layout.raw(i)) or 0 for i in range(job.index)]
+    frames_before = sum(counts) - (job.index - 1)
+    fps = job.geometry["frame_rate"]
+    start = ltx25_audio.window_start(frames_before, max(1, job.context_frames), fps)
+    pinned = ltx25_audio.load_timeline(prior)[:, :, start:] if job.context_frames else None
+    return SegmentAudio(path, start=start, pinned=pinned)
 
 
 async def _render_job(
@@ -345,6 +374,8 @@ async def _render_job(
             "effective_prompt": job.prompt,
         },
     )
+    slot = _segment_audio(job, layout, recipe, fallbacks)
+    audio = {} if slot is None else {"audio": slot}
     raw = await render_segment(
         worker,
         rs,
@@ -364,6 +395,7 @@ async def _render_job(
         context_video=context_video,
         context_frames=job.context_frames,
         fallbacks=fallbacks,
+        **audio,
     )
     tail = await run_stage(
         "tail_extract_failed", _post().extract_tail_frame, raw, layout.tail(job.index)
@@ -460,6 +492,31 @@ async def _stitch_and_post(
     if fallbacks:
         logger.info("ltx25.post_fallbacks", fallbacks=fallbacks)
     return result, fallbacks
+
+
+async def _with_soundtrack(
+    result: Any, fallbacks: list[str], *, layout: ChainLayout, count: int,
+    base_fps: int, vae_path: Path, logger: Any,
+) -> tuple[Any, list[str]]:
+    """Mux the joined soundtrack into the final video; a failure keeps the silent video."""
+    import torch
+
+    segments = [layout.audio(i) for i in range(count)]
+    missing = [p for p in segments if not p.is_file()]
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    try:
+        if missing:
+            raise FileNotFoundError(f"segment audio missing: {missing}")
+        seconds = (_raw_frame_count(layout.stitched) or 0) / base_fps
+        await asyncio.to_thread(
+            ltx25_audio.add_soundtrack, Path(result.path), segments, vae_path, device, seconds
+        )
+    except Exception as exc:  # noqa: BLE001 — the rendered video is still good without sound
+        logger.warning("ltx25.soundtrack_failed", error=str(exc))
+        if ltx25_audio.AUDIO_UNAVAILABLE in fallbacks:
+            return result, fallbacks
+        return result, [*fallbacks, ltx25_audio.AUDIO_UNAVAILABLE]
+    return replace(result, applied=(*result.applied, "audio")), fallbacks
 
 
 async def _emit_final(
@@ -575,6 +632,11 @@ async def _chain(
         base_fps=jobs[0].geometry["frame_rate"], progress=progress, logger=logger,
         render_fallbacks=render_fallbacks,
     )
+    if recipe.generate_audio:
+        result, fallbacks = await _with_soundtrack(
+            result, fallbacks, layout=layout, count=count,
+            base_fps=jobs[0].geometry["frame_rate"], vae_path=paths.audio_vae, logger=logger,
+        )
     await _emit_final(
         worker, rs.run_id, result=result, fallbacks=fallbacks, raw_params=raw_params,
         advanced=advanced, count=count, num_frames=jobs[0].geometry["num_frames"],

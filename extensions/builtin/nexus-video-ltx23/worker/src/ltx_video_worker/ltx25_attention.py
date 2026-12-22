@@ -1,4 +1,4 @@
-"""Optional SageAttention 2 backend for the LTX-2.5 transformer's unmasked attention.
+"""Optional SageAttention 2 and Sol-Attn backends for the LTX-2.5 transformer's unmasked attention.
 
 Only ``Attention.attention_function`` is swapped; the masked slot is untouched.
 Any unavailability or first-call failure falls back to native SDPA.
@@ -6,16 +6,26 @@ Any unavailability or first-call failure falls back to native SDPA.
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Callable
 from typing import Any
 
 BACKEND_NATIVE = "native"
 BACKEND_SAGE = "sage"
 BACKEND_SAGE_REFINE = "sage_refine"
-_BACKENDS = (BACKEND_NATIVE, BACKEND_SAGE, BACKEND_SAGE_REFINE)
+BACKEND_SOL_REFINE = "sol_refine"
+REFINE_BACKENDS = (BACKEND_SAGE_REFINE, BACKEND_SOL_REFINE)
+_EFFECTIVE_SOL = "sol"
+_BACKENDS = (BACKEND_NATIVE, BACKEND_SAGE, *REFINE_BACKENDS)
 FALLBACK_TAG = "attention:native"
 _MIN_CAPABILITY = (8, 0)
 _SELF_ATTN_NAME = "attn1"
+# NVIDIA's LTX-2.5 refine schedule: the first layer stays dense, later steps prune more.
+_SOL_TAUS = (1.0, 1.25, 1.5)
+_SOL_DENSE_LAYERS = 1
+_SOL_HEAD_DIM = 128
+
+AttentionFn = Callable[..., Any]
 
 
 def normalize_backend(raw: Any) -> str:
@@ -23,19 +33,37 @@ def normalize_backend(raw: Any) -> str:
     return value if value in _BACKENDS else BACKEND_NATIVE
 
 
-def _load_sageattn() -> tuple[Callable[..., Any] | None, str | None]:
-    try:
-        import torch
+def _gpu_problem() -> str | None:
+    import torch
 
-        if not torch.cuda.is_available():
-            return None, "cuda unavailable"
-        capability = tuple(torch.cuda.get_device_capability())
-        if capability < _MIN_CAPABILITY:
-            return None, f"compute capability {capability[0]}.{capability[1]} < 8.0"
+    if not torch.cuda.is_available():
+        return "cuda unavailable"
+    capability = tuple(torch.cuda.get_device_capability())
+    if capability < _MIN_CAPABILITY:
+        return f"compute capability {capability[0]}.{capability[1]} < 8.0"
+    return None
+
+
+def _load_sageattn() -> tuple[AttentionFn | None, str | None]:
+    try:
+        problem = _gpu_problem()
+        if problem is not None:
+            return None, problem
         from sageattention import sageattn
     except Exception as exc:  # noqa: BLE001 — any import/driver failure means unavailable
         return None, f"{type(exc).__name__}: {exc}"
     return sageattn, None
+
+
+def _load_sol_attn() -> tuple[AttentionFn | None, str | None]:
+    try:
+        problem = _gpu_problem()
+        if problem is not None:
+            return None, problem
+        from ._vendor.sol_attn.triton_ref import sol_attn
+    except Exception as exc:  # noqa: BLE001 — any import/driver failure means unavailable
+        return None, f"{type(exc).__name__}: {exc}"
+    return sol_attn, None
 
 
 def _attention_modules(transformer: Any) -> list[Any]:
@@ -71,17 +99,44 @@ def make_sage_attention(sageattn: Callable[..., Any]) -> Callable[..., Any]:
     return attention
 
 
-def _swap_in_sage(
+def make_sol_attention(sol_attn: AttentionFn) -> AttentionFn:
+    """Sol-Attn for one layer; its n-th call is the n-th refine step and picks that tau."""
+    calls = itertools.count()
+
+    def attention(q: Any, k: Any, v: Any, heads: int) -> Any:
+        tau = _SOL_TAUS[min(next(calls), len(_SOL_TAUS) - 1)]
+        batch, tokens, inner = q.shape
+        split = (batch, tokens, heads, _SOL_HEAD_DIM)
+        out = sol_attn(
+            q.reshape(split).contiguous(),
+            k.reshape(split).contiguous(),
+            v.reshape(split).contiguous(),
+            tau=tau,
+            thresh_type="diag",
+        )
+        return out.reshape(batch, tokens, inner)
+
+    return attention
+
+
+def _swap_in(
     transformer: Any, logger: Any, fallbacks: list[str] | None, requested: str, stage: int
 ) -> tuple[str, str | None]:
-    effective = BACKEND_NATIVE
-    sageattn, reason = _load_sageattn()
-    if sageattn is not None and not _attention_modules(transformer):
-        sageattn, reason = None, "no attention modules found"
-    if sageattn is None:
+    uses_sol = requested == BACKEND_SOL_REFINE
+    kernel, reason = _load_sol_attn() if uses_sol else _load_sageattn()
+    modules = _attention_modules(transformer)
+    if kernel is not None and not modules:
+        kernel, reason = None, "no attention modules found"
+    if kernel is None:
         _record_fallback(fallbacks)
+        effective = BACKEND_NATIVE
+    elif uses_sol:
+        sparse = modules[_SOL_DENSE_LAYERS:]
+        _install(sparse, [make_sol_attention(kernel) for _ in sparse], logger, fallbacks, requested)
+        effective = _EFFECTIVE_SOL
     else:
-        _install(transformer, sageattn, logger, fallbacks, requested)
+        sage = make_sage_attention(kernel)
+        _install(modules, [sage] * len(modules), logger, fallbacks, requested)
         effective = BACKEND_SAGE
     logger.info(
         "ltx25.attention_backend",
@@ -96,10 +151,10 @@ def apply_attention_backend(
     logger: Any,
     fallbacks: list[str] | None = None,
 ) -> tuple[str, str | None]:
-    """Load-time swap: sage for "sage"; "sage_refine" stays native for stage 1."""
+    """Load-time swap: sage for "sage"; refine backends stay native for stage 1."""
     requested = normalize_backend(backend)
     if requested == BACKEND_SAGE:
-        return _swap_in_sage(transformer, logger, fallbacks, requested, stage=1)
+        return _swap_in(transformer, logger, fallbacks, requested, stage=1)
     logger.info(
         "ltx25.attention_backend",
         requested=requested, effective=BACKEND_NATIVE, reason=None, stage=1,
@@ -108,10 +163,13 @@ def apply_attention_backend(
 
 
 def apply_refine_attention(
-    transformer: Any, logger: Any, fallbacks: list[str] | None = None
+    transformer: Any,
+    logger: Any,
+    fallbacks: list[str] | None = None,
+    backend: str = BACKEND_SAGE_REFINE,
 ) -> tuple[str, str | None]:
-    """Stage-2 swap for "sage_refine"; same probe, guard and fallback as "sage"."""
-    return _swap_in_sage(transformer, logger, fallbacks, BACKEND_SAGE_REFINE, stage=2)
+    """Stage-2 swap for the refine backends; same probe, guard and fallback as "sage"."""
+    return _swap_in(transformer, logger, fallbacks, backend, stage=2)
 
 
 def _is_cuda_oom(exc: Exception) -> bool:
@@ -131,25 +189,23 @@ def _sync_cuda() -> None:
 
 
 def _install(
-    transformer: Any,
-    sageattn: Callable[..., Any],
+    modules: list[Any],
+    kernels: list[AttentionFn],
     logger: Any,
     fallbacks: list[str] | None,
-    requested: str = BACKEND_SAGE,
+    requested: str,
 ) -> None:
-    modules = _attention_modules(transformer)
     originals = [m.attention_function for m in modules]
-    sage = make_sage_attention(sageattn)
     state = {"verified": False}
 
     def restore() -> None:
         for module, original in zip(modules, originals):
             module.attention_function = original
 
-    def guard(original: Callable[..., Any]) -> Callable[..., Any]:
+    def guard(original: AttentionFn, kernel: AttentionFn) -> AttentionFn:
         def guarded(q: Any, k: Any, v: Any, heads: int) -> Any:
             try:
-                out = sage(q, k, v, heads)
+                out = kernel(q, k, v, heads)
                 if not state["verified"]:
                     _sync_cuda()
                     state["verified"] = True
@@ -169,5 +225,5 @@ def _install(
 
         return guarded
 
-    for module, original in zip(modules, originals):
-        module.attention_function = guard(original)
+    for module, original, kernel in zip(modules, originals, kernels):
+        module.attention_function = guard(original, kernel)

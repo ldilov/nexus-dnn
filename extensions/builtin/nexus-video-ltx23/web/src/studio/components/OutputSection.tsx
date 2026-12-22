@@ -15,7 +15,7 @@ import { formatMegabytes } from "./format";
 import * as css from "./output.css";
 import { Section, Segmented, Toggle } from "./primitives";
 
-type OutputFields = Pick<StudioState, "rife" | "outputFps" | "durationSeconds">;
+type OutputFields = Pick<StudioState, "rife" | "outputFps" | "generateAudio" | "durationSeconds">;
 
 interface OutputSectionProps {
   value: OutputFields;
@@ -65,6 +65,12 @@ export function OutputSection({ value, frame, spec, segmentCount, eta, onChange 
           />
         ) : null}
       </div>
+      <Toggle
+        label="Soundtrack"
+        description="Generate matching sound together with the video. Describe the sounds you want in the prompt."
+        checked={value.generateAudio}
+        onChange={(generateAudio) => onChange({ generateAudio })}
+      />
       <OutputSpecBar seconds={plan.actualSeconds} spec={spec} eta={eta} />
     </Section>
   );

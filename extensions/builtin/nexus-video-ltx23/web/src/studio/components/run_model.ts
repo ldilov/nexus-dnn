@@ -112,6 +112,9 @@ export function fallbackNotice(code: string, run: RenderRun): string {
   if (code === "rife:unavailable") return `RIFE unavailable — delivered at ${run.base_fps} fps`;
   if (code === "esrgan:unavailable") return "Real-ESRGAN unavailable — upscaled with Lanczos instead";
   if (code === "lanczos:failed") return "Upscale unavailable — delivered at the native render resolution";
+  if (code === "audio:unavailable") return "Soundtrack unavailable — delivered without sound";
+  if (code === "dfr:lora_missing") return "High-detail model not installed — used the standard detail pass";
+  if (code === "reference_lora:missing") return "Reference model not installed — rendered without identity guidance";
   return code.replace(/[:_]/g, " ");
 }
 

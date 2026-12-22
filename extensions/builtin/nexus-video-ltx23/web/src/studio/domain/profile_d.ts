@@ -1,5 +1,5 @@
 import { DEFAULT_CUSTOM_RATIO } from "./frame";
-import { DEFAULT_ATTENTION_BACKEND, DEFAULT_CONTEXT_FRAMES, DEFAULT_CONTEXT_TILING, DEFAULT_JOIN_MODE } from "./join";
+import { DEFAULT_ATTENTION_BACKEND, DEFAULT_CONTEXT_FRAMES, DEFAULT_CONTEXT_TILING, DEFAULT_JOIN_MODE, DEFAULT_REFINE_MODE } from "./join";
 import type { Ltx25Knobs, StudioState } from "./types";
 
 export const PROFILE_D_ID = "ltx25-i2v-official";
@@ -40,6 +40,8 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   extendContextFrames: DEFAULT_CONTEXT_FRAMES,
   extendContextTiling: DEFAULT_CONTEXT_TILING,
   attentionBackend: DEFAULT_ATTENTION_BACKEND,
+  generateAudio: false,
+  refineMode: DEFAULT_REFINE_MODE,
   colorLock: false,
   presetId: PROFILE_D_ID,
   knobs: PROFILE_D_KNOBS,

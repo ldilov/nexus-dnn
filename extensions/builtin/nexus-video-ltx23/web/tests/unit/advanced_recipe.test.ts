@@ -18,6 +18,14 @@ describe("isRecommendedRecipe", () => {
   });
 });
 
+describe("detail pass recipe", () => {
+  it("makes high detail Custom and Reset restores standard", () => {
+    const dfr = { ...DEFAULT_STUDIO_STATE, refineMode: "dfr" as const };
+    expect(isRecommendedRecipe(dfr)).toBe(false);
+    expect(isRecommendedRecipe({ ...dfr, ...RECIPE_RESET })).toBe(true);
+  });
+});
+
 describe("attention backend recipe", () => {
   it("makes sage Custom and Reset restores native", () => {
     const sage = { ...DEFAULT_STUDIO_STATE, attentionBackend: "sage" as const };

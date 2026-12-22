@@ -526,10 +526,17 @@ components:
           type: string
           enum: [temporal, width]
           description: How the extend context clip is VAE-encoded. temporal (X1t) tiles over frames; width (X1) tiles spatially for lower VRAM. Ignored in handoff mode. Defaults to temporal.
+        generate_audio:
+          type: boolean
+          description: LTX-2.5. Generate a synchronized soundtrack with the video and mux it into the final file. Defaults to false.
+        refine_mode:
+          type: string
+          enum: [standard, dfr]
+          description: LTX-2.5 full-size pass. standard is the distilled 3-step refine; dfr (Diffusion Fidelity Rendering) adds generated keyframes and the detailing IC-LoRA, slower with more detail. Falls back to standard when the LoRA is not installed. Defaults to standard.
         attention_backend:
           type: string
-          enum: [native, sage, sage_refine]
-          description: LTX-2.5 video self-attention kernel. native is BF16 torch SDPA; sage is SageAttention 2 in both stages (fastest, may rush motion on busy prompts); sage_refine keeps native attention in the half-res motion stage and uses SageAttention only in the full-res refine stage (faster, keeps pacing). Both fall back to native when unavailable. Defaults to native.
+          enum: [native, sage, sage_refine, sol_refine]
+          description: LTX-2.5 video self-attention kernel. native is BF16 torch SDPA; sage is SageAttention 2 in both stages (fastest, may rush motion on busy prompts); sage_refine keeps native attention in the half-res motion stage and uses SageAttention only in the full-res refine stage (faster, keeps pacing); sol_refine uses Sol-Attn sparse BF16 attention only in the refine stage. All fall back to native when unavailable. Defaults to native.
         output_width:
           type: integer
           minimum: 256

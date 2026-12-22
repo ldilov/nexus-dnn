@@ -14,14 +14,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Sequence
 
-from . import ltx25_media
+from . import ltx25_audio, ltx25_dfr, ltx25_media
 from . import ltx25_native as native
 from .ltx25_attention import (
     BACKEND_NATIVE,
-    BACKEND_SAGE_REFINE,
+    REFINE_BACKENDS,
     apply_refine_attention,
     normalize_backend,
 )
+from .ltx25_joint import AudioTrack, StageExtras, audio_latent_count
 from .rpc import ErrorCodes, Notifications
 from .vram import memory_stats, release_cuda_cache
 
@@ -47,6 +48,8 @@ _DEFAULT_EXTEND_CONTEXT_FRAMES = 73
 _DEFAULT_CONTEXT_TILING = "temporal"
 _EXTEND_KEEP_STAGE2 = 16
 _LEAN_STAGE2_FRAMES = 121
+# DFR refines about 1.5x the tokens, so fewer blocks can stay on the card.
+_DFR_KEEP_STAGE2 = 4
 
 _SHIPPED_STAGE2_SIGMAS = (0.909375, 0.725, 0.421875, 0.0)
 
@@ -115,6 +118,17 @@ class RenderRecipe:
     extend_context_frames: int = _DEFAULT_EXTEND_CONTEXT_FRAMES
     extend_context_tiling: str = _DEFAULT_CONTEXT_TILING
     attention_backend: str = BACKEND_NATIVE
+    generate_audio: bool = False
+    refine_mode: str = ltx25_dfr.REFINE_STANDARD
+
+
+@dataclass(frozen=True)
+class SegmentAudio:
+    """Where a segment's soundtrack starts, what it must continue, and where it is saved."""
+
+    path: Path
+    start: int
+    pinned: Any = None
 
 
 def _opt_float(advanced: dict[str, Any], key: str, default: float) -> float:
@@ -214,6 +228,8 @@ def resolve_recipe(raw_params: dict[str, Any], advanced: dict[str, Any]) -> Rend
         or _DEFAULT_EXTEND_CONTEXT_FRAMES,
         extend_context_tiling=_context_tiling(advanced),
         attention_backend=normalize_backend(advanced.get("attention_backend")),
+        generate_audio=bool(advanced.get("generate_audio")),
+        refine_mode=ltx25_dfr.normalize_refine_mode(advanced.get("refine_mode")),
     )
 
 
@@ -311,17 +327,17 @@ def _between_stages_hook(
     keep_stage2: int,
     fallbacks: list[str] | None,
 ) -> Callable[[], None]:
-    """Rebalance, then for `sage_refine` (two-stage only) put sage on the stage-2 transformer."""
+    """Rebalance, then for a refine backend (two-stage only) swap the stage-2 attention."""
     rebalance = _stage2_rebalancer(stack, device, logger, keep_stage1, keep_stage2)
     two_stage = bool(recipe.stage1_samp.get("two_stage", True))
-    if recipe.attention_backend != BACKEND_SAGE_REFINE or not two_stage:
+    if recipe.attention_backend not in REFINE_BACKENDS or not two_stage:
         return rebalance
 
-    def rebalance_then_sage() -> None:
+    def rebalance_then_swap() -> None:
         rebalance()
-        apply_refine_attention(stack.transformer, logger, fallbacks)
+        apply_refine_attention(stack.transformer, logger, fallbacks, recipe.attention_backend)
 
-    return rebalance_then_sage
+    return rebalance_then_swap
 
 
 def _input_image_path(raw_params: dict[str, Any]) -> str | None:
@@ -346,6 +362,7 @@ def encode_prompts(
     device: Any,
     logger: Any,
     resident_layers: int | None = None,
+    with_audio: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Embeds per unique prompt, from ONE Gemma load (torn down on return).
 
@@ -382,6 +399,8 @@ def encode_prompts(
             "neg_mask": neg_mask,
         }
     logger.info("ltx25.text_encoded", prompts=len(unique), guided=neg_hidden is not None)
+    if with_audio:
+        return native.build_video_contexts(paths, out, device, with_audio=True)
     return native.build_video_contexts(paths, out, device)
 
 
@@ -577,6 +596,7 @@ async def render_segment(
     context_video: Path | None = None,
     context_frames: int = 0,
     fallbacks: list[str] | None = None,
+    audio: SegmentAudio | None = None,
 ) -> Path:
     """Render one profile-D clip conditioned on `image_path` and write `out_mp4`.
 
@@ -594,6 +614,11 @@ async def render_segment(
     keep = _resolve_keep_resident(advanced, geometry.get("num_frames"))
     keep2 = _resolve_keep_resident_stage2(advanced, keep, geometry.get("num_frames"))
     generation = int(getattr(rs, "generation_count", 0) or 0)
+    dfr = _dfr_available(recipe, paths, logger, fallbacks)
+    window_frames = geometry["num_frames"]
+    if dfr:
+        geometry = {**geometry, "num_frames": ltx25_dfr.canvas_frames(window_frames)}
+    extras = StageExtras(audio=_audio_track(audio, embeds, geometry, seed))
 
     stack = conditioning = grid_latent = frames = None
     try:
@@ -610,7 +635,7 @@ async def render_segment(
         stack = await run_stage(
             "nvfp4_load_failed", native.load_bundle, paths, logger, device=device,
             keep_resident=keep, attention_backend=recipe.attention_backend, fallbacks=fallbacks,
-            use_reference=recipe.ref_on_stage1 or recipe.ref_on_stage2,
+            use_reference=recipe.ref_on_stage1 or (recipe.ref_on_stage2 and not dfr),
         )
         logger.info(
             "ltx25.loaded",
@@ -643,9 +668,15 @@ async def render_segment(
                 segment_count=segment_count,
                 total_steps=int(recipe.stage1_samp.get("num_inference_steps") or 0),
             )
+            detail_loader = None
+            if dfr:
+                detail_loader = _detail_loader(paths, recipe, advanced, device, logger, fallbacks)
             grid_latent = await run_stage(
                 "denoise_failed",
                 _denoise,
+                extras=extras,
+                detail_loader=detail_loader,
+                context_frames=context_frames,
                 stack=stack,
                 embeds=embeds,
                 geometry=geometry,
@@ -687,12 +718,18 @@ async def render_segment(
             p2._resolve_vae_tiling(advanced),
         )
         grid_latent = None
+        if dfr:
+            frames = frames[:window_frames]
         if context_video is not None:
-            frames = _trim_context(frames, context_frames, geometry["num_frames"])
+            frames = _trim_context(frames, context_frames, window_frames)
         out_mp4.parent.mkdir(parents=True, exist_ok=True)
         await run_stage(
             "encode_failed", ltx25_media.write_segment, frames, out_mp4, geometry["frame_rate"]
         )
+        if audio is not None:
+            kept = audio_latent_count(window_frames, geometry["frame_rate"])
+            latent = extras.audio.latent[:, :, :kept]
+            await run_stage("encode_failed", ltx25_audio.save_window, audio.path, latent, audio.start)
         del frames
         gc.collect()
         await on_progress("written", 1.0)
@@ -700,6 +737,58 @@ async def render_segment(
     finally:
         stack = conditioning = grid_latent = frames = None
         _release_cache_quietly(logger)
+
+
+def _dfr_available(
+    recipe: RenderRecipe, paths: Any, logger: Any, fallbacks: list[str] | None
+) -> bool:
+    if recipe.refine_mode != ltx25_dfr.REFINE_DFR:
+        return False
+    lora = getattr(paths, "detail_lora", None)
+    if lora is not None and Path(lora).is_file():
+        return True
+    logger.warning("ltx25.dfr.lora_missing", path=str(lora))
+    if fallbacks is not None and ltx25_dfr.DETAIL_LORA_MISSING not in fallbacks:
+        fallbacks.append(ltx25_dfr.DETAIL_LORA_MISSING)
+    return False
+
+
+def _audio_track(
+    audio: SegmentAudio | None, embeds: dict[str, Any], geometry: dict[str, int], seed: int
+) -> AudioTrack | None:
+    if audio is None:
+        return None
+    return AudioTrack(
+        length=audio_latent_count(geometry["num_frames"], geometry["frame_rate"]),
+        context=embeds["audio_context"],
+        seed=seed,
+        pinned=audio.pinned,
+    )
+
+
+def _detail_loader(
+    paths: Any,
+    recipe: RenderRecipe,
+    advanced: dict[str, Any],
+    device: Any,
+    logger: Any,
+    fallbacks: list[str] | None,
+) -> Callable[[], Any]:
+    """Loads the DFR stage-2 transformer: detail LoRA, few resident blocks, refine attention."""
+    explicit = _opt_int(advanced, "keep_resident_blocks_stage2")
+    keep = _DFR_KEEP_STAGE2 if explicit is None or explicit < 0 else max(1, explicit)
+
+    def load() -> Any:
+        stack = native.load_bundle(
+            paths, logger, device=device, keep_resident=keep,
+            attention_backend=recipe.attention_backend, fallbacks=fallbacks,
+            detail_lora=Path(paths.detail_lora),
+        )
+        if recipe.attention_backend in REFINE_BACKENDS:
+            apply_refine_attention(stack.transformer, logger, fallbacks, recipe.attention_backend)
+        return stack
+
+    return load
 
 
 def _trim_context(frames: Any, context_frames: int, window: int) -> Any:
@@ -740,12 +829,16 @@ def _denoise(
     stage2_sigmas: list[float] | None = None,
     stage2_samp: dict[str, Any] | None = None,
     between_stages: Callable[[], None] | None = None,
+    extras: StageExtras | None = None,
+    detail_loader: Callable[[], Any] | None = None,
+    context_frames: int = 0,
 ) -> Any:
     """Distilled two-stage denoise (half-res motion, 2x upsample, refine).
 
     `samp['two_stage']` off runs one full-res pass. `stage2_sigmas` overrides
     the refine ladder. `step_cb` fires per step from worker threads, so it must
     be cheap and must not raise. `between_stages` runs after stage 1.
+    `detail_loader` selects DFR.
     """
     from . import ltx2_conditioning as cond
     from . import ltx2_upsampler as ups
@@ -753,9 +846,10 @@ def _denoise(
 
     import torch
 
-    if not bool(samp.get("two_stage", True)):
+    if detail_loader is None and not bool(samp.get("two_stage", True)):
         return p2.run_native_denoise(
-            stack, embeds, geometry, samp, seed, step_cb, logger, conditioning_stage2
+            stack, embeds, geometry, samp, seed, step_cb, logger, conditioning_stage2,
+            extras=extras,
         )
 
     upsampler = ups.load_latent_upsampler(paths.spatial_upsampler, "cpu", logger)
@@ -763,6 +857,15 @@ def _denoise(
         paths.video_vae, torch.device("cpu"), logger
     )
     try:
+        if detail_loader is not None:
+            return ltx25_dfr.run_dfr(
+                stack=stack, reload_for_detail=detail_loader, embeds=embeds, geometry=geometry,
+                samp=samp, seed=seed, step_cb=step_cb,
+                conditioning_stage1=conditioning_stage1,
+                conditioning_stage2=conditioning_stage2,
+                context_frames=context_frames, upsampler=upsampler, vae_encoder=vae_encoder,
+                extras=extras or StageExtras(), logger=logger,
+            )
         grid_refined, _grid_half = p2.run_two_stage_denoise(
             stack,
             embeds,
@@ -778,6 +881,7 @@ def _denoise(
             stage2_sigmas=stage2_sigmas,
             stage2_samp=stage2_samp,
             between_stages=between_stages,
+            extras=extras,
         )
     finally:
         del upsampler, vae_encoder

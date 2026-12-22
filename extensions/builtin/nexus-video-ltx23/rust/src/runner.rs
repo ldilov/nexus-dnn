@@ -1926,6 +1926,11 @@ fn insert_ltx25_keys(block: &mut Value, a: &AdvancedSettings) {
         a.attention_backend
             .and_then(|v| serde_json::to_value(v).ok()),
     );
+    put("generate_audio", a.generate_audio.map(Value::from));
+    put(
+        "refine_mode",
+        a.refine_mode.and_then(|v| serde_json::to_value(v).ok()),
+    );
 }
 
 #[cfg(test)]
@@ -2763,6 +2768,21 @@ mod tests {
         assert_eq!(b["extend_context_frames"].as_u64(), Some(41));
         assert_eq!(b["extend_context_tiling"].as_str(), Some("width"));
         assert_eq!(b["attention_backend"].as_str(), Some("sage"));
+    }
+
+    #[test]
+    fn build_advanced_block_forwards_audio_and_refine_mode_only_when_set() {
+        let advanced = AdvancedSettings {
+            generate_audio: Some(true),
+            refine_mode: Some(crate::schemas::RefineMode::Dfr),
+            ..AdvancedSettings::default()
+        };
+        let set = build_advanced_block(&advanced, "nexus.video.ltx23.fake");
+        assert_eq!(set["generate_audio"].as_bool(), Some(true));
+        assert_eq!(set["refine_mode"].as_str(), Some("dfr"));
+        let unset = build_advanced_block(&AdvancedSettings::default(), "nexus.video.ltx23.fake");
+        assert!(unset.get("generate_audio").is_none());
+        assert!(unset.get("refine_mode").is_none());
     }
 
     #[test]

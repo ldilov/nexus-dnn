@@ -1,5 +1,5 @@
 import { BASE_FPS } from "./length";
-import type { AttentionBackend, ContextTiling, JoinMode, SeamMode, StudioState } from "./types";
+import type { AttentionBackend, ContextTiling, JoinMode, RefineMode, SeamMode, StudioState } from "./types";
 
 export const JOIN_MODES: readonly JoinMode[] = ["extend", "handoff"];
 export const DEFAULT_JOIN_MODE: JoinMode = "extend";
@@ -11,8 +11,11 @@ export const DEFAULT_CONTEXT_TILING: ContextTiling = "temporal";
 /** Stored extend runs from before the knob were encoded width-tiled (X1). */
 export const LEGACY_CONTEXT_TILING: ContextTiling = "width";
 
-export const ATTENTION_BACKENDS: readonly AttentionBackend[] = ["native", "sage_refine", "sage"];
+export const ATTENTION_BACKENDS: readonly AttentionBackend[] = ["native", "sol_refine", "sage_refine", "sage"];
 export const DEFAULT_ATTENTION_BACKEND: AttentionBackend = "native";
+
+export const REFINE_MODES: readonly RefineMode[] = ["standard", "dfr"];
+export const DEFAULT_REFINE_MODE: RefineMode = "standard";
 
 export type RecipeId = "x1t" | "x1" | "handoff";
 export interface Recipe {

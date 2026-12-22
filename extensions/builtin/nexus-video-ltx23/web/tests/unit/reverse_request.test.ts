@@ -139,6 +139,8 @@ describe("attention backend restore", () => {
     expect(requestToStudioState(stored, DEFAULT_STUDIO_STATE).attentionBackend).toBe("sage");
     const refine = buildLtx25Request({ ...DEFAULT_STUDIO_STATE, prompt: "p", imageArtifactId: "img", attentionBackend: "sage_refine" });
     expect(requestToStudioState(refine, DEFAULT_STUDIO_STATE).attentionBackend).toBe("sage_refine");
+    const rich = buildLtx25Request({ ...DEFAULT_STUDIO_STATE, prompt: "p", imageArtifactId: "img", generateAudio: true, refineMode: "dfr" });
+    expect(requestToStudioState(rich, DEFAULT_STUDIO_STATE)).toMatchObject({ generateAudio: true, refineMode: "dfr" });
     const { attention_backend: _a, ...advanced } = stored.advanced ?? {};
     expect(requestToStudioState({ ...stored, advanced }, { ...DEFAULT_STUDIO_STATE, attentionBackend: "sage" }).attentionBackend).toBe("native");
   });

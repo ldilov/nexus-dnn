@@ -34,6 +34,7 @@ from typing import Any
 
 from . import ltx25_attention
 from . import ltx25_nvfp4_loader as nvfp4
+from .ltx25_dfr import DETAIL_LORA_STRENGTH
 from .ltx25_media import read_tail_frames
 
 # --------------------------------------------------------------------------
@@ -230,17 +231,18 @@ def encode_prompts_with_gemma(
 
 
 def build_video_contexts(
-    paths: Any, embeds: dict[str, dict[str, Any]], device: Any
+    paths: Any, embeds: dict[str, dict[str, Any]], device: Any, with_audio: bool = False
 ) -> dict[str, dict[str, Any]]:
     """Run the embeddings connectors once, park the contexts on CPU, free them.
 
     Returns a copy of ``embeds`` whose entries also carry ``video_context`` and
-    ``neg_video_context`` as ``(encoding, mask)`` CPU tuples. The connector
+    ``neg_video_context`` as ``(encoding, mask)`` CPU tuples, plus
+    ``audio_context`` when ``with_audio``. The connector
     processor is deleted before return so it holds no VRAM during denoise.
     """
     import torch
 
-    from .pipeline_ltx2 import _build_video_context
+    from .pipeline_ltx2 import _build_audio_context, _build_video_context
 
     processor, _missing = nvfp4.load_embedding_connectors(
         paths.transformer, paths.text_encoder, device=device
@@ -266,6 +268,9 @@ def build_video_contexts(
                 "video_context": run(entry["pos_hidden"], entry["pos_mask"]),
                 "neg_video_context": neg,
             }
+            if with_audio:
+                audio = _build_audio_context(shim, entry["pos_hidden"], entry["pos_mask"])
+                out[prompt]["audio_context"] = audio.cpu()
     finally:
         del processor, shim
         gc.collect()
@@ -294,8 +299,11 @@ def load_bundle(
     attention_backend: str | None = None,
     fallbacks: list[str] | None = None,
     use_reference: bool = False,
+    detail_lora: Path | None = None,
 ) -> Ltx25Stack:
-    """Load the NVFP4 transformer; `use_reference` fuses the Ingredients IC-LoRA.
+    """Load the NVFP4 transformer with at most one LoRA fused into its weights.
+
+    `detail_lora` is the DFR detailing LoRA; `use_reference` fuses Ingredients.
 
     Connectors are loaded elsewhere (`build_video_contexts`). ``keep_resident``
     keeps that many blocks on the GPU and streams the rest; a partial slice
@@ -306,8 +314,12 @@ def load_bundle(
     if device is None:
         device = _resolve_device()
 
-    lora = _reference_lora(paths, logger, fallbacks) if use_reference else None
-    strength = float(getattr(paths, "lora_strength", 1.0) or 1.0)
+    lora, strength = None, 1.0
+    if detail_lora is not None:
+        lora, strength = detail_lora, DETAIL_LORA_STRENGTH
+    elif use_reference:
+        lora = _reference_lora(paths, logger, fallbacks)
+        strength = float(getattr(paths, "lora_strength", 1.0) or 1.0)
     result = nvfp4.load_transformer(
         paths.transformer,
         device=device,

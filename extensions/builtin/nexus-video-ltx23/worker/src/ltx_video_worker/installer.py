@@ -117,6 +117,17 @@ PROFILE_MULTI_REPO: dict[str, list[tuple[str, list[str]]]] = {
     ],
 }
 
+# Downloaded after the required repos. A failure (e.g. a licence not yet accepted)
+# is reported but never blocks or un-installs the profile.
+PROFILE_OPTIONAL_REPO: dict[str, list[tuple[str, list[str]]]] = {
+    "rtx50-ltx25-nvfp4": [
+        (
+            "Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler",
+            ["ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"],
+        ),
+    ],
+}
+
 SENTINEL_NAME = ".nexus-install-complete"
 
 # Bounded buffer so a chatty resolver can't OOM the worker — the most
@@ -663,6 +674,24 @@ async def _run_multi_repo_install(
             "ltx.video.install.done",
             {"profile": profile, "repo": repo, "dest": result.resolved},
         )
+    await _install_optional_repos(
+        worker, profile=profile, host_data_dir=host_data_dir, event="ltx.video.install.progress"
+    )
+
+
+async def _install_optional_repos(
+    worker, *, profile: str, host_data_dir: str, event: str
+) -> None:
+    for repo, patterns in PROFILE_OPTIONAL_REPO.get(profile, []):
+        dest = _dest_dir(host_data_dir, repo)
+        result = await _do_snapshot_download(
+            profile=profile, repo=repo, dest=dest, allow_patterns=patterns
+        )
+        output = f"installed optional {repo}"
+        if isinstance(result, _DownloadFailure):
+            output = f"skipped optional {repo}: {result.message}"
+        payload = {"profile": profile, "repo": repo, "phase": "optional_weights", "output": output}
+        await worker.emit_notification(event, payload)
 
 
 async def _run_runtime_install_multi(
@@ -784,6 +813,10 @@ async def _run_runtime_install_multi(
             "ltx.video.runtime.install.done",
             {"profile": profile, "repo": repo, "dest": result.resolved},
         )
+    await _install_optional_repos(
+        worker, profile=profile, host_data_dir=host_data_dir,
+        event="ltx.video.runtime.install.progress",
+    )
 
 
 def _write_sentinel(resolved_dir: str, *, profile: str, repo: str) -> bool:
