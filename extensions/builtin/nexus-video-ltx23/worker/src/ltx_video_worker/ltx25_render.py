@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Sequence
 
+from . import ltx25_media
 from . import ltx25_native as native
 from .ltx25_attention import (
     BACKEND_NATIVE,
@@ -609,6 +610,7 @@ async def render_segment(
         stack = await run_stage(
             "nvfp4_load_failed", native.load_bundle, paths, logger, device=device,
             keep_resident=keep, attention_backend=recipe.attention_backend, fallbacks=fallbacks,
+            use_reference=recipe.ref_on_stage1 or recipe.ref_on_stage2,
         )
         logger.info(
             "ltx25.loaded",
@@ -688,7 +690,9 @@ async def render_segment(
         if context_video is not None:
             frames = _trim_context(frames, context_frames, geometry["num_frames"])
         out_mp4.parent.mkdir(parents=True, exist_ok=True)
-        await run_stage("encode_failed", p2._write_frames_as_mp4, frames, out_mp4, geometry["frame_rate"])
+        await run_stage(
+            "encode_failed", ltx25_media.write_segment, frames, out_mp4, geometry["frame_rate"]
+        )
         del frames
         gc.collect()
         await on_progress("written", 1.0)

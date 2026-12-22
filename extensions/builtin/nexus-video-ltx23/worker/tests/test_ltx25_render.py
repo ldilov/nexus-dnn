@@ -197,9 +197,38 @@ def test_load_bundle_fuses_the_lora_when_present(monkeypatch, tmp_path):
 
     P.lora = lora
 
-    N.load_bundle(P(), _Log())
+    N.load_bundle(P(), _Log(), use_reference=True)
     assert seen["lora_path"] == lora
     assert seen["lora_strength"] == 1.0
+
+
+def _load_with_lora(monkeypatch, lora, **kwargs):
+    seen: dict = {}
+    result = SimpleNamespace(transformer="M", quantised_layers=1, tensors_loaded=1)
+
+    def fake_load(path, **kw):
+        seen.update(kw)
+        return result
+
+    monkeypatch.setattr(N.nvfp4, "load_transformer", fake_load)
+    monkeypatch.setattr(N, "_resolve_device", lambda: "cpu")
+    paths = SimpleNamespace(transformer=Path("t"), text_encoder=Path("te"), lora=lora)
+    N.load_bundle(paths, _Log(), **kwargs)
+    return seen["lora_path"]
+
+
+def test_plain_render_does_not_fuse_an_installed_reference_lora(monkeypatch, tmp_path):
+    lora = tmp_path / "lora.safetensors"
+    lora.write_bytes(b"x")
+    assert _load_with_lora(monkeypatch, lora) is None
+
+
+def test_missing_reference_lora_is_reported_when_reference_is_on(monkeypatch, tmp_path):
+    fallbacks: list[str] = []
+    missing = tmp_path / "absent.safetensors"
+    fused = _load_with_lora(monkeypatch, missing, use_reference=True, fallbacks=fallbacks)
+    assert fused is None
+    assert fallbacks == ["reference_lora:missing"]
 
 
 def test_lora_strength_is_honoured_from_paths(monkeypatch, tmp_path):
@@ -233,7 +262,7 @@ def test_lora_strength_is_honoured_from_paths(monkeypatch, tmp_path):
 
     P.lora = lora
 
-    N.load_bundle(P(), _Log())
+    N.load_bundle(P(), _Log(), use_reference=True)
     assert seen["lora_strength"] == 0.75
 
 
@@ -635,7 +664,7 @@ def _patch_render_stack(monkeypatch, order, fail_load=False, refs=None, decode_r
     monkeypatch.setattr(R, "memory_stats", lambda g: {})
     monkeypatch.setattr(p2, "evict_transformer", fake_evict)
     monkeypatch.setattr(p2, "decode_grid_to_frames", fake_decode)
-    monkeypatch.setattr(p2, "_write_frames_as_mp4", fake_write)
+    monkeypatch.setattr(R.ltx25_media, "write_segment", fake_write)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "synchronize", lambda *a: order.append(("sync",)))
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: order.append(("empty_cache",)))
@@ -800,7 +829,7 @@ def _render_extend(monkeypatch, tmp_path, *, decoded=193, context_frames=73, adv
         lambda grid, paths, device, logger, n, tiling: list(range(decoded)),
     )
     monkeypatch.setattr(
-        p2, "_write_frames_as_mp4", lambda frames, path, fps: written.update(frames=list(frames))
+        R.ltx25_media, "write_segment", lambda frames, path, fps: written.update(frames=list(frames))
     )
     monkeypatch.setattr(N, "encode_context_clip", lambda *a, **k: _Latent("CTX"), raising=False)
 

@@ -27,6 +27,8 @@ FIT_MODES = ("trim", "pad")
 _BRIDGE_FRAMES = 3
 _CRF = "14"
 _PAIR_FPS = 2
+# swscale truncates by default, darkening every RGB/YUV round trip by about 1/255.
+ACCURATE_SWS = "accurate_rnd+full_chroma_int+full_chroma_inp+bicubic"
 _ESRGAN_MIN_SCALE = 1.5
 _BRIDGE_LINEAR = "bridge:linear"
 
@@ -120,7 +122,7 @@ def fit_dims(width: int, height: int, short_side: int) -> tuple[int, int]:
 
 def _decode_frames(mp4: Path, outdir: Path) -> list[Path]:
     outdir.mkdir(parents=True, exist_ok=True)
-    _run("-i", str(mp4), "-vsync", "0", str(outdir / "%06d.png"))
+    _run("-i", str(mp4), "-vsync", "0", "-sws_flags", ACCURATE_SWS, str(outdir / "%06d.png"))
     return sorted(outdir.glob("*.png"))
 
 
@@ -133,7 +135,7 @@ def _encode_frames(frames: Sequence[Path], out: Path, fps: int, workdir: Path) -
         out.parent.mkdir(parents=True, exist_ok=True)
         _run(
             "-framerate", str(fps), "-i", str(seq / "%06d.png"),
-            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-vf", f"scale=trunc(iw/2)*2:trunc(ih/2)*2:flags={ACCURATE_SWS}",
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", _CRF,
             "-preset", "medium", "-r", str(fps), "-movflags", "+faststart", str(out),
         )
@@ -153,7 +155,10 @@ def _frame_size(mp4: Path, workdir: Path) -> tuple[int, int]:
 def extract_tail_frame(mp4: Path, out_png: Path) -> Path:
     """Write the final frame of ``mp4`` to ``out_png``."""
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    _run("-sseof", "-1", "-i", str(mp4), "-update", "1", "-vsync", "0", str(out_png))
+    _run(
+        "-sseof", "-1", "-i", str(mp4), "-update", "1", "-vsync", "0",
+        "-sws_flags", ACCURATE_SWS, str(out_png),
+    )
     return out_png
 
 

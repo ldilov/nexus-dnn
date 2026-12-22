@@ -34,6 +34,7 @@ from typing import Any
 
 from . import ltx25_attention
 from . import ltx25_nvfp4_loader as nvfp4
+from .ltx25_media import read_tail_frames
 
 # --------------------------------------------------------------------------
 # Constants
@@ -57,6 +58,8 @@ _DIM_SNAP = 64
 # Default render geometry — the SINGLE source of truth, consumed by both
 # `resolve_geometry` (below) and `pipeline_ltx25`'s ack/`models.list`.
 #
+REFERENCE_LORA_MISSING = "reference_lora:missing"
+
 # Width/height are DOUBLE the IC-LoRA trained bucket on purpose: the pipeline
 # halves the request for stage 1, so 1536x896 puts stage 1 at exactly the
 # trained 768x448. Requesting the trained bucket literally runs stage 1 at
@@ -271,6 +274,17 @@ def build_video_contexts(
     return out
 
 
+def _reference_lora(paths: Any, logger: Any, fallbacks: list[str] | None) -> Path | None:
+    """The Ingredients IC-LoRA, or None with a visible fallback when it is not installed."""
+    lora = getattr(paths, "lora", None)
+    if lora and Path(lora).is_file():
+        return Path(lora)
+    logger.warning("ltx25.reference_lora_missing", path=str(lora))
+    if fallbacks is not None and REFERENCE_LORA_MISSING not in fallbacks:
+        fallbacks.append(REFERENCE_LORA_MISSING)
+    return None
+
+
 def load_bundle(
     paths: Any,
     logger: Any,
@@ -279,8 +293,9 @@ def load_bundle(
     keep_resident: int | None = None,
     attention_backend: str | None = None,
     fallbacks: list[str] | None = None,
+    use_reference: bool = False,
 ) -> Ltx25Stack:
-    """Load the NVFP4 transformer with the IC-LoRA fused into the state dict.
+    """Load the NVFP4 transformer; `use_reference` fuses the Ingredients IC-LoRA.
 
     Connectors are loaded elsewhere (`build_video_contexts`). ``keep_resident``
     keeps that many blocks on the GPU and streams the rest; a partial slice
@@ -291,12 +306,12 @@ def load_bundle(
     if device is None:
         device = _resolve_device()
 
-    lora = getattr(paths, "lora", None)
+    lora = _reference_lora(paths, logger, fallbacks) if use_reference else None
     strength = float(getattr(paths, "lora_strength", 1.0) or 1.0)
     result = nvfp4.load_transformer(
         paths.transformer,
         device=device,
-        lora_path=lora if lora and Path(lora).is_file() else None,
+        lora_path=lora,
         lora_strength=strength,
         block_units=keep_resident,
     )
@@ -308,7 +323,7 @@ def load_bundle(
         "ltx25.native_stack_assembled",
         quantised_layers=result.quantised_layers,
         transformer_tensors=result.tensors_loaded,
-        lora_fused=bool(lora and Path(lora).is_file()),
+        lora_fused=lora is not None,
     )
     return Ltx25Stack(
         transformer=result.transformer,
@@ -499,21 +514,6 @@ _CONTEXT_TILE_FRAMES_OVERLAP = 16
 _CONTEXT_TEMPORAL_TILE_THRESHOLD = _CONTEXT_TILE_FRAMES + 1
 
 
-def _read_tail_frames(mp4: Path, count: int) -> list[Any]:
-    """Last `count` frames of `mp4` as PIL images."""
-    from collections import deque
-
-    import av
-
-    tail: deque[Any] = deque(maxlen=count)
-    with av.open(str(mp4)) as container:
-        for frame in container.decode(video=0):
-            tail.append(frame)
-    if len(tail) < count:
-        raise RuntimeError(f"{mp4} has {len(tail)} frames, fewer than the {count} context frames")
-    return [f.to_image() for f in tail]
-
-
 def _context_tile_config(tiling: str, width: int, context_frames: int) -> Any:
     """Tile config for the context encode, or None for a plain encode."""
     from ltx_core.tiling import DimensionSizeConfig, TileSizeConfig
@@ -546,7 +546,7 @@ def encode_context_clip(
     import torch
 
     width, height = geometry["width"], geometry["height"]
-    frames = _read_tail_frames(Path(mp4), int(context_frames))
+    frames = read_tail_frames(Path(mp4), int(context_frames))
     arr = np.stack(
         [np.asarray(_cover_crop(f.convert("RGB"), width, height), dtype=np.float32) for f in frames]
     )
