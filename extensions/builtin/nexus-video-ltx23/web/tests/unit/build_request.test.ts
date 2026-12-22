@@ -141,15 +141,6 @@ describe("buildLtx25Request", () => {
   });
 });
 
-describe("soundtrack and detail pass", () => {
-  it("is silent and standard by default and emits both choices when set", () => {
-    expect(buildLtx25Request(DEFAULT_STUDIO_STATE).advanced).toMatchObject({ generate_audio: false, refine_mode: "standard", classic_look: false });
-    expect(buildLtx25Request({ ...DEFAULT_STUDIO_STATE, classicLook: true }).advanced).toMatchObject({ classic_look: true });
-    const chosen = { ...DEFAULT_STUDIO_STATE, generateAudio: true, refineMode: "dfr" as const };
-    expect(buildLtx25Request(chosen).advanced).toMatchObject({ generate_audio: true, refine_mode: "dfr" });
-  });
-});
-
 describe("attention backend", () => {
   it("emits native by default and sage when selected", () => {
     expect(buildLtx25Request(DEFAULT_STUDIO_STATE).advanced).toMatchObject({ attention_backend: "native" });

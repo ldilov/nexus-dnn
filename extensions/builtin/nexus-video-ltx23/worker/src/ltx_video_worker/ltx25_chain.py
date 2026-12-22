@@ -12,18 +12,16 @@ import asyncio
 import gc
 import importlib
 import shutil
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Sequence
 from typing import Any, Callable
 
-from . import ltx25_audio
 from .io_safety import sanitize_workdir
 from .ltx25_render import (
     ProgressFn,
     RenderRecipe,
     RenderStageError,
-    SegmentAudio,
     SegmentCancelled,
     _input_image_path,
     _join_mode,
@@ -77,9 +75,6 @@ class ChainLayout:
 
     def tail(self, index: int) -> Path:
         return self.segment_dir(index) / "last_frame.png"
-
-    def audio(self, index: int) -> Path:
-        return self.segment_dir(index) / "audio.safetensors"
 
     @property
     def reference(self) -> Path:
@@ -309,8 +304,6 @@ async def _encode_for(
         if recipe.gemma_resident_layers is None
         else {"resident_layers": recipe.gemma_resident_layers}
     )
-    if recipe.generate_audio:
-        offload["with_audio"] = True
     return await run_stage(
         "text_encode_failed",
         encode_prompts,
@@ -321,46 +314,6 @@ async def _encode_for(
         logger=logger,
         **offload,
     )
-
-
-def _seam_overlap(advanced: dict[str, Any], logger: Any) -> int:
-    """Frames each later segment repeats: a cut drops one, a bridge replaces what it drops."""
-    if _seam_mode(advanced, logger) == "rife_bridge":
-        return 0
-    return 1
-
-
-def _segment_audio(
-    job: SegmentJob,
-    layout: ChainLayout,
-    recipe: RenderRecipe,
-    fallbacks: list[str] | None,
-    logger: Any,
-    seam_overlap: int = 1,
-) -> SegmentAudio | None:
-    """The soundtrack slot of `job`, or None when audio is off or an earlier part has none."""
-    if not recipe.generate_audio:
-        return None
-    path = layout.audio(job.index)
-    if job.index == 0:
-        return SegmentAudio(path, start=0)
-    try:
-        timeline = ltx25_audio.load_timeline([layout.audio(i) for i in range(job.index)])
-        frames_before = _stitched_frames(layout, job.index, seam_overlap)
-    except Exception as exc:  # noqa: BLE001 — a silent video beats a failed render
-        ltx25_audio.record_unavailable(logger, fallbacks, exc)
-        return None
-    shared = job.context_frames or seam_overlap
-    start = ltx25_audio.window_start(frames_before, shared, job.geometry["frame_rate"])
-    pinned = timeline[:, :, start:] if job.context_frames else None
-    return SegmentAudio(path, start=start, pinned=pinned)
-
-
-def _stitched_frames(layout: ChainLayout, count: int, seam_overlap: int) -> int:
-    counts = [_raw_frame_count(layout.raw(i)) for i in range(count)]
-    if not all(counts):
-        raise RuntimeError(f"unreadable segment clip among {counts}")
-    return sum(counts) - seam_overlap * (count - 1)
 
 
 async def _render_job(
@@ -392,10 +345,6 @@ async def _render_job(
             "effective_prompt": job.prompt,
         },
     )
-    slot = _segment_audio(
-        job, layout, recipe, fallbacks, logger, _seam_overlap(advanced, logger)
-    )
-    audio = {} if slot is None else {"audio": slot}
     raw = await render_segment(
         worker,
         rs,
@@ -415,7 +364,6 @@ async def _render_job(
         context_video=context_video,
         context_frames=job.context_frames,
         fallbacks=fallbacks,
-        **audio,
     )
     tail = await run_stage(
         "tail_extract_failed", _post().extract_tail_frame, raw, layout.tail(job.index)
@@ -512,27 +460,6 @@ async def _stitch_and_post(
     if fallbacks:
         logger.info("ltx25.post_fallbacks", fallbacks=fallbacks)
     return result, fallbacks
-
-
-async def _with_soundtrack(
-    result: Any, fallbacks: list[str], *, layout: ChainLayout, count: int,
-    base_fps: int, vae_path: Path, logger: Any,
-) -> tuple[Any, list[str]]:
-    """Mux the joined soundtrack into the final video; a failure keeps the silent video."""
-    import torch
-
-    segments = [layout.audio(i) for i in range(count)]
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    try:
-        seconds = (_raw_frame_count(layout.stitched) or 0) / base_fps
-        await asyncio.to_thread(
-            ltx25_audio.add_soundtrack, Path(result.path), segments, vae_path, device, seconds
-        )
-    except Exception as exc:  # noqa: BLE001 — the rendered video is still good without sound
-        reported = list(fallbacks)
-        ltx25_audio.record_unavailable(logger, reported, exc)
-        return result, reported
-    return replace(result, applied=(*result.applied, "audio")), fallbacks
 
 
 async def _emit_final(
@@ -648,11 +575,6 @@ async def _chain(
         base_fps=jobs[0].geometry["frame_rate"], progress=progress, logger=logger,
         render_fallbacks=render_fallbacks,
     )
-    if recipe.generate_audio:
-        result, fallbacks = await _with_soundtrack(
-            result, fallbacks, layout=layout, count=count,
-            base_fps=jobs[0].geometry["frame_rate"], vae_path=paths.audio_vae, logger=logger,
-        )
     await _emit_final(
         worker, rs.run_id, result=result, fallbacks=fallbacks, raw_params=raw_params,
         advanced=advanced, count=count, num_frames=jobs[0].geometry["num_frames"],

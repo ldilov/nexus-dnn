@@ -10,7 +10,6 @@ import {
   PROFILE_D_ID,
   PROFILE_D_KNOBS,
   type AttentionBackend,
-  type RefineMode,
   type Sampler,
   type SeamMode,
   effectiveSeamMode,
@@ -38,14 +37,8 @@ const SEAMS: readonly { value: SeamMode; label: string }[] = [
 
 const ATTENTIONS: readonly { value: AttentionBackend; label: string }[] = [
   { value: "native", label: "Native (BF16)" },
-  { value: "sol_refine", label: "Sol · refine only" },
   { value: "sage_refine", label: "Sage · refine only" },
   { value: "sage", label: "Sage · full" },
-];
-
-const REFINES: readonly { value: RefineMode; label: string }[] = [
-  { value: "standard", label: "Standard" },
-  { value: "dfr", label: "High detail" },
 ];
 
 const two = (v: number): string => v.toFixed(2);
@@ -119,20 +112,9 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
           />
         </div>
         <div className={s.field}>
-          <span className={s.label}>Detail pass</span>
-          <Segmented label="Detail pass" options={REFINES} value={value.refineMode} onChange={(refineMode) => onChange({ refineMode })} />
-          <p className={s.hint}>High detail re-renders each range from generated keyframes. Slower and uses more memory.</p>
-        </div>
-        <Toggle
-          label="Classic look"
-          description="The look of older renders: the camera tends to push in to the face. Off follows the prompt more closely."
-          checked={value.classicLook}
-          onChange={(classicLook) => onChange({ classicLook })}
-        />
-        <div className={s.field}>
           <span className={s.label}>Attention</span>
           <Segmented label="Attention" options={ATTENTIONS} value={value.attentionBackend} onChange={(attentionBackend) => onChange({ attentionBackend })} />
-          <p className={s.hint}>Refine only = faster, keeps pacing. Sol skips low-impact detail links; Sage uses lower precision. Sage full may rush motion on busy prompts. Falls back to Native if unavailable.</p>
+          <p className={s.hint}>Refine only = faster, keeps pacing. Full = fastest, may rush motion on busy prompts. Falls back to Native if unavailable.</p>
         </div>
         <div className={css.pair}>
           <div className={s.field}>

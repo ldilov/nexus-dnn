@@ -34,8 +34,6 @@ from typing import Any
 
 from . import ltx25_attention
 from . import ltx25_nvfp4_loader as nvfp4
-from .ltx25_dfr import DETAIL_LORA_STRENGTH
-from .ltx25_media import read_tail_frames
 
 # --------------------------------------------------------------------------
 # Constants
@@ -50,8 +48,6 @@ DISTILLED_SIGMA_VALUES = (
 )
 # Stage-2 refine is a strict subset of the same ladder (3 steps + terminal).
 STAGE_2_DISTILLED_SIGMA_VALUES = (0.909375, 0.725, 0.421875, 0.0)
-
-REFERENCE_LORA_MISSING = "reference_lora:missing"
 
 _LATENT_CHANNELS = 128
 _VAE_TIME_SCALE = 8
@@ -231,18 +227,17 @@ def encode_prompts_with_gemma(
 
 
 def build_video_contexts(
-    paths: Any, embeds: dict[str, dict[str, Any]], device: Any, with_audio: bool = False
+    paths: Any, embeds: dict[str, dict[str, Any]], device: Any
 ) -> dict[str, dict[str, Any]]:
     """Run the embeddings connectors once, park the contexts on CPU, free them.
 
     Returns a copy of ``embeds`` whose entries also carry ``video_context`` and
-    ``neg_video_context`` as ``(encoding, mask)`` CPU tuples, plus
-    ``audio_context`` when ``with_audio``. The connector
+    ``neg_video_context`` as ``(encoding, mask)`` CPU tuples. The connector
     processor is deleted before return so it holds no VRAM during denoise.
     """
     import torch
 
-    from .pipeline_ltx2 import _build_audio_context, _build_video_context
+    from .pipeline_ltx2 import _build_video_context
 
     processor, _missing = nvfp4.load_embedding_connectors(
         paths.transformer, paths.text_encoder, device=device
@@ -268,26 +263,12 @@ def build_video_contexts(
                 "video_context": run(entry["pos_hidden"], entry["pos_mask"]),
                 "neg_video_context": neg,
             }
-            if with_audio:
-                audio = _build_audio_context(shim, entry["pos_hidden"], entry["pos_mask"])
-                out[prompt]["audio_context"] = audio.cpu()
     finally:
         del processor, shim
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
     return out
-
-
-def _reference_lora(paths: Any, logger: Any, fallbacks: list[str] | None) -> Path | None:
-    """The Ingredients IC-LoRA, or None with a visible fallback when it is not installed."""
-    lora = getattr(paths, "lora", None)
-    if lora and Path(lora).is_file():
-        return Path(lora)
-    logger.warning("ltx25.reference_lora_missing", path=str(lora))
-    if fallbacks is not None and REFERENCE_LORA_MISSING not in fallbacks:
-        fallbacks.append(REFERENCE_LORA_MISSING)
-    return None
 
 
 def load_bundle(
@@ -298,12 +279,8 @@ def load_bundle(
     keep_resident: int | None = None,
     attention_backend: str | None = None,
     fallbacks: list[str] | None = None,
-    use_reference: bool = False,
-    detail_lora: Path | None = None,
 ) -> Ltx25Stack:
-    """Load the NVFP4 transformer with at most one LoRA fused into its weights.
-
-    `detail_lora` is the DFR detailing LoRA; `use_reference` fuses Ingredients.
+    """Load the NVFP4 transformer with the IC-LoRA fused into the state dict.
 
     Connectors are loaded elsewhere (`build_video_contexts`). ``keep_resident``
     keeps that many blocks on the GPU and streams the rest; a partial slice
@@ -314,16 +291,12 @@ def load_bundle(
     if device is None:
         device = _resolve_device()
 
-    lora, strength = None, 1.0
-    if detail_lora is not None:
-        lora, strength = detail_lora, DETAIL_LORA_STRENGTH
-    elif use_reference:
-        lora = _reference_lora(paths, logger, fallbacks)
-        strength = float(getattr(paths, "lora_strength", 1.0) or 1.0)
+    lora = getattr(paths, "lora", None)
+    strength = float(getattr(paths, "lora_strength", 1.0) or 1.0)
     result = nvfp4.load_transformer(
         paths.transformer,
         device=device,
-        lora_path=lora,
+        lora_path=lora if lora and Path(lora).is_file() else None,
         lora_strength=strength,
         block_units=keep_resident,
     )
@@ -335,7 +308,7 @@ def load_bundle(
         "ltx25.native_stack_assembled",
         quantised_layers=result.quantised_layers,
         transformer_tensors=result.tensors_loaded,
-        lora_fused=lora is not None,
+        lora_fused=bool(lora and Path(lora).is_file()),
     )
     return Ltx25Stack(
         transformer=result.transformer,
@@ -526,6 +499,21 @@ _CONTEXT_TILE_FRAMES_OVERLAP = 16
 _CONTEXT_TEMPORAL_TILE_THRESHOLD = _CONTEXT_TILE_FRAMES + 1
 
 
+def _read_tail_frames(mp4: Path, count: int) -> list[Any]:
+    """Last `count` frames of `mp4` as PIL images."""
+    from collections import deque
+
+    import av
+
+    tail: deque[Any] = deque(maxlen=count)
+    with av.open(str(mp4)) as container:
+        for frame in container.decode(video=0):
+            tail.append(frame)
+    if len(tail) < count:
+        raise RuntimeError(f"{mp4} has {len(tail)} frames, fewer than the {count} context frames")
+    return [f.to_image() for f in tail]
+
+
 def _context_tile_config(tiling: str, width: int, context_frames: int) -> Any:
     """Tile config for the context encode, or None for a plain encode."""
     from ltx_core.tiling import DimensionSizeConfig, TileSizeConfig
@@ -558,7 +546,7 @@ def encode_context_clip(
     import torch
 
     width, height = geometry["width"], geometry["height"]
-    frames = read_tail_frames(Path(mp4), int(context_frames))
+    frames = _read_tail_frames(Path(mp4), int(context_frames))
     arr = np.stack(
         [np.asarray(_cover_crop(f.convert("RGB"), width, height), dtype=np.float32) for f in frames]
     )

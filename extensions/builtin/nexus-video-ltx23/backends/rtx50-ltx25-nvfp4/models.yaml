@@ -64,12 +64,3 @@ models:
     quantization: nvfp4
     size_gb_approx: 1.3
     notes: "Identity IC-LoRA (Ingredients). Separate gated repo. 480 `lora_A`/`lora_B` pairs, `reference_downscale_factor: 1`, no `alpha` keys (so no rescale). Fuses through `policy.fuse_rule` = `nvfp4_fuse_rule`, NOT bf16. Stage-1 only: stage 2 is built LoRA-free and reference-free, so judge identity on final frames."
-  - id: "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler"
-    provider: huggingface
-    repo: "Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler"
-    files:
-      - "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"
-    role: optional
-    quantization: none
-    size_gb_approx: 0.33
-    notes: "Detailing IC-LoRA for `refine_mode: dfr`. Separate gated repo; fused at 0.5 into the stage-2 transformer only. Without it DFR falls back to the standard refine."

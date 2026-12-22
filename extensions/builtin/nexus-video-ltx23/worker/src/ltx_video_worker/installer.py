@@ -117,19 +117,6 @@ PROFILE_MULTI_REPO: dict[str, list[tuple[str, list[str]]]] = {
     ],
 }
 
-# Downloaded after the required repos. A failure (e.g. a licence not yet accepted)
-# is reported but never blocks or un-installs the profile.
-PROFILE_OPTIONAL_REPO: dict[str, list[tuple[str, list[str]]]] = {
-    "rtx50-ltx25-nvfp4": [
-        (
-            "Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler",
-            ["ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"],
-        ),
-    ],
-}
-
-OPTIONAL_REPO_TIMEOUT_S = 900.0
-
 SENTINEL_NAME = ".nexus-install-complete"
 
 # Bounded buffer so a chatty resolver can't OOM the worker — the most
@@ -641,7 +628,6 @@ async def _run_multi_repo_install(
     host_data_dir: str,
 ) -> None:
     """Legacy weights-only install path for multi-repo profiles."""
-    installed: list[tuple[str, str]] = []
     for repo, patterns in repos_patterns:
         dest = _dest_dir(host_data_dir, repo)
         await worker.emit_notification(
@@ -673,38 +659,10 @@ async def _run_multi_repo_install(
                 },
             )
             return
-        installed.append((repo, result.resolved))
-    await _install_optional_repos(
-        worker, profile=profile, host_data_dir=host_data_dir, event="ltx.video.install.progress"
-    )
-    await _emit_install_done(worker, "ltx.video.install.done", profile, installed)
-
-
-async def _emit_install_done(
-    worker, event: str, profile: str, installed: list[tuple[str, str]]
-) -> None:
-    """One terminal event: the host shuts the worker down as soon as it sees `done`."""
-    repo, dest = installed[0]
-    await worker.emit_notification(event, {"profile": profile, "repo": repo, "dest": dest})
-
-
-async def _install_optional_repos(
-    worker, *, profile: str, host_data_dir: str, event: str
-) -> None:
-    for repo, patterns in PROFILE_OPTIONAL_REPO.get(profile, []):
-        dest = _dest_dir(host_data_dir, repo)
-        download = _do_snapshot_download(
-            profile=profile, repo=repo, dest=dest, allow_patterns=patterns
+        await worker.emit_notification(
+            "ltx.video.install.done",
+            {"profile": profile, "repo": repo, "dest": result.resolved},
         )
-        try:
-            result = await asyncio.wait_for(download, OPTIONAL_REPO_TIMEOUT_S)
-        except asyncio.TimeoutError:
-            result = _DownloadFailure(ErrorCodes.INTERNAL_ERROR, "download timed out")
-        output = f"installed optional {repo}"
-        if isinstance(result, _DownloadFailure):
-            output = f"skipped optional {repo}: {result.message}"
-        payload = {"profile": profile, "repo": repo, "phase": "optional_weights", "output": output}
-        await worker.emit_notification(event, payload)
 
 
 async def _run_runtime_install_multi(
@@ -784,7 +742,6 @@ async def _run_runtime_install_multi(
         )
         return
 
-    installed: list[tuple[str, str]] = []
     for repo, patterns in repos_patterns:
         dest = _dest_dir(host_data_dir, repo)
         await worker.emit_notification(
@@ -823,12 +780,10 @@ async def _run_runtime_install_multi(
                 },
             )
             return
-        installed.append((repo, result.resolved))
-    await _install_optional_repos(
-        worker, profile=profile, host_data_dir=host_data_dir,
-        event="ltx.video.runtime.install.progress",
-    )
-    await _emit_install_done(worker, "ltx.video.runtime.install.done", profile, installed)
+        await worker.emit_notification(
+            "ltx.video.runtime.install.done",
+            {"profile": profile, "repo": repo, "dest": result.resolved},
+        )
 
 
 def _write_sentinel(resolved_dir: str, *, profile: str, repo: str) -> bool:

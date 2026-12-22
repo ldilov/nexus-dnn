@@ -518,19 +518,9 @@ pub struct AdvancedSettings {
     /// default) or `width` (X1, lower VRAM). Ignored in `handoff` mode.
     #[serde(default)]
     pub extend_context_tiling: Option<ContextTiling>,
-    /// LTX-2.5 video self-attention kernel; worker default `native`.
+    /// LTX-2.5 video self-attention kernel: `native` (default) or `sage`.
     #[serde(default)]
     pub attention_backend: Option<AttentionBackend>,
-    /// LTX-2.5: generate a soundtrack together with the video. Absent = silent.
-    #[serde(default)]
-    pub generate_audio: Option<bool>,
-    /// LTX-2.5: fuse the Ingredients `LoRA` even without a reference, as older
-    /// versions always did. Absent = off.
-    #[serde(default)]
-    pub classic_look: Option<bool>,
-    /// LTX-2.5 stage-2 path: `standard` (default) or the slower `dfr`.
-    #[serde(default)]
-    pub refine_mode: Option<RefineMode>,
     /// Delivered width; with `output_height`. Absent = native render size.
     #[serde(default)]
     pub output_width: Option<u32>,
@@ -607,14 +597,6 @@ pub enum AttentionBackend {
     Native,
     Sage,
     SageRefine,
-    SolRefine,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum RefineMode {
-    Standard,
-    Dfr,
 }
 
 fn check_f32_range(name: &str, v: Option<f32>, lo: f32, hi: f32) -> Result<(), String> {
@@ -1489,7 +1471,6 @@ mod tests {
             (AttentionBackend::Native, "native"),
             (AttentionBackend::Sage, "sage"),
             (AttentionBackend::SageRefine, "sage_refine"),
-            (AttentionBackend::SolRefine, "sol_refine"),
         ] {
             assert_eq!(serde_json::to_value(k).unwrap(), json!(s));
             assert_eq!(
@@ -1497,23 +1478,6 @@ mod tests {
                 k
             );
         }
-    }
-
-    #[test]
-    fn advanced_reads_audio_and_refine_mode_and_rejects_unknown_mode() {
-        let on: AdvancedSettings = serde_json::from_value(json!({
-            "generate_audio": true, "refine_mode": "dfr", "classic_look": true
-        }))
-        .unwrap();
-        assert_eq!(on.generate_audio, Some(true));
-        assert_eq!(on.classic_look, Some(true));
-        assert_eq!(on.refine_mode, Some(RefineMode::Dfr));
-        let absent: AdvancedSettings = serde_json::from_value(json!({})).unwrap();
-        assert_eq!((absent.generate_audio, absent.refine_mode), (None, None));
-        let err = serde_json::from_value::<AdvancedSettings>(json!({"refine_mode": "ultra"}))
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("ultra"), "{err}");
     }
 
     #[test]

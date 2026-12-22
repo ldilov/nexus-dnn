@@ -26,11 +26,6 @@ _LORA_REL = (
     "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors"
 )
 
-_DETAIL_LORA_REL = (
-    "Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler/"
-    "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"
-)
-
 _TRANSFORMER_REL = (
     f"{_PACK_REL}/diffusion_models/ltx-2.5-22b-distilled-transformer-nvfp4.safetensors"
 )
@@ -72,7 +67,6 @@ class Ltx25Paths:
     audio_vae: Path
     spatial_upsampler: Path
     duration_head: Path
-    detail_lora: Path | None = None
 
 
 def _resolve_paths() -> Ltx25Paths:
@@ -97,7 +91,6 @@ def _resolve_paths() -> Ltx25Paths:
             "NEXUS_VIDEO_LTX23_LTX25_UPSCALER", _SPATIAL_UPSAMPLER_REL
         ),
         duration_head=pick("NEXUS_VIDEO_LTX23_LTX25_DURATION_HEAD", _DURATION_HEAD_REL),
-        detail_lora=pick("NEXUS_VIDEO_LTX23_LTX25_DETAIL_LORA", _DETAIL_LORA_REL),
     )
 
 

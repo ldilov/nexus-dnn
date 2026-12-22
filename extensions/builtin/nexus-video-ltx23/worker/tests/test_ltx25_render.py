@@ -197,52 +197,9 @@ def test_load_bundle_fuses_the_lora_when_present(monkeypatch, tmp_path):
 
     P.lora = lora
 
-    N.load_bundle(P(), _Log(), use_reference=True)
+    N.load_bundle(P(), _Log())
     assert seen["lora_path"] == lora
     assert seen["lora_strength"] == 1.0
-
-
-def _load_with_lora(monkeypatch, lora, **kwargs):
-    seen: dict = {}
-    result = SimpleNamespace(transformer="M", quantised_layers=1, tensors_loaded=1)
-
-    def fake_load(path, **kw):
-        seen.update(kw)
-        return result
-
-    monkeypatch.setattr(N.nvfp4, "load_transformer", fake_load)
-    monkeypatch.setattr(N, "_resolve_device", lambda: "cpu")
-    paths = SimpleNamespace(transformer=Path("t"), text_encoder=Path("te"), lora=lora)
-    N.load_bundle(paths, _Log(), **kwargs)
-    return seen["lora_path"]
-
-
-def test_plain_render_does_not_fuse_an_installed_reference_lora(monkeypatch, tmp_path):
-    lora = tmp_path / "lora.safetensors"
-    lora.write_bytes(b"x")
-    assert _load_with_lora(monkeypatch, lora) is None
-
-
-def test_missing_reference_lora_is_reported_when_reference_is_on(monkeypatch, tmp_path):
-    fallbacks: list[str] = []
-    missing = tmp_path / "absent.safetensors"
-    fused = _load_with_lora(monkeypatch, missing, use_reference=True, fallbacks=fallbacks)
-    assert fused is None
-    assert fallbacks == ["reference_lora:missing"]
-
-
-def test_detail_lora_is_fused_at_half_strength(monkeypatch, tmp_path):
-    seen: dict = {}
-
-    def fake_load(path, **kw):
-        seen.update(kw)
-        return SimpleNamespace(transformer="M", quantised_layers=1, tensors_loaded=1)
-
-    monkeypatch.setattr(N.nvfp4, "load_transformer", fake_load)
-    monkeypatch.setattr(N, "_resolve_device", lambda: "cpu")
-    detail = tmp_path / "detail.safetensors"
-    N.load_bundle(SimpleNamespace(transformer=Path("t"), lora=None), _Log(), detail_lora=detail)
-    assert (seen["lora_path"], seen["lora_strength"]) == (detail, 0.5)
 
 
 def test_lora_strength_is_honoured_from_paths(monkeypatch, tmp_path):
@@ -276,7 +233,7 @@ def test_lora_strength_is_honoured_from_paths(monkeypatch, tmp_path):
 
     P.lora = lora
 
-    N.load_bundle(P(), _Log(), use_reference=True)
+    N.load_bundle(P(), _Log())
     assert seen["lora_strength"] == 0.75
 
 
@@ -678,7 +635,7 @@ def _patch_render_stack(monkeypatch, order, fail_load=False, refs=None, decode_r
     monkeypatch.setattr(R, "memory_stats", lambda g: {})
     monkeypatch.setattr(p2, "evict_transformer", fake_evict)
     monkeypatch.setattr(p2, "decode_grid_to_frames", fake_decode)
-    monkeypatch.setattr(R.ltx25_media, "write_segment", fake_write)
+    monkeypatch.setattr(p2, "_write_frames_as_mp4", fake_write)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "synchronize", lambda *a: order.append(("sync",)))
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: order.append(("empty_cache",)))
@@ -843,7 +800,7 @@ def _render_extend(monkeypatch, tmp_path, *, decoded=193, context_frames=73, adv
         lambda grid, paths, device, logger, n, tiling: list(range(decoded)),
     )
     monkeypatch.setattr(
-        R.ltx25_media, "write_segment", lambda frames, path, fps: written.update(frames=list(frames))
+        p2, "_write_frames_as_mp4", lambda frames, path, fps: written.update(frames=list(frames))
     )
     monkeypatch.setattr(N, "encode_context_clip", lambda *a, **k: _Latent("CTX"), raising=False)
 
@@ -1009,7 +966,7 @@ def test_keep_resident_stage2_defaults_and_clamps():
     assert R._resolve_keep_resident_stage2({"keep_resident_blocks_stage2": "x"}, 32) == 32
 
 
-def test_denoise_forwards_between_stages_and_the_stack_device(monkeypatch):
+def test_denoise_forwards_between_stages(monkeypatch):
     import ltx_video_worker.ltx2_conditioning as cond
     import ltx_video_worker.ltx2_upsampler as ups
     import ltx_video_worker.pipeline_ltx2 as p2
@@ -1027,13 +984,11 @@ def test_denoise_forwards_between_stages_and_the_stack_device(monkeypatch):
 
     hook = lambda: None  # noqa: E731
     R._denoise(
-        stack=SimpleNamespace(device="cuda"), embeds={},
-        geometry={"width": 1536, "height": 896},
+        stack=object(), embeds={}, geometry={"width": 1536, "height": 896},
         samp={}, seed=1, step_cb=None, conditioning_stage1=[], conditioning_stage2=[],
         paths=Paths(), logger=_Log(), between_stages=hook,
     )
     assert seen["between_stages"] is hook
-    assert seen["upsample_device"] == "cuda"
 
 
 def test_stage2_rebalancer_calls_loader_and_logs(monkeypatch):
@@ -1231,64 +1186,3 @@ def test_render_segment_threads_backend_and_fallbacks_into_load_bundle(monkeypat
     )
     assert seen["attention_backend"] == "sage"
     assert fallbacks == ["attention:native"]
-
-
-def test_dfr_clip_is_trimmed_and_its_second_stage_gets_no_reference(monkeypatch, tmp_path):
-    import asyncio
-
-    import ltx_video_worker.pipeline_ltx2 as p2
-
-    order: list = []
-    _patch_render_stack(monkeypatch, order)
-    monkeypatch.setattr(N, "build_reference_condition", lambda latent, strength: _Latent("REFERENCE"))
-    decoded: list = []
-
-    def fake_decode(grid, paths, device, logger, count, tiling):
-        decoded.append(count)
-        return list(range(count))
-
-    written: list = []
-    monkeypatch.setattr(p2, "decode_grid_to_frames", fake_decode)
-    monkeypatch.setattr(R.ltx25_media, "write_segment", lambda frames, *a: written.extend(frames))
-    paths = _SegPaths()
-    paths.detail_lora = tmp_path / "detail.safetensors"
-    paths.detail_lora.write_bytes(b"x")
-
-    async def on_progress(phase, frac):
-        return None
-
-    asyncio.run(
-        R.render_segment(
-            _SegWorker(), _SegRun(), run_id="r1", paths=paths,
-            recipe=R.resolve_recipe({}, {"refine_mode": "dfr", "reference_strength": 0.8}),
-            geometry={"width": 1536, "height": 896, "num_frames": 113, "frame_rate": 24},
-            advanced={}, image_path="in.png", embeds={"pos_hidden": "E"}, seed=1,
-            out_mp4=tmp_path / "raw.mp4", segment_index=0, segment_count=1,
-            logger=_Log(), on_progress=on_progress,
-        )
-    )
-    ((_, _seed, stage1, stage2),) = [entry for entry in order if entry[0] == "denoise"]
-    assert "REFERENCE" in stage1 and "REFERENCE" not in stage2
-    assert decoded == [121]
-    assert written == list(range(113))
-
-
-@pytest.mark.parametrize(
-    ("advanced", "fused"),
-    [({}, False), ({"classic_look": True}, True), ({"reference_strength": 0.5}, True)],
-)
-def test_reference_lora_is_requested_only_for_classic_look_or_a_reference(
-    monkeypatch, tmp_path, advanced, fused
-):
-    _patch_render_stack(monkeypatch, [])
-    inner = N.load_bundle
-    seen: list = []
-
-    def capturing(paths, logger, **kw):
-        seen.append(kw["use_reference"])
-        return inner(paths, logger, **kw)
-
-    monkeypatch.setattr(N, "load_bundle", capturing)
-    monkeypatch.setattr(N, "build_reference_condition", lambda latent, strength: _Latent("REF"))
-    _render(_SegWorker(), _SegRun(), tmp_path, R.resolve_recipe({}, advanced))
-    assert seen == [fused]

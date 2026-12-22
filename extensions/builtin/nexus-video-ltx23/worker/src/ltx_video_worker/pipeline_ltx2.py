@@ -1342,22 +1342,6 @@ async def _render_loop(
 # Native generation
 
 
-def _run_connectors(stack: Any, hidden: Any, mask: Any) -> Any:
-    import torch
-
-    with torch.no_grad():
-        return stack.embeddings_processor.process_hidden_states(
-            hidden_states=hidden.to(stack.device),
-            attention_mask=mask.to(stack.device),
-            padding_side="left",
-        )
-
-
-def _build_audio_context(stack: Any, hidden: Any, mask: Any) -> Any:
-    """The audio branch of the embeddings connector."""
-    return _run_connectors(stack, hidden, mask).audio_encoding
-
-
 def _build_video_context(
     stack: _NativeStack,
     hidden: Any,
@@ -1370,7 +1354,12 @@ def _build_video_context(
     extractor + the video/audio connectors and returns the per-modality
     encodings + a binary mask. We take the video branch only.
     """
-    out = _run_connectors(stack, hidden, mask)
+    with torch_mod.no_grad():
+        out = stack.embeddings_processor.process_hidden_states(
+            hidden_states=hidden.to(stack.device),
+            attention_mask=mask.to(stack.device),
+            padding_side="left",
+        )
     # `video_encoding` is the connector output the transformer's caption
     # projection consumes; `attention_mask` is the binary connector mask.
     return out.video_encoding, out.attention_mask
@@ -1477,21 +1466,6 @@ def _repin_hard_conditioned_tokens(
     )
 
 
-def _noise_generated_keyframes(state: Any, sigma0: float, generator: Any) -> Any:
-    """Noise appended keyframe slots to `sigma0`; the seed noise only covers the target grid."""
-    import torch
-
-    layout = state.generated_keyframe_layout
-    if layout is None:
-        return state.latent
-    latent = state.latent.clone()
-    slots = latent[:, layout.token_slice].float()
-    noise = torch.randn(slots.shape, generator=generator, dtype=torch.float32)
-    seeded = (1.0 - sigma0) * slots + sigma0 * noise.to(slots.device)
-    latent[:, layout.token_slice] = seeded.to(latent.dtype)
-    return latent
-
-
 def _soft_pin_mask(denoise_mask: Any, soft_pin_scale: float) -> Any:
     """Per-token x0-pin fraction, decoupled from the sigma mask.
 
@@ -1523,7 +1497,6 @@ def run_native_denoise(
     conditioning_items: list[Any] | None = None,
     initial_latent: Any | None = None,
     sigmas_override: list[float] | None = None,
-    extras: Any | None = None,
 ) -> Any:
     """Run the native LTX-2 denoise loop once; return the (B,C,F,H,W) grid latent.
 
@@ -1542,9 +1515,6 @@ def run_native_denoise(
     output) is renoised to ``sigmas_override[0]`` and denoised over the
     short ``STAGE_2_DISTILLED_SIGMAS`` schedule. Absent both, this is the
     stage-1 / single-stage path — pure noise, the full distilled schedule.
-
-    ``extras`` (`ltx25_joint.StageExtras`) adds a jointly generated soundtrack
-    and receives the generated keyframe slots.
 
     The transformer is NOT evicted here — the caller owns VRAM staging:
     the single-clip path evicts before the VAE decode; the multi-scene
@@ -1634,7 +1604,6 @@ def run_native_denoise(
         positions=init_state.positions.to(device),
         clean_latent=latent_seed,
         attention_mask=None,
-        keyframes_mask=init_state.keyframes_mask,
     )
     for item in items:
         state = item.apply_to(state, tools)
@@ -1660,14 +1629,11 @@ def run_native_denoise(
         )
         noise = torch.cat([noise, pad], dim=1)
 
-    latent = _noise_generated_keyframes(state, sigma0, generator)
+    latent = state.latent
     positions = state.positions
     denoise_mask = state.denoise_mask.to(torch.float32)
     clean_latent = state.clean_latent
     attention_mask = state.attention_mask
-    audio = None if extras is None else extras.audio
-    if audio is not None:
-        audio.begin(sigma0, device, dtype)
     if has_cond:
         latent = _renoise_soft_conditioned_tokens(
             latent, clean_latent, denoise_mask, noise, sigma0
@@ -1722,10 +1688,8 @@ def run_native_denoise(
         sigmas=[round(float(s), 4) for s in sigmas.tolist()],
     )
 
-    def _run_transformer(
-        lat: Any, sigma_val: Any, ctx: Any, ctx_mask: Any
-    ) -> tuple[Any, Any]:
-        """One LTXModel forward; returns the (video, audio) velocities.
+    def _run_transformer(lat: Any, sigma_val: Any, ctx: Any, ctx_mask: Any) -> Any:
+        """One LTXModel velocity forward for the video branch.
 
         ``timesteps`` is per-token ``sigma * denoise_mask`` — clean
         conditioning tokens land at ~0, the noisy tokens at the loop
@@ -1742,12 +1706,11 @@ def run_native_denoise(
             enabled=True,
             context_mask=ctx_mask,
             attention_mask=attention_mask,
-            keyframes_mask=state.keyframes_mask,
         )
-        audio_modality = None if audio is None else audio.modality(float(sigma_val))
-        return transformer(
-            video=modality, audio=audio_modality, perturbations=perturbations
+        video_out, _audio_out = transformer(
+            video=modality, audio=None, perturbations=perturbations
         )
+        return video_out
 
     with torch.no_grad():
         for step_idx in range(steps):
@@ -1755,13 +1718,13 @@ def run_native_denoise(
             sigma_f = float(sigma)
             token_sigma = sigma * denoise_mask
 
-            velocity, audio_velocity = _run_transformer(
+            velocity = _run_transformer(
                 latent, sigma_f, pos_context, pos_context_mask
             )
             denoised = to_denoised(latent, velocity, token_sigma)
 
             if do_cfg:
-                neg_velocity, _ = _run_transformer(
+                neg_velocity = _run_transformer(
                     latent, sigma_f, neg_context, neg_context_mask
                 )
                 neg_denoised = to_denoised(latent, neg_velocity, token_sigma)
@@ -1798,11 +1761,6 @@ def run_native_denoise(
                 latent = _repin_hard_conditioned_tokens(
                     latent, clean_latent, mask_flat
                 )
-            if audio is not None:
-                audio.advance(
-                    audio_velocity, sigmas, step_idx, diffusion_step,
-                    ancestral=sampler_name == "euler_ancestral",
-                )
 
             if step_heartbeat is not None:
                 try:
@@ -1816,14 +1774,9 @@ def run_native_denoise(
         positions=positions,
         clean_latent=clean_latent,
         attention_mask=attention_mask,
-        generated_keyframe_layout=state.generated_keyframe_layout,
     )
-    if audio is not None:
-        audio.finish()
     if has_cond:
         final_state = tools.clear_conditioning(final_state)
-    if extras is not None:
-        extras.generated_keyframes = final_state.generated_keyframes
     grid_latent = tools.unpatchify(final_state).latent
     logger.info(
         "ltx2.native_denoise.done", latent_shape=list(grid_latent.shape)
@@ -1846,8 +1799,6 @@ def run_two_stage_denoise(
             stage2_sigmas: list[float] | None = None,
             stage2_samp: dict[str, Any] | None = None,
             between_stages: Callable[[], None] | None = None,
-            extras: Any | None = None,
-            upsample_device: Any = "cpu",
         ) -> tuple[Any, Any]:
     """Distilled two-stage render: half-res stage 1 -> 2x upsample -> refine.
 
@@ -1873,7 +1824,7 @@ def run_two_stage_denoise(
 
     grid_half = run_native_denoise(
         stack, embeds, geo_half, samp, seed, step_heartbeat, logger,
-        conditioning_stage1, extras=extras,
+        conditioning_stage1,
     )
     # Release stage 1's cached activations BEFORE stage 2 allocates.
     #
@@ -1888,20 +1839,14 @@ def run_two_stage_denoise(
         torch.cuda.empty_cache()
     if between_stages is not None:
         between_stages()
-    if str(upsample_device) == "cpu":
-        grid_up = ups.upsample_grid_latent(
-            grid_half.to("cpu"), vae_encoder, upsampler
-        )
-    else:
-        grid_up = ups.upsample_on_device(
-            grid_half, vae_encoder, upsampler, upsample_device, logger
-        )
+    grid_up = ups.upsample_grid_latent(
+        grid_half.to("cpu"), vae_encoder, upsampler
+    )
     grid_refined = run_native_denoise(
         stack, embeds, geometry, stage2_samp or samp, seed, step_heartbeat, logger,
         conditioning_stage2,
         initial_latent=grid_up.to(device=stack.device, dtype=torch.bfloat16),
         sigmas_override=list(stage2_sigmas or _STAGE2_DISTILLED_SIGMAS),
-        extras=extras,
         )
     logger.info(
         "ltx2.two_stage.done", latent_shape=list(grid_refined.shape)
