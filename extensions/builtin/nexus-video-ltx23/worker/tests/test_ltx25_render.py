@@ -1009,7 +1009,7 @@ def test_keep_resident_stage2_defaults_and_clamps():
     assert R._resolve_keep_resident_stage2({"keep_resident_blocks_stage2": "x"}, 32) == 32
 
 
-def test_denoise_forwards_between_stages(monkeypatch):
+def test_denoise_forwards_between_stages_and_the_stack_device(monkeypatch):
     import ltx_video_worker.ltx2_conditioning as cond
     import ltx_video_worker.ltx2_upsampler as ups
     import ltx_video_worker.pipeline_ltx2 as p2
@@ -1027,11 +1027,13 @@ def test_denoise_forwards_between_stages(monkeypatch):
 
     hook = lambda: None  # noqa: E731
     R._denoise(
-        stack=object(), embeds={}, geometry={"width": 1536, "height": 896},
+        stack=SimpleNamespace(device="cuda"), embeds={},
+        geometry={"width": 1536, "height": 896},
         samp={}, seed=1, step_cb=None, conditioning_stage1=[], conditioning_stage2=[],
         paths=Paths(), logger=_Log(), between_stages=hook,
     )
     assert seen["between_stages"] is hook
+    assert seen["upsample_device"] == "cuda"
 
 
 def test_stage2_rebalancer_calls_loader_and_logs(monkeypatch):

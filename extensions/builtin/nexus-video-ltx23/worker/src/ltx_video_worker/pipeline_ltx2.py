@@ -1847,6 +1847,7 @@ def run_two_stage_denoise(
             stage2_samp: dict[str, Any] | None = None,
             between_stages: Callable[[], None] | None = None,
             extras: Any | None = None,
+            upsample_device: Any = "cpu",
         ) -> tuple[Any, Any]:
     """Distilled two-stage render: half-res stage 1 -> 2x upsample -> refine.
 
@@ -1887,9 +1888,14 @@ def run_two_stage_denoise(
         torch.cuda.empty_cache()
     if between_stages is not None:
         between_stages()
-    grid_up = ups.upsample_grid_latent(
-        grid_half.to("cpu"), vae_encoder, upsampler
-    )
+    if str(upsample_device) == "cpu":
+        grid_up = ups.upsample_grid_latent(
+            grid_half.to("cpu"), vae_encoder, upsampler
+        )
+    else:
+        grid_up = ups.upsample_on_device(
+            grid_half, vae_encoder, upsampler, upsample_device, logger
+        )
     grid_refined = run_native_denoise(
         stack, embeds, geometry, stage2_samp or samp, seed, step_heartbeat, logger,
         conditioning_stage2,

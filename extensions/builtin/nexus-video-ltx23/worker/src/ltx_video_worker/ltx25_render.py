@@ -925,6 +925,7 @@ def _denoise(
             stage2_samp=stage2_samp,
             between_stages=between_stages,
             extras=extras,
+            upsample_device=getattr(stack, "device", "cpu"),
         )
     finally:
         del upsampler, vae_encoder

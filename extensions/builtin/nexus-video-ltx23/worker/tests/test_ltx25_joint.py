@@ -58,7 +58,7 @@ def _run_dfr(monkeypatch, extras):
         return detail
 
     monkeypatch.setattr(
-        ups, "upsample_grid_latent",
+        ups, "upsample_on_device",
         lambda grid, *_: grid.repeat_interleave(2, dim=3).repeat_interleave(2, dim=4),
     )
     samplers: list[tuple] = []

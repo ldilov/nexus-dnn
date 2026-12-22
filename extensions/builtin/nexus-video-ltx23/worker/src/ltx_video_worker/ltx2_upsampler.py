@@ -10,8 +10,8 @@ refine pass restores detail.
 the official ``ltx-2-spatial-upscaler-x2-1.0.safetensors`` carries an
 embedded ltx-core config and native key layout, so it loads directly —
 no comfy-key rename. The upsampler is a small (~950 MiB) latent-space
-conv net: it runs on CPU so the 16 GiB GPU stays reserved for the 19B
-transformer.
+conv net that rests on the CPU; LTX-2.5 moves it to the GPU only for the
+upsample itself.
 
 Boundary: extension-local. Importing ``ltx_core`` internals is
 intentional here — see ``pipeline_ltx2`` module docstring.
@@ -20,6 +20,7 @@ intentional here — see ``pipeline_ltx2`` module docstring.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -90,6 +91,40 @@ def load_latent_upsampler(
     return upsampler
 
 
+def _is_out_of_memory(error: RuntimeError) -> bool:
+    import torch
+
+    if isinstance(error, torch.cuda.OutOfMemoryError):
+        return True
+    return "out of memory" in str(error).lower()
+
+
+def upsample_on_device(
+    grid_latent: Any, video_encoder: Any, upsampler: Any, device: Any, logger: Any
+) -> Any:
+    """`upsample_grid_latent` on `device`, or on the CPU when it does not fit there."""
+    import torch
+
+    statistics = video_encoder.per_channel_statistics
+    started = time.monotonic()
+    try:
+        upsampler.to(device)
+        statistics.to(device)
+        upsampled = upsample_grid_latent(grid_latent, video_encoder, upsampler).to("cpu")
+        logger.info("ltx2.latent_upsampled", sec=round(time.monotonic() - started, 1))
+        return upsampled
+    except RuntimeError as exc:
+        if not _is_out_of_memory(exc):
+            raise
+        logger.warning("ltx2.latent_upsample_on_cpu", error=str(exc))
+    finally:
+        upsampler.to("cpu")
+        statistics.to("cpu")
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    return upsample_grid_latent(grid_latent.to("cpu"), video_encoder, upsampler)
+
+
 def upsample_grid_latent(
     grid_latent: Any, video_encoder: Any, upsampler: Any
 ) -> Any:
@@ -99,7 +134,7 @@ def upsample_grid_latent(
     VAE per-channel statistics, runs the conv upsampler, then re-normalises
     — the upsampler is trained on *un-normalised* latents while the
     denoise loop works in the normalised space. The compute runs in
-    float32 on the upsampler's device (CPU); the result is cast back to
+    float32 on the upsampler's device; the result is cast back to
     the input dtype so the stage-2 transformer pass sees bfloat16.
     """
     import torch

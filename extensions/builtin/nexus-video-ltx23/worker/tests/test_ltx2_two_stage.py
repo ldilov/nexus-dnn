@@ -116,7 +116,7 @@ def test_resolve_sampling_soft_pin_scale_default_and_clamp() -> None:
     assert pl._resolve_sampling({"soft_pin_scale": -1.0})["soft_pin_scale"] == 0.0
 
 
-def _two_stage_run(monkeypatch, with_hook: bool):
+def _two_stage_run(monkeypatch, with_hook: bool, upsample_device=None):
     from types import SimpleNamespace
 
     from ltx_video_worker import ltx2_upsampler as ups
@@ -142,13 +142,25 @@ def _two_stage_run(monkeypatch, with_hook: bool):
             pass
 
     monkeypatch.setattr(pl, "run_native_denoise", fake_native)
+    def fake_device_upsample(grid, encoder, upsampler, device, logger):
+        events.append(f"upsample:{device}")
+        return Grid()
+
     monkeypatch.setattr(ups, "upsample_grid_latent", fake_upsample)
+    monkeypatch.setattr(ups, "upsample_on_device", fake_device_upsample)
     kw = {"between_stages": lambda: events.append("hook")} if with_hook else {}
+    if upsample_device is not None:
+        kw["upsample_device"] = upsample_device
     pl.run_two_stage_denoise(
         SimpleNamespace(device="cpu"), {}, {"width": 128, "height": 128, "num_frames": 9},
         {}, 1, None, Log(), "UP", "VE", **kw
     )
     return events
+
+
+def test_upsample_device_runs_the_upsample_there_between_the_stages(monkeypatch) -> None:
+    events = _two_stage_run(monkeypatch, True, "cuda")
+    assert events == ["stage1", "hook", "upsample:cuda", "stage2"]
 
 
 def test_between_stages_runs_once_after_stage1_before_upsample(monkeypatch) -> None:

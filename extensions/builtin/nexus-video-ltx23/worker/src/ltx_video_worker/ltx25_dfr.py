@@ -91,8 +91,10 @@ def run_dfr(
     keyframes = extras.generated_keyframes.to("cpu")
     stage1_audio = None if extras.audio is None else extras.audio.latent
     p2.evict_transformer(stack)
-    video_up = ups.upsample_grid_latent(half, vae_encoder, upsampler)
-    keyframes_up = ups.upsample_grid_latent(keyframes, vae_encoder, upsampler)
+    video_up = ups.upsample_on_device(half, vae_encoder, upsampler, stack.device, logger)
+    keyframes_up = ups.upsample_on_device(
+        keyframes, vae_encoder, upsampler, stack.device, logger
+    )
     gc.collect()
 
     detail = reload_for_detail()
