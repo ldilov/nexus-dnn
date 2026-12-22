@@ -83,12 +83,13 @@ def _ffmpeg() -> str:
     return found
 
 
-def _run(*args: str) -> None:
+def _run(*args: str, timeout: float | None = None) -> None:
     proc = subprocess.run(
         [_ffmpeg(), "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *args],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
+        timeout=timeout,
     )
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg failed: {proc.stderr.strip()[-400:]}")
@@ -204,7 +205,7 @@ def _bridge_frames(
     wanted = _BRIDGE_FRAMES + 2
     try:
         _run("-framerate", str(_PAIR_FPS), "-i", str(pair / "%06d.png"), "-c:v", "libx264",
-             "-pix_fmt", "yuv420p", "-crf", "8", str(src))
+             "-pix_fmt", "yuv420p", "-sws_flags", ACCURATE_SWS, "-crf", "8", str(src))
         if try_interpolate(src, dst, _PAIR_FPS, wanted, logger) and dst.exists():
             got = _decode_frames(dst, work / "pair_out")
             if len(got) >= wanted:

@@ -51,6 +51,8 @@ DISTILLED_SIGMA_VALUES = (
 # Stage-2 refine is a strict subset of the same ladder (3 steps + terminal).
 STAGE_2_DISTILLED_SIGMA_VALUES = (0.909375, 0.725, 0.421875, 0.0)
 
+REFERENCE_LORA_MISSING = "reference_lora:missing"
+
 _LATENT_CHANNELS = 128
 _VAE_TIME_SCALE = 8
 _VAE_SPATIAL_SCALE = 32
@@ -59,8 +61,6 @@ _DIM_SNAP = 64
 # Default render geometry — the SINGLE source of truth, consumed by both
 # `resolve_geometry` (below) and `pipeline_ltx25`'s ack/`models.list`.
 #
-REFERENCE_LORA_MISSING = "reference_lora:missing"
-
 # Width/height are DOUBLE the IC-LoRA trained bucket on purpose: the pipeline
 # halves the request for stage 1, so 1536x896 puts stage 1 at exactly the
 # trained 768x448. Requesting the trained bucket literally runs stage 1 at

@@ -231,6 +231,20 @@ def test_missing_reference_lora_is_reported_when_reference_is_on(monkeypatch, tm
     assert fallbacks == ["reference_lora:missing"]
 
 
+def test_detail_lora_is_fused_at_half_strength(monkeypatch, tmp_path):
+    seen: dict = {}
+
+    def fake_load(path, **kw):
+        seen.update(kw)
+        return SimpleNamespace(transformer="M", quantised_layers=1, tensors_loaded=1)
+
+    monkeypatch.setattr(N.nvfp4, "load_transformer", fake_load)
+    monkeypatch.setattr(N, "_resolve_device", lambda: "cpu")
+    detail = tmp_path / "detail.safetensors"
+    N.load_bundle(SimpleNamespace(transformer=Path("t"), lora=None), _Log(), detail_lora=detail)
+    assert (seen["lora_path"], seen["lora_strength"]) == (detail, 0.5)
+
+
 def test_lora_strength_is_honoured_from_paths(monkeypatch, tmp_path):
     """A caller-supplied strength must reach the fuse, not hardcode 1.0."""
     seen = {}
@@ -1215,3 +1229,39 @@ def test_render_segment_threads_backend_and_fallbacks_into_load_bundle(monkeypat
     )
     assert seen["attention_backend"] == "sage"
     assert fallbacks == ["attention:native"]
+
+
+def test_dfr_canvas_padding_is_trimmed_from_the_clip(monkeypatch, tmp_path):
+    import asyncio
+
+    import ltx_video_worker.pipeline_ltx2 as p2
+
+    _patch_render_stack(monkeypatch, [])
+    decoded: list = []
+
+    def fake_decode(grid, paths, device, logger, count, tiling):
+        decoded.append(count)
+        return list(range(count))
+
+    written: list = []
+    monkeypatch.setattr(p2, "decode_grid_to_frames", fake_decode)
+    monkeypatch.setattr(R.ltx25_media, "write_segment", lambda frames, *a: written.extend(frames))
+    paths = _SegPaths()
+    paths.detail_lora = tmp_path / "detail.safetensors"
+    paths.detail_lora.write_bytes(b"x")
+
+    async def on_progress(phase, frac):
+        return None
+
+    asyncio.run(
+        R.render_segment(
+            _SegWorker(), _SegRun(), run_id="r1", paths=paths,
+            recipe=R.resolve_recipe({}, {"refine_mode": "dfr"}),
+            geometry={"width": 1536, "height": 896, "num_frames": 113, "frame_rate": 24},
+            advanced={}, image_path="in.png", embeds={"pos_hidden": "E"}, seed=1,
+            out_mp4=tmp_path / "raw.mp4", segment_index=0, segment_count=1,
+            logger=_Log(), on_progress=on_progress,
+        )
+    )
+    assert decoded == [121]
+    assert written == list(range(113))

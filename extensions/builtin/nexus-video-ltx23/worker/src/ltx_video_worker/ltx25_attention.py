@@ -99,12 +99,13 @@ def make_sage_attention(sageattn: Callable[..., Any]) -> Callable[..., Any]:
     return attention
 
 
-def make_sol_attention(sol_attn: AttentionFn) -> AttentionFn:
-    """Sol-Attn for one layer; its n-th call is the n-th refine step and picks that tau."""
+def make_sol_attention(sol_attn: AttentionFn, calls_per_step: int = 1) -> AttentionFn:
+    """Sol-Attn for one layer; counts its calls to pick the tau of the current refine step."""
     calls = itertools.count()
 
     def attention(q: Any, k: Any, v: Any, heads: int) -> Any:
-        tau = _SOL_TAUS[min(next(calls), len(_SOL_TAUS) - 1)]
+        step = next(calls) // calls_per_step
+        tau = _SOL_TAUS[min(step, len(_SOL_TAUS) - 1)]
         batch, tokens, inner = q.shape
         split = (batch, tokens, heads, _SOL_HEAD_DIM)
         out = sol_attn(
@@ -120,7 +121,12 @@ def make_sol_attention(sol_attn: AttentionFn) -> AttentionFn:
 
 
 def _swap_in(
-    transformer: Any, logger: Any, fallbacks: list[str] | None, requested: str, stage: int
+    transformer: Any,
+    logger: Any,
+    fallbacks: list[str] | None,
+    requested: str,
+    stage: int,
+    calls_per_step: int = 1,
 ) -> tuple[str, str | None]:
     uses_sol = requested == BACKEND_SOL_REFINE
     kernel, reason = _load_sol_attn() if uses_sol else _load_sageattn()
@@ -132,7 +138,8 @@ def _swap_in(
         effective = BACKEND_NATIVE
     elif uses_sol:
         sparse = modules[_SOL_DENSE_LAYERS:]
-        _install(sparse, [make_sol_attention(kernel) for _ in sparse], logger, fallbacks, requested)
+        kernels = [make_sol_attention(kernel, calls_per_step) for _ in sparse]
+        _install(sparse, kernels, logger, fallbacks, requested)
         effective = _EFFECTIVE_SOL
     else:
         sage = make_sage_attention(kernel)
@@ -167,9 +174,10 @@ def apply_refine_attention(
     logger: Any,
     fallbacks: list[str] | None = None,
     backend: str = BACKEND_SAGE_REFINE,
+    calls_per_step: int = 1,
 ) -> tuple[str, str | None]:
     """Stage-2 swap for the refine backends; same probe, guard and fallback as "sage"."""
-    return _swap_in(transformer, logger, fallbacks, backend, stage=2)
+    return _swap_in(transformer, logger, fallbacks, backend, stage=2, calls_per_step=calls_per_step)
 
 
 def _is_cuda_oom(exc: Exception) -> bool:

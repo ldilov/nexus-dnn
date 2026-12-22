@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Sequence
 
@@ -318,6 +318,13 @@ def _stage2_rebalancer(
     return rebalance
 
 
+def _calls_per_step(recipe: Any) -> int:
+    """Guided runs call the transformer twice per step (prompt, then negative)."""
+    if getattr(recipe, "guided", False):
+        return 2
+    return 1
+
+
 def _between_stages_hook(
     recipe: Any,
     stack: Any,
@@ -335,7 +342,10 @@ def _between_stages_hook(
 
     def rebalance_then_swap() -> None:
         rebalance()
-        apply_refine_attention(stack.transformer, logger, fallbacks, recipe.attention_backend)
+        apply_refine_attention(
+            stack.transformer, logger, fallbacks, recipe.attention_backend,
+            calls_per_step=_calls_per_step(recipe),
+        )
 
     return rebalance_then_swap
 
@@ -617,6 +627,7 @@ async def render_segment(
     dfr = _dfr_available(recipe, paths, logger, fallbacks)
     window_frames = geometry["num_frames"]
     if dfr:
+        recipe = _without_stage2_reference(recipe, logger, fallbacks)
         geometry = {**geometry, "num_frames": ltx25_dfr.canvas_frames(window_frames)}
     extras = StageExtras(audio=_audio_track(audio, embeds, geometry, seed))
 
@@ -635,7 +646,7 @@ async def render_segment(
         stack = await run_stage(
             "nvfp4_load_failed", native.load_bundle, paths, logger, device=device,
             keep_resident=keep, attention_backend=recipe.attention_backend, fallbacks=fallbacks,
-            use_reference=recipe.ref_on_stage1 or (recipe.ref_on_stage2 and not dfr),
+            use_reference=recipe.ref_on_stage1 or recipe.ref_on_stage2,
         )
         logger.info(
             "ltx25.loaded",
@@ -729,7 +740,9 @@ async def render_segment(
         if audio is not None:
             kept = audio_latent_count(window_frames, geometry["frame_rate"])
             latent = extras.audio.latent[:, :, :kept]
-            await run_stage("encode_failed", ltx25_audio.save_window, audio.path, latent, audio.start)
+            await run_stage(
+                "encode_failed", _save_audio_window, audio, latent, logger, fallbacks
+            )
         del frames
         gc.collect()
         await on_progress("written", 1.0)
@@ -751,6 +764,30 @@ def _dfr_available(
     if fallbacks is not None and ltx25_dfr.DETAIL_LORA_MISSING not in fallbacks:
         fallbacks.append(ltx25_dfr.DETAIL_LORA_MISSING)
     return False
+
+
+def _without_stage2_reference(
+    recipe: RenderRecipe, logger: Any, fallbacks: list[str] | None
+) -> RenderRecipe:
+    """DFR's stage 2 runs without the Ingredients LoRA, so it cannot take its reference."""
+    if not recipe.ref_on_stage2:
+        return recipe
+    if not recipe.ref_on_stage1:
+        logger.warning("ltx25.dfr.reference_ignored")
+        if fallbacks is not None and ltx25_dfr.REFERENCE_IGNORED not in fallbacks:
+            fallbacks.append(ltx25_dfr.REFERENCE_IGNORED)
+    return replace(recipe, ref_on_stage2=False)
+
+
+def _save_audio_window(
+    audio: SegmentAudio, latent: Any, logger: Any, fallbacks: list[str] | None
+) -> None:
+    """The clip is already on disk, so losing its sound must not fail the render."""
+    try:
+        ltx25_audio.save_window(audio.path, latent, audio.start)
+    except Exception as exc:  # noqa: BLE001
+        audio.path.unlink(missing_ok=True)
+        ltx25_audio.record_unavailable(logger, fallbacks, exc)
 
 
 def _audio_track(
@@ -785,7 +822,10 @@ def _detail_loader(
             detail_lora=Path(paths.detail_lora),
         )
         if recipe.attention_backend in REFINE_BACKENDS:
-            apply_refine_attention(stack.transformer, logger, fallbacks, recipe.attention_backend)
+            apply_refine_attention(
+                stack.transformer, logger, fallbacks, recipe.attention_backend,
+                calls_per_step=_calls_per_step(recipe),
+            )
         return stack
 
     return load

@@ -15,10 +15,12 @@ from .ltx25_joint import StageExtras
 REFINE_STANDARD = "standard"
 REFINE_DFR = "dfr"
 DETAIL_LORA_MISSING = "dfr:lora_missing"
+REFERENCE_IGNORED = "reference:ignored_by_dfr"
 DETAIL_LORA_STRENGTH = 0.5
 _REFERENCE_DOWNSCALE = 2
 _SLOT_SPACINGS = (24, 32)
 _STAGE2_SIGMAS = (0.909375, 0.725, 0.421875, 0.0)
+# Upstream samples both DFR stages with full ancestral noise on LTX-2.5 checkpoints.
 _SAMPLER = {"sampler": "euler_ancestral", "eta": 1.0, "s_noise": 1.0}
 
 
@@ -87,6 +89,7 @@ def run_dfr(
         [*conditioning_stage1, VideoGeneratedKeyframeSlots(positions)], extras=extras,
     ).to("cpu")
     keyframes = extras.generated_keyframes.to("cpu")
+    stage1_audio = None if extras.audio is None else extras.audio.latent
     p2.evict_transformer(stack)
     video_up = ups.upsample_grid_latent(half, vae_encoder, upsampler)
     keyframes_up = ups.upsample_grid_latent(keyframes, vae_encoder, upsampler)
@@ -95,7 +98,7 @@ def run_dfr(
     detail = reload_for_detail()
     device = detail.device
     try:
-        return p2.run_native_denoise(
+        grid = p2.run_native_denoise(
             detail, embeds, geometry, {**samp, **_SAMPLER}, seed, step_cb, logger,
             [
                 *conditioning_stage2,
@@ -109,5 +112,9 @@ def run_dfr(
             sigmas_override=list(_STAGE2_SIGMAS),
             extras=extras,
         )
+        if extras.audio is not None:
+            # Stage 2 hears audio only for cross-attention; the detail LoRA degrades it.
+            extras.audio.latent = stage1_audio
+        return grid
     finally:
         p2.evict_transformer(detail)

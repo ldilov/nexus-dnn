@@ -25,23 +25,61 @@ class _Log:
 
 
 class _Transformer:
-    """Zero velocity; records what each modality was fed."""
+    """Constant velocity; records what each modality was fed."""
 
     num_blocks = 1
 
-    def __init__(self):
+    def __init__(self, audio_velocity=0.0):
         self.video, self.audio = [], []
+        self.audio_velocity = audio_velocity
 
     def __call__(self, video, audio, perturbations):
         self.video.append(video)
         self.audio.append(audio)
-        audio_velocity = None if audio is None else torch.zeros_like(audio.latent)
+        audio_velocity = None if audio is None else torch.full_like(audio.latent, self.audio_velocity)
         return torch.zeros_like(video.latent), audio_velocity
 
 
 def _track(pinned=None, seed=3):
     length = joint.audio_latent_count(_GEOMETRY["num_frames"], 24)
     return joint.AudioTrack(length, torch.zeros(1, 4, 8), seed, pinned=pinned)
+
+
+def _run_dfr(monkeypatch, extras):
+    """DFR on stubs; stage 2 changes the audio so the shipped stage is observable."""
+    from ltx_video_worker import ltx2_upsampler as ups
+
+    first, second = _Transformer(), _Transformer(audio_velocity=1.0)
+    stack = SimpleNamespace(device="cpu", transformer=first)
+    detail = SimpleNamespace(device="cpu", transformer=second)
+
+    def load_detail():
+        assert stack.transformer is None
+        return detail
+
+    monkeypatch.setattr(
+        ups, "upsample_grid_latent",
+        lambda grid, *_: grid.repeat_interleave(2, dim=3).repeat_interleave(2, dim=4),
+    )
+    samplers: list[tuple] = []
+    real = p2.run_native_denoise
+
+    def spy(stack, embeds, geometry, samp, *args, **kwargs):
+        samplers.append((samp["sampler"], samp["eta"]))
+        return real(stack, embeds, geometry, samp, *args, **kwargs)
+
+    monkeypatch.setattr(p2, "run_native_denoise", spy)
+    embeds = {"video_context": (torch.zeros(1, 4, 8), torch.ones(1, 4)), "neg_hidden": None}
+    grid = dfr.run_dfr(
+        stack=stack, reload_for_detail=load_detail, embeds=embeds,
+        geometry={**_GEOMETRY, "width": 128, "height": 128},
+        samp={"guidance_scale": 1.0, "num_inference_steps": 8}, seed=1, step_cb=None,
+        conditioning_stage1=[], conditioning_stage2=[], context_frames=0,
+        upsampler=None, vae_encoder=None, extras=extras, logger=_Log(),
+    )
+    return SimpleNamespace(
+        grid=grid, first=first, second=second, detail=detail, samplers=samplers
+    )
 
 
 def _denoise(extras=None, items=(), sampler="euler_ancestral"):
@@ -109,32 +147,40 @@ def test_slots_skip_the_context_and_include_the_last_frame():
 
 
 def test_dfr_evicts_the_first_transformer_before_loading_the_detail_one(monkeypatch):
-    from ltx_video_worker import ltx2_upsampler as ups
-
-    first, second = _Transformer(), _Transformer()
-    stack = SimpleNamespace(device="cpu", transformer=first)
-    detail = SimpleNamespace(device="cpu", transformer=second)
-
-    def load_detail():
-        assert stack.transformer is None
-        return detail
-
-    monkeypatch.setattr(
-        ups, "upsample_grid_latent",
-        lambda grid, *_: grid.repeat_interleave(2, dim=3).repeat_interleave(2, dim=4),
-    )
-    embeds = {"video_context": (torch.zeros(1, 4, 8), torch.ones(1, 4)), "neg_hidden": None}
-    geometry = {**_GEOMETRY, "width": 128, "height": 128}
-    grid = dfr.run_dfr(
-        stack=stack, reload_for_detail=load_detail, embeds=embeds, geometry=geometry,
-        samp={"guidance_scale": 1.0, "num_inference_steps": 8}, seed=1, step_cb=None,
-        conditioning_stage1=[], conditioning_stage2=[], context_frames=0,
-        upsampler=None, vae_encoder=None, extras=joint.StageExtras(), logger=_Log(),
-    )
+    run = _run_dfr(monkeypatch, joint.StageExtras())
     target, slots, reference = 7 * 16, 2 * 16, 7 * 4
-    assert grid.shape == (1, 128, 7, 4, 4)
-    assert len(first.video) == 8 and len(second.video) == 3
-    fed = second.video[0]
+    assert run.grid.shape == (1, 128, 7, 4, 4)
+    assert len(run.first.video) == 8 and len(run.second.video) == 3
+    fed = run.second.video[0]
     assert fed.latent.shape[1] == target + slots + reference
     assert fed.timesteps[0, target + slots :].eq(0).all()
-    assert detail.transformer is None
+    assert run.detail.transformer is None
+
+
+def test_dfr_samples_both_stages_with_ancestral_noise(monkeypatch):
+    run = _run_dfr(monkeypatch, joint.StageExtras())
+    assert run.samplers == [("euler_ancestral", 1.0)] * 2
+
+
+def test_dfr_reference_spans_the_full_size_frame(monkeypatch):
+    fed = _run_dfr(monkeypatch, joint.StageExtras()).second.video[0]
+    target, reference = 7 * 16, 7 * 4
+    video_extent = fed.positions[0, 1:, :target].max()
+    reference_extent = fed.positions[0, 1:, -reference:].max()
+    assert reference_extent == video_extent
+
+
+def test_dfr_ships_the_first_stage_audio(monkeypatch):
+    extras = joint.StageExtras(audio=_track())
+    shipped: list = []
+    real_finish = joint.AudioTrack.finish
+
+    def finish(self):
+        real_finish(self)
+        shipped.append(self.latent.clone())
+
+    monkeypatch.setattr(joint.AudioTrack, "finish", finish)
+    _run_dfr(monkeypatch, extras)
+    first_stage, second_stage = shipped
+    assert not torch.equal(first_stage, second_stage)
+    assert torch.equal(extras.audio.latent, first_stage)

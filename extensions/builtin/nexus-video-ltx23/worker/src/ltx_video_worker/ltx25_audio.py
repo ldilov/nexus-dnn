@@ -14,8 +14,17 @@ from .ltx25_post import _run
 
 AUDIO_UNAVAILABLE = "audio:unavailable"
 _AAC_BITRATE = "192k"
+_MUX_TIMEOUT_S = 600.0
+# Independent rounding of window starts and lengths can leave a one-latent hole.
+_ROUNDING_GAP = 1
 _SAMPLE_BYTES = 2
 _PCM_PEAK = 32767
+
+
+def record_unavailable(logger: Any, fallbacks: list[str] | None, reason: object) -> None:
+    logger.warning("ltx25.soundtrack_unavailable", error=str(reason))
+    if fallbacks is not None and AUDIO_UNAVAILABLE not in fallbacks:
+        fallbacks.append(AUDIO_UNAVAILABLE)
 
 
 def save_window(path: Path, latent: Any, start: int) -> None:
@@ -39,7 +48,7 @@ def load_timeline(paths: Sequence[Path]) -> Any:
         if timeline is None:
             timeline = latent
             continue
-        if start > timeline.shape[2]:
+        if start > timeline.shape[2] + _ROUNDING_GAP:
             raise RuntimeError(f"audio gap before {path}: {timeline.shape[2]} < {start}")
         timeline = torch.cat([timeline[:, :, :start], latent], dim=2)
     return timeline
@@ -97,12 +106,15 @@ def write_wav(path: Path, waveform: Any, rate: int) -> None:
 
 def mux(video: Path, wav: Path, seconds: float) -> None:
     """Add `wav` to `video` in place, trimmed or padded with silence to `seconds`."""
+    if seconds <= 0:
+        raise ValueError(f"unknown video length: {seconds}")
     muxed = video.with_name(f"{video.stem}.muxed.mp4")
     try:
         _run(
             "-i", str(video), "-i", str(wav), "-map", "0:v:0", "-map", "1:a:0",
             "-c:v", "copy", "-c:a", "aac", "-b:a", _AAC_BITRATE,
             "-af", "apad", "-t", f"{seconds:.6f}", "-movflags", "+faststart", str(muxed),
+            timeout=_MUX_TIMEOUT_S,
         )
         os.replace(muxed, video)
     finally:

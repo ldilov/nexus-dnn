@@ -428,3 +428,18 @@ def test_vendored_sol_attn_matches_dense_attention_when_nothing_is_pruned():
         q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
     ).transpose(1, 2)
     assert (actual.float() - expected.float()).abs().max() < 0.03
+
+
+def test_guided_runs_advance_sol_tau_once_per_step():
+    torch = pytest.importorskip("torch")
+    taus: list = []
+
+    def kernel(q, k, v, *, tau, thresh_type):
+        taus.append(tau)
+        return q
+
+    layer = A.make_sol_attention(kernel, calls_per_step=2)
+    q = torch.zeros(1, 8, 256, dtype=torch.bfloat16)
+    for _call in range(6):
+        layer(q, q, q, 2)
+    assert taus == [1.0, 1.0, 1.25, 1.25, 1.5, 1.5]

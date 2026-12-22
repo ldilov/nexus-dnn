@@ -135,9 +135,11 @@ export interface AdvancedSettings {
   extend_context_frames?: number;
   /** Extend context VAE tiling: temporal is X1t (default), width is X1 (lower VRAM). */
   extend_context_tiling?: "temporal" | "width";
-  /** Video self-attention backend; omitted means native. */
+  /** Generate a soundtrack with the video; omitted means silent. */
   generate_audio?: boolean;
+  /** Full-size pass: dfr is slower with more detail; omitted means standard. */
   refine_mode?: "standard" | "dfr";
+  /** Video self-attention backend; omitted means native. */
   attention_backend?: "native" | "sage" | "sage_refine" | "sol_refine";
   color_lock?: boolean;
 }

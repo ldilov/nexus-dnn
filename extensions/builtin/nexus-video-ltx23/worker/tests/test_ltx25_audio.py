@@ -46,7 +46,7 @@ def test_timeline_stays_in_step_with_the_stitched_video(monkeypatch, tmp_path, w
     parts = 6
     for index in range(parts):
         job = _job(index, 121 if index == 0 else window, 0 if index == 0 else context)
-        slot = chain._segment_audio(job, layout, recipe, [])
+        slot = chain._segment_audio(job, layout, recipe, [], _Log())
         if index and context:
             assert slot.pinned.shape[2] == 76
         _store(layout, job, slot)
@@ -58,13 +58,14 @@ def test_timeline_stays_in_step_with_the_stitched_video(monkeypatch, tmp_path, w
 def test_audio_is_off_by_default():
     assert render.resolve_recipe({}, {}).generate_audio is False
     recipe = render.resolve_recipe({}, {})
-    assert chain._segment_audio(_job(0, 121, 0), chain.ChainLayout(Path("x")), recipe, []) is None
+    assert chain._segment_audio(_job(0, 121, 0), chain.ChainLayout(Path("x")), recipe, [], _Log()) is None
 
 
 def test_missing_earlier_audio_is_reported_and_skips_the_track(tmp_path):
     fallbacks: list[str] = []
     recipe = render.resolve_recipe({}, {"generate_audio": True})
-    slot = chain._segment_audio(_job(1, 193, 73), chain.ChainLayout(tmp_path), recipe, fallbacks)
+    layout = chain.ChainLayout(tmp_path)
+    slot = chain._segment_audio(_job(1, 193, 73), layout, recipe, fallbacks, _Log())
     assert slot is None and fallbacks == ["audio:unavailable"]
 
 
@@ -114,3 +115,75 @@ def test_dfr_without_its_lora_falls_back_to_standard(tmp_path):
     present = tmp_path / "lora"
     present.write_bytes(b"x")
     assert render._dfr_available(recipe, SimpleNamespace(detail_lora=present), _Log(), []) is True
+
+
+def test_bridged_seams_keep_the_sound_in_step(monkeypatch, tmp_path):
+    monkeypatch.setattr(chain, "_raw_frame_count", lambda path: 121)
+    layout = chain.ChainLayout(tmp_path)
+    recipe = render.resolve_recipe({}, {"generate_audio": True})
+    overlap = chain._seam_overlap({"join_mode": "handoff", "seam_mode": "rife_bridge"}, _Log())
+    parts = 10
+    for index in range(parts):
+        job = _job(index, 121, 0)
+        _store(layout, job, chain._segment_audio(job, layout, recipe, [], _Log(), overlap))
+    timeline = audio.load_timeline([layout.audio(i) for i in range(parts)])
+    assert abs(timeline.shape[2] - 121 * parts / 24 * 25) <= 1
+
+
+@pytest.mark.parametrize(
+    ("advanced", "overlap"),
+    [({"seam_mode": "rife_bridge"}, 1), ({"join_mode": "handoff"}, 1)],
+)
+def test_cut_seams_repeat_one_frame(advanced, overlap):
+    assert chain._seam_overlap(advanced, _Log()) == overlap
+
+
+def test_corrupt_earlier_audio_gives_a_silent_video_not_a_failed_render(tmp_path):
+    layout = chain.ChainLayout(tmp_path)
+    layout.audio(0).parent.mkdir(parents=True)
+    layout.audio(0).write_bytes(b"not safetensors")
+    recipe = render.resolve_recipe({}, {"generate_audio": True})
+    fallbacks: list[str] = []
+    assert chain._segment_audio(_job(1, 193, 73), layout, recipe, fallbacks, _Log()) is None
+    assert fallbacks == ["audio:unavailable"]
+
+
+def test_failed_audio_save_is_reported_and_leaves_no_partial_file(monkeypatch, tmp_path):
+    def broken(path, latent, start):
+        path.write_bytes(b"partial")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(audio, "save_window", broken)
+    slot = render.SegmentAudio(tmp_path / "audio.safetensors", 0)
+    fallbacks: list[str] = []
+    render._save_audio_window(slot, None, _Log(), fallbacks)
+    assert fallbacks == ["audio:unavailable"] and not slot.path.exists()
+
+
+def test_unknown_video_length_never_reaches_ffmpeg(tmp_path):
+    video = tmp_path / "final.mp4"
+    video.write_bytes(b"video")
+    with pytest.raises(ValueError, match="unknown video length"):
+        audio.mux(video, tmp_path / "sound.wav", 0.0)
+    assert video.read_bytes() == b"video"
+
+
+def test_one_latent_rounding_gap_is_tolerated(tmp_path):
+    first, second = tmp_path / "a.safetensors", tmp_path / "b.safetensors"
+    audio.save_window(first, torch.zeros(1, 8, 10, 16), 0)
+    audio.save_window(second, torch.zeros(1, 8, 10, 16), 11)
+    assert audio.load_timeline([first, second]).shape[2] == 20
+
+
+@pytest.mark.parametrize(
+    ("stages", "on_stage1", "reported"),
+    [("both", True, []), ("stage2", False, ["reference:ignored_by_dfr"])],
+)
+def test_dfr_drops_the_final_pass_reference(stages, on_stage1, reported):
+    advanced = {"reference_strength": 0.8, "reference_stages": stages}
+    fallbacks: list[str] = []
+    recipe = render._without_stage2_reference(
+        render.resolve_recipe({}, advanced), _Log(), fallbacks
+    )
+    assert (recipe.ref_on_stage1, recipe.ref_on_stage2) == (on_stage1, False)
+    assert fallbacks == reported

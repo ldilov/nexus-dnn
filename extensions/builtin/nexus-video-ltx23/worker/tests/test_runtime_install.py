@@ -284,3 +284,39 @@ async def test_optional_repo_failure_is_reported_without_blocking(monkeypatch, t
     assert "skipped optional" in events[0][1]["output"]
     required = [repo for repo, _ in installer.PROFILE_MULTI_REPO["rtx50-ltx25-nvfp4"]]
     assert events[0][1]["repo"] not in required
+
+
+@pytest.mark.parametrize("runtime", [True, False])
+async def test_multi_repo_install_reports_done_once_after_every_download(
+    monkeypatch, tmp_path: Path, runtime: bool
+) -> None:
+    from ltx_video_worker import installer
+
+    timeline: list[str] = []
+
+    async def download(*, repo, dest, **_kwargs):
+        timeline.append(repo)
+        dest.mkdir(parents=True, exist_ok=True)
+        return installer._DownloadSuccess(str(dest))
+
+    class Recorder:
+        async def emit_notification(self, name, payload):
+            if name.endswith("install.done"):
+                timeline.append("done")
+
+    async def uv_ok(cwd, on_line):
+        return 0
+
+    monkeypatch.setattr(installer, "_do_snapshot_download", download)
+    profile = "rtx50-ltx25-nvfp4"
+    common = {
+        "profile": profile,
+        "repos_patterns": installer.PROFILE_MULTI_REPO[profile],
+        "host_data_dir": str(tmp_path),
+    }
+    if runtime:
+        await installer._run_runtime_install_multi(Recorder(), **common, uv_runner=uv_ok)
+    else:
+        await installer._run_multi_repo_install(Recorder(), **common)
+    assert len(timeline) == 4
+    assert timeline[-1] == "done"

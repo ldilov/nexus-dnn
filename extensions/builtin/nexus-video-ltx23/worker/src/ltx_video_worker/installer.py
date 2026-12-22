@@ -639,6 +639,7 @@ async def _run_multi_repo_install(
     host_data_dir: str,
 ) -> None:
     """Legacy weights-only install path for multi-repo profiles."""
+    installed: list[tuple[str, str]] = []
     for repo, patterns in repos_patterns:
         dest = _dest_dir(host_data_dir, repo)
         await worker.emit_notification(
@@ -670,13 +671,19 @@ async def _run_multi_repo_install(
                 },
             )
             return
-        await worker.emit_notification(
-            "ltx.video.install.done",
-            {"profile": profile, "repo": repo, "dest": result.resolved},
-        )
+        installed.append((repo, result.resolved))
     await _install_optional_repos(
         worker, profile=profile, host_data_dir=host_data_dir, event="ltx.video.install.progress"
     )
+    await _emit_install_done(worker, "ltx.video.install.done", profile, installed)
+
+
+async def _emit_install_done(
+    worker, event: str, profile: str, installed: list[tuple[str, str]]
+) -> None:
+    """One terminal event: the host shuts the worker down as soon as it sees `done`."""
+    repo, dest = installed[0]
+    await worker.emit_notification(event, {"profile": profile, "repo": repo, "dest": dest})
 
 
 async def _install_optional_repos(
@@ -771,6 +778,7 @@ async def _run_runtime_install_multi(
         )
         return
 
+    installed: list[tuple[str, str]] = []
     for repo, patterns in repos_patterns:
         dest = _dest_dir(host_data_dir, repo)
         await worker.emit_notification(
@@ -809,14 +817,12 @@ async def _run_runtime_install_multi(
                 },
             )
             return
-        await worker.emit_notification(
-            "ltx.video.runtime.install.done",
-            {"profile": profile, "repo": repo, "dest": result.resolved},
-        )
+        installed.append((repo, result.resolved))
     await _install_optional_repos(
         worker, profile=profile, host_data_dir=host_data_dir,
         event="ltx.video.runtime.install.progress",
     )
+    await _emit_install_done(worker, "ltx.video.runtime.install.done", profile, installed)
 
 
 def _write_sentinel(resolved_dir: str, *, profile: str, repo: str) -> bool:
