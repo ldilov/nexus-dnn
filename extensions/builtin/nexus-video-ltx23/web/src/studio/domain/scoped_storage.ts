@@ -52,7 +52,7 @@ const CLAIMED_SUFFIX = "#claimed";
 
 /**
  * The scope's own value. Data saved before keys were scoped is copied once, to the first deployment
- * that opens; the standalone view keeps the original and never passes on what it writes later.
+ * that opens, as it is at that moment; the standalone view keeps the original.
  */
 export function readScoped(base: string, scope: StorageScope, store: Storage | undefined = browserStorage()): string | null {
   const own = readOwn(base, scope, store);

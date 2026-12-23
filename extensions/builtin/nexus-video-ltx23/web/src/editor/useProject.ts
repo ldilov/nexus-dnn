@@ -35,6 +35,7 @@ export function useProject(api: EditorApi, scope: string) {
   const projectRef = useRef(project);
   projectRef.current = project;
   const pending = useRef<Promise<Project> | null>(null);
+  const createKey = useRef(restored.current?.createKey ?? crypto.randomUUID());
   const epoch = useRef(0);
   const alive = useRef(true);
   const snapshot = useCallback(() => ({ epoch: epoch.current, draft: current.current }), []);
@@ -51,6 +52,7 @@ export function useProject(api: EditorApi, scope: string) {
         project: projectRef.current,
         draft,
         dirty: saved.current !== draft,
+        createKey: createKey.current,
       });
     } catch {
       /* Server saves remain usable when browser storage is full. */
@@ -73,7 +75,7 @@ export function useProject(api: EditorApi, scope: string) {
       const generation = epoch.current;
       setState("saving");
       setError(null);
-      const operation = saveDraft(api, projectRef.current, draft);
+      const operation = saveDraft(api, projectRef.current, draft, createKey.current);
       pending.current = operation;
       try {
         const result = await operation;
@@ -134,6 +136,7 @@ export function useProject(api: EditorApi, scope: string) {
     current.current = draft;
     saved.current = draft;
     projectRef.current = next;
+    createKey.current = crypto.randomUUID();
     setProject(next);
     setHistory({ past: [], present: draft, future: [] });
     setState("saved");

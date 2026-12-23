@@ -47,7 +47,8 @@ export class RecoveryStore {
 
   write(recovery: Recovery): void {
     const slot = this.ownSlot();
-    const content = encodeRecovery(recovery.project, recovery.draft, recovery.dirty);
+    const { project, draft, dirty, createKey } = recovery;
+    const content = encodeRecovery(project, draft, dirty, createKey);
     this.local.setItem(this.recordKey(slot), `${this.owner}\n${this.now()}\n${content}`);
   }
 

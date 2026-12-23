@@ -179,17 +179,31 @@ impl EditorService {
         }
         Ok(assets)
     }
+    #[cfg(test)]
     pub(crate) async fn create_project(
         &self,
         title: String,
         scope: Option<String>,
         document: Document,
     ) -> Result<Project> {
+        self.create_project_once(None, title, scope, document).await
+    }
+
+    /// `key` becomes the project id, so a create repeated after a lost reply finds the first one.
+    pub(crate) async fn create_project_once(
+        &self,
+        key: Option<String>,
+        title: String,
+        scope: Option<String>,
+        document: Document,
+    ) -> Result<Project> {
+        let id = key.unwrap_or_else(Self::id);
+        check_id(&id)?;
         validate_title(&title)?;
         self.validate_assets(&document, scope.as_deref()).await?;
         let now = Self::now();
         let project = Project {
-            id: Self::id(),
+            id,
             title,
             deployment_id: scope.clone(),
             revision: 1,
@@ -197,7 +211,20 @@ impl EditorService {
             created_at: now.clone(),
             updated_at: now,
         };
-        sqlx::query("INSERT INTO ext_nexus_video_ltx23__editor_projects(id,scope,revision,payload,updated_at) VALUES(?,?,?,?,?)").bind(&project.id).bind(&scope).bind(1_i64).bind(serde_json::to_string(&project)?).bind(&project.updated_at).execute(&self.0.pool).await?;
+        let inserted = sqlx::query(
+            "INSERT INTO ext_nexus_video_ltx23__editor_projects(id,scope,revision,payload,updated_at) \
+             VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+        )
+        .bind(&project.id)
+        .bind(&scope)
+        .bind(project.revision)
+        .bind(serde_json::to_string(&project)?)
+        .bind(&project.updated_at)
+        .execute(&self.0.pool)
+        .await?;
+        if inserted.rows_affected() == 0 {
+            return self.project(&project.id, scope.as_deref()).await;
+        }
         Ok(project)
     }
     pub(crate) async fn save_project(

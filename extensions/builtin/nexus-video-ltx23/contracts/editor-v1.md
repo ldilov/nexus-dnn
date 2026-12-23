@@ -58,7 +58,7 @@ POST /uploads body `{name,byte_length,deployment_id}` returns `{id,chunk_bytes:4
 
 ## Projects and jobs
 
-GET /projects returns Project[] (summaries may retain document for v1). POST /projects body `{title,deployment_id,document}` returns Project revision1. GET /projects/{id} returns Project. PUT body `{expected_revision,title,document}` returns updated Project; conflict409 never overwrites.
+GET /projects returns Project[] (summaries may retain document for v1). POST /projects body `{title,deployment_id,document,create_key?}` returns Project revision1; repeating a `create_key` returns the project it created first. GET /projects/{id} returns Project. PUT body `{expected_revision,title,document}` returns updated Project; conflict409 never overwrites.
 
 ```typescript
 type JobOutput = { id:string; name:string; mime:string; url:string };

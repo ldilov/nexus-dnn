@@ -156,11 +156,19 @@ describe("saving around a refresh or a second tab", () => {
     await expect(saveDraft(invalid, project("p"), draft)).rejects.toBe(failure);
     expect(invalid.project).not.toHaveBeenCalled();
   });
+  it("saves newer edits on top of a project the server already created", async () => {
+    const older = { ...project("p", 1), title: "Before the refresh" };
+    const newer = project("p", 2);
+    const client = { ...api(older, conflict), save: vi.fn(async () => newer) };
+    expect(await saveDraft(client, null, draft, "key-1")).toBe(newer);
+    expect(client.create).toHaveBeenCalledWith("Edit", draft.document, "key-1");
+    expect(client.save).toHaveBeenCalledWith(older, "Edit", draft.document);
+  });
   it("creates a new project and compares content independent of key order", async () => {
-    const server = project("new");
+    const server = { ...project("new"), ...draft };
     const client = api(server, conflict);
     expect(await saveDraft(client, null, draft)).toBe(server);
-    expect(client.create).toHaveBeenCalledWith("Edit", draft.document);
+    expect(client.create).toHaveBeenCalledWith("Edit", draft.document, undefined);
     const reordered = Object.fromEntries(Object.entries(draft.document).reverse());
     expect(hasSameContent(draft, { ...draft, document: reordered as typeof draft.document })).toBe(
       true,

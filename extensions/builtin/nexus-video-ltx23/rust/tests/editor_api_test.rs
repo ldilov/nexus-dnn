@@ -1523,3 +1523,33 @@ async fn projects_saved_before_document_captions_still_load() {
     assert_eq!(project["document"]["captions"], json!([]));
     assert_eq!(project["document"]["captions_hidden"], false);
 }
+
+#[tokio::test]
+async fn repeating_a_create_after_a_lost_reply_returns_the_first_project() {
+    let (app, _dir) = app().await;
+    let path = "/editor/projects?deployment_id=alpha";
+    let body = json!({
+        "create_key": "first-save",
+        "title": "Draft",
+        "deployment_id": "alpha",
+        "document": document()
+    });
+
+    let (_, first) = call(&app, "POST", path, body.clone()).await;
+    let (status, second) = call(&app, "POST", path, body.clone()).await;
+
+    assert_eq!(status, StatusCode::CREATED, "{second}");
+    assert_eq!(first["id"], second["id"]);
+    let (_, listed) = call(&app, "GET", path, Value::Null).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+
+    let mut foreign = body.clone();
+    foreign["deployment_id"] = json!("beta");
+    let (status, _) = call(&app, "POST", "/editor/projects?deployment_id=beta", foreign).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let mut unsafe_key = body;
+    unsafe_key["create_key"] = json!("../escape");
+    let (status, _) = call(&app, "POST", path, unsafe_key).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}

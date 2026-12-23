@@ -57,8 +57,13 @@ export function editorApi(deploymentId: string | null) {
     install: () => request<CaptionStatus>("/captions/install", "POST"),
     importRun: (runId: string) =>
       request<Asset>("/assets/from-render", "POST", { run_id: runId, deployment_id: deploymentId }),
-    create: (title: string, document: EditorDocument) =>
-      request<Project>("/projects", "POST", { title, document, deployment_id: deploymentId }),
+    create: (title: string, document: EditorDocument, createKey?: string) =>
+      request<Project>("/projects", "POST", {
+        title,
+        document,
+        deployment_id: deploymentId,
+        create_key: createKey,
+      }),
     save: (project: Project, title: string, document: EditorDocument) =>
       request<Project>(`/projects/${encodeURIComponent(project.id)}`, "PUT", {
         expected_revision: project.revision,

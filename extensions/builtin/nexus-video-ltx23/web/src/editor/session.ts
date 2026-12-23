@@ -5,9 +5,19 @@ export const CONFLICT_STATUS = 409;
 
 export type Draft = { title: string; document: EditorDocument };
 export type DraftSnapshot = { epoch: number; draft: Draft };
-export type Recovery = { project: Project | null; draft: Draft; dirty: boolean };
-export const encodeRecovery = (project: Project | null, draft: Draft, dirty = true): string =>
-  JSON.stringify({ project, draft, dirty });
+export type Recovery = {
+  project: Project | null;
+  draft: Draft;
+  dirty: boolean;
+  /** Identifies the first save of a project the server may already have. */
+  createKey?: string;
+};
+export const encodeRecovery = (
+  project: Project | null,
+  draft: Draft,
+  dirty = true,
+  createKey?: string,
+): string => JSON.stringify({ project, draft, dirty, createKey });
 export function decodeRecovery(text: string | null): Recovery | null {
   if (!text) return null;
   try {
@@ -19,11 +29,15 @@ export function decodeRecovery(text: string | null): Recovery | null {
       !record.draft.document.canvas
     )
       return null;
-    return {
+    const recovery: Recovery = {
       project: record.project ?? null,
       draft: record.draft,
       dirty: record.dirty !== false,
     };
+    if (typeof record.createKey === "string") {
+      recovery.createKey = record.createKey;
+    }
+    return recovery;
   } catch {
     return null;
   }
@@ -56,8 +70,15 @@ export async function saveDraft(
   api: Pick<EditorApi, "create" | "save" | "project">,
   project: Project | null,
   draft: Draft,
+  createKey?: string,
 ): Promise<Project> {
-  if (!project) return api.create(draft.title, draft.document);
+  if (!project) {
+    const created = await api.create(draft.title, draft.document, createKey);
+    if (hasSameContent(draft, created)) {
+      return created;
+    }
+    return api.save(created, draft.title, draft.document);
+  }
   try {
     return await api.save(project, draft.title, draft.document);
   } catch (failure) {

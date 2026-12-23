@@ -35,6 +35,9 @@ fn body<T>(value: std::result::Result<Json<T>, JsonRejection>) -> Result<T> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewProject {
+    /// Repeating a create with the same key returns the first project.
+    #[serde(default)]
+    create_key: Option<String>,
     title: String,
     deployment_id: Option<String>,
     document: Document,
@@ -145,7 +148,7 @@ async fn create_project(
     Ok((
         StatusCode::CREATED,
         Json(
-            s.create_project(p.title, p.deployment_id, p.document)
+            s.create_project_once(p.create_key, p.title, p.deployment_id, p.document)
                 .await?,
         ),
     ))
