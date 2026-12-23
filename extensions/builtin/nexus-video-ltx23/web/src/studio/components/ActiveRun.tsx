@@ -29,6 +29,7 @@ import { RunResult } from "./RunResult";
 import { useNow } from "./useNow";
 import type { RunSignals } from "./useRunSignals";
 import type { StudioRun } from "./useStudioRun";
+import type { SavedRerunControl } from "./useSavedRerun";
 
 export interface ActiveRunProps {
   run: RenderRun;
@@ -38,6 +39,9 @@ export interface ActiveRunProps {
   onFocusMonitor: () => void;
   onReuseSeed: (seed: number) => void;
   onLoadSettings: (() => void) | undefined;
+  savedRerun: SavedRerunControl;
+  rerunBlocker: string | null;
+  onEditRun?: ((runId: string) => void) | undefined;
 }
 
 function finishedLine(run: RenderRun): string | null {
@@ -92,6 +96,8 @@ export function ActiveRun(props: ActiveRunProps): ReactElement {
         recent={studioRun.current}
         onReuseSeed={terminal ? onReuseSeed : undefined}
         onLoadSettings={props.onLoadSettings}
+        savedRerun={props.savedRerun}
+        rerunBlocker={props.rerunBlocker}
       />
       <div className={css.statusRow} aria-live="polite">
         <span className={s.chip}>
@@ -145,6 +151,7 @@ export function ActiveRun(props: ActiveRunProps): ReactElement {
           spec={spec}
           finished={finishedLine(run)}
           notices={notices}
+          onEdit={props.onEditRun ? () => props.onEditRun?.(run.id) : undefined}
         />
       ) : (
         notices.map((notice) => (

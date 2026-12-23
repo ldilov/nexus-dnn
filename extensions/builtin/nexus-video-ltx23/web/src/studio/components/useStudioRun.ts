@@ -21,6 +21,8 @@ export interface StudioRun {
   resumingIndex: number | null;
   error: string | null;
   busy: boolean;
+  refreshing: boolean;
+  refresh: () => void;
   submit: (req: CreateRenderRequest, meta: SubmitMeta) => Promise<boolean>;
   cancel: () => Promise<string | null>;
   resume: (index: number) => Promise<void>;
@@ -30,11 +32,14 @@ export interface StudioRun {
 }
 
 /** Owns the monitored render: create, poll, cancel, resume, re-attach, plus the recent-renders memory. */
-export function useStudioRun(): StudioRun {
+export function useStudioRun(deploymentId: string | null = null): StudioRun {
   const [runId, setRunId] = useState<string | null>(loadActiveRunId);
   const [submitting, setSubmitting] = useState(false);
   const [resumingIndex, setResumingIndex] = useState<number | null>(null);
+  const submitLock = useRef(false);
   const resumeLock = useRef(false);
+  const refreshLock = useRef(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pollEpoch, setPollEpoch] = useState(0);
   const recentRuns = useRecentRuns();
@@ -70,10 +75,12 @@ export function useStudioRun(): StudioRun {
 
   const submit = useCallback(
     async (req: CreateRenderRequest, meta: SubmitMeta): Promise<boolean> => {
+      if (submitLock.current) return false;
+      submitLock.current = true;
       setSubmitting(true);
       setError(null);
       try {
-        const created = await ltxApi.createRender(req);
+        const created = await ltxApi.createRender(req, deploymentId);
         const { thumbSource, ...rest } = meta;
         record({ ...rest, prompt: excerpt(rest.prompt), id: created.id, createdAt: new Date().toISOString(), thumb: null });
         setRunId(created.id);
@@ -85,10 +92,11 @@ export function useStudioRun(): StudioRun {
         setError(`Could not start the render: ${errorText(e)}`);
         return false;
       } finally {
+        submitLock.current = false;
         setSubmitting(false);
       }
     },
-    [record, patch],
+    [record, patch, deploymentId],
   );
 
   const cancel = useCallback(async (): Promise<string | null> => {
@@ -136,6 +144,18 @@ export function useStudioRun(): StudioRun {
     setError(null);
   }, []);
 
+  const refresh = useCallback(() => {
+    if (!runId || refreshLock.current) return;
+    refreshLock.current = true;
+    setRefreshing(true);
+    setError(null);
+    // SWR exposes a failed refresh through pollError without discarding the selected run.
+    void mutate().catch(() => undefined).finally(() => {
+      refreshLock.current = false;
+      setRefreshing(false);
+    });
+  }, [runId, mutate]);
+
   const pollText = pollError && !run ? `Could not load render ${runId}: ${errorText(pollError)}` : null;
   return {
     runId,
@@ -146,6 +166,8 @@ export function useStudioRun(): StudioRun {
     resumingIndex,
     error: error ?? pollText,
     busy: submitting || (runId !== null && (run === undefined ? !pollError : !isTerminal(run.status))),
+    refreshing,
+    refresh,
     submit,
     cancel,
     resume,

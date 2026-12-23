@@ -9,10 +9,18 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from .ltx25_acceleration import (
+    RestorationHandle,
+    is_fatal_cuda_error,
+    outside_compilation,
+    own_restoration,
+)
+
 BACKEND_NATIVE = "native"
 BACKEND_SAGE = "sage"
 BACKEND_SAGE_REFINE = "sage_refine"
-_BACKENDS = (BACKEND_NATIVE, BACKEND_SAGE, BACKEND_SAGE_REFINE)
+BACKEND_SOL_REFINE = "sol_refine"
+_BACKENDS = (BACKEND_NATIVE, BACKEND_SAGE, BACKEND_SAGE_REFINE, BACKEND_SOL_REFINE)
 FALLBACK_TAG = "attention:native"
 _MIN_CAPABILITY = (8, 0)
 _SELF_ATTN_NAME = "attn1"
@@ -114,15 +122,6 @@ def apply_refine_attention(
     return _swap_in_sage(transformer, logger, fallbacks, BACKEND_SAGE_REFINE, stage=2)
 
 
-def _is_cuda_oom(exc: Exception) -> bool:
-    try:
-        import torch
-
-        return isinstance(exc, torch.cuda.OutOfMemoryError)
-    except Exception:  # noqa: BLE001 — torch absent means no CUDA OOM to detect
-        return False
-
-
 def _sync_cuda() -> None:
     import torch
 
@@ -146,6 +145,8 @@ def _install(
         for module, original in zip(modules, originals):
             module.attention_function = original
 
+    handle = RestorationHandle(restore)
+
     def guard(original: Callable[..., Any]) -> Callable[..., Any]:
         def guarded(q: Any, k: Any, v: Any, heads: int) -> Any:
             try:
@@ -155,9 +156,9 @@ def _install(
                     state["verified"] = True
                 return out
             except Exception as exc:  # noqa: BLE001 — revert to native unless OOM
-                if _is_cuda_oom(exc):
+                if is_fatal_cuda_error(exc):
                     raise
-                restore()
+                handle.restore()
                 _record_fallback(fallbacks)
                 logger.info(
                     "ltx25.attention_backend",
@@ -167,7 +168,8 @@ def _install(
                 )
                 return original(q, k, v, heads)
 
-        return guarded
+        return outside_compilation(guarded)
 
     for module, original in zip(modules, originals):
         module.attention_function = guard(original)
+    own_restoration(transformer, handle)

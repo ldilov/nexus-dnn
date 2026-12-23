@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LTX editor development preview</title>
+<style>
+  @font-face { font-family: Inter; src: url('/fonts/inter.woff2'); font-weight: 100 900; }
+  @font-face { font-family: 'JetBrains Mono'; src: url('/fonts/mono.woff2'); }
+  @font-face { font-family: 'Material Symbols Outlined'; src: url('/fonts/icons.woff2'); }
+  :root {
+    color-scheme: dark; --surface: #0c0e10; --surface-floor: #000;
+    --surface-low: #111416; --surface-default: #171a1c; --surface-high: #1d2023;
+    --on-surface: #f0f0f3; --on-surface-variant: #aaabae; --accent: #ba9eff;
+    --tertiary: #ff8439; --secondary: #9093ff; font-family: Inter, system-ui, sans-serif;
+  }
+  body { margin: 0; background: var(--surface); }
+  ltx23-video-app { display: block; }
+</style>
+<ltx23-video-app layout-sizing="document"></ltx23-video-app>
+<script type="module">
+  localStorage.setItem("nexus.ltx23.view", "editor");
+  await import("/ltx23-video.js");
+</script>
+</html>

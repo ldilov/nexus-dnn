@@ -14,6 +14,7 @@ interface PromptSectionProps {
   onPrompt: (next: string) => void;
   onOverrides: (next: SegmentOverride[]) => void;
   onSubmitShortcut: () => void;
+  shortcutAction: "Generate" | "Resume" | "Finalize";
 }
 
 export function PromptSection({
@@ -24,6 +25,7 @@ export function PromptSection({
   onPrompt,
   onOverrides,
   onSubmitShortcut,
+  shortcutAction,
 }: PromptSectionProps): ReactElement {
   const promptId = useId();
   const hintId = useId();
@@ -51,7 +53,7 @@ export function PromptSection({
           <p className={s.hint} id={hintId}>
             Drives the whole video unless a time range below sets its own prompt.
           </p>
-          <kbd className={css.kbd}>Ctrl ↵ generate</kbd>
+          <kbd className={css.kbd}>Ctrl/⌘ Enter · {shortcutAction}</kbd>
         </div>
       </div>
       <SegmentOverrides

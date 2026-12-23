@@ -61,6 +61,7 @@ async fn build_app() -> Harness {
         vram_supervisor: nexus_video_ltx23_extension::vram_supervisor::VramSupervisor::default(),
         notification_buffer,
         progress: progress.clone(),
+        journal: nexus_video_ltx23_extension::run_logs::RunJournal::default(),
     });
     let profile_install = ProfileInstallService::new(
         Arc::new(nexus_video_ltx23_extension::lease::LtxLeaseFactory::new(

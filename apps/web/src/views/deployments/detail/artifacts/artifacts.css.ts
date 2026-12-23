@@ -34,8 +34,29 @@ export const summaryStrong = style({
 
 export const toolbarActions = style({
   display: "flex",
+  flexWrap: "wrap",
   alignItems: "center",
   gap: vars.space.gapSm,
+});
+
+export const searchRow = style({
+  display: "flex",
+  alignItems: "center",
+  flexWrap: "wrap",
+  gap: vars.space.gapSm,
+});
+
+export const searchInput = style({
+  height: vars.control.heightSm,
+  fontSize: vars.font.size.caption,
+  flex: "1 1 18rem",
+  maxWidth: "32rem",
+  minWidth: 0,
+});
+
+export const snapshotNote = style({
+  marginTop: vars.space.gapXs,
+  color: vars.color.text.muted,
 });
 
 export const tableWrapper = style({
@@ -107,7 +128,7 @@ export const characterCell = style([
 
 export const editedBadge = style({
   marginLeft: vars.space.gapSm,
-  padding: `2px 6px`,
+  padding: "2px 6px",
   borderRadius: vars.radius.control,
   fontSize: vars.font.size.kbd,
   letterSpacing: "0.05em",
@@ -126,9 +147,7 @@ export const actionsCell = style([
   },
 ]);
 
-/* Anchor variant of the icon button — used for the <a download> link.
- * Visually mirrors a Button variant="ghost" size="sm" iconOnly so the
- * 32px round-icon affordance. */
+// Match the ghost icon button for download links.
 export const iconLink = style({
   display: "inline-flex",
   alignItems: "center",
@@ -158,6 +177,7 @@ export const iconLink = style({
 
 export const player = style({
   display: "flex",
+  flexWrap: "wrap",
   alignItems: "center",
   gap: vars.space.gapSm,
   padding: `${vars.space.insetSm} ${vars.space.insetMd}`,
@@ -176,6 +196,13 @@ export const playerLabel = style({
 export const playerAudio = style({
   flex: "1 1 auto",
   height: "32px",
+});
+
+export const playerVideo = style({
+  width: "100%",
+  maxHeight: "60vh",
+  borderRadius: vars.radius.control,
+  background: vars.color.bg.lowest,
 });
 
 export const empty = style({
@@ -262,7 +289,7 @@ export const clearLink = style({
   color: vars.color.text.muted,
   fontSize: vars.font.size.caption,
   cursor: "pointer",
-  padding: `4px 8px`,
+  padding: "4px 8px",
   borderRadius: vars.radius.control,
   selectors: {
     "&:hover": { color: vars.color.text.primary },
@@ -271,4 +298,15 @@ export const clearLink = style({
       outlineOffset: vars.focus.offset,
     },
   },
+});
+
+export const visuallyHidden = style({
+  position: "absolute",
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  overflow: "hidden",
+  clipPath: "inset(50%)",
+  whiteSpace: "nowrap",
 });

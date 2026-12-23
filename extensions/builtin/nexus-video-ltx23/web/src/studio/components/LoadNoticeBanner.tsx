@@ -9,10 +9,11 @@ interface LoadNoticeBannerProps {
   notice: LoadNotice;
   onUndo: () => void;
   onDismiss: () => void;
+  undoDisabled?: boolean;
 }
 
 /** Tells the user the form was replaced by a run's settings and offers the way back. */
-export function LoadNoticeBanner({ notice, onUndo, onDismiss }: LoadNoticeBannerProps): ReactElement {
+export function LoadNoticeBanner({ notice, onUndo, onDismiss, undoDisabled = false }: LoadNoticeBannerProps): ReactElement {
   const label = notice.prompt ? `“${excerpt(notice.prompt, 60)}”` : notice.runId;
   return (
     <Banner tone={notice.failure ? "warn" : "info"} icon={notice.failure ? "info" : "history"}>
@@ -20,7 +21,7 @@ export function LoadNoticeBanner({ notice, onUndo, onDismiss }: LoadNoticeBanner
         <span>{notice.failure ?? `Loaded the settings of ${label}. Your previous form is kept until you dismiss this.`}</span>
         <span className={css.actionRow}>
           {notice.previous ? (
-            <button type="button" className={s.button.ghost} onClick={onUndo}>
+            <button type="button" className={s.button.ghost} onClick={onUndo} disabled={undoDisabled}>
               <Icon name="undo" />
               Undo
             </button>

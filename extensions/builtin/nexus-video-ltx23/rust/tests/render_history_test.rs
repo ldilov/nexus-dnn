@@ -51,6 +51,7 @@ async fn build_app() -> (Router, tempfile::TempDir, Repos) {
         vram_supervisor: nexus_video_ltx23_extension::vram_supervisor::VramSupervisor::default(),
         notification_buffer,
         progress: nexus_video_ltx23_extension::run_progress::RunProgressStore::default(),
+        journal: nexus_video_ltx23_extension::run_logs::RunJournal::default(),
     });
     let profile_install = ProfileInstallService::new(
         Arc::new(nexus_video_ltx23_extension::lease::LtxLeaseFactory::new(
@@ -202,6 +203,459 @@ fn ids(v: &Value) -> Vec<String> {
         .iter()
         .map(|r| r["id"].as_str().unwrap().to_string())
         .collect()
+}
+
+async fn completed_video(
+    tmp: &tempfile::TempDir,
+    repos: &Repos,
+    id: &str,
+    minutes: i64,
+    deployment: Option<&str>,
+) {
+    let mut row = run_row(
+        id,
+        minutes,
+        json!({"prompt": format!("Prompt for {id}"), "deployment_id": deployment}).to_string(),
+    );
+    row.final_artifact_id = Some(format!("ltx23-run-{id}-final"));
+    row.started_at = Some(row.created_at + Duration::seconds(1));
+    row.completed_at = Some(row.created_at + Duration::seconds(8));
+    repos.insert_run(&row).await.unwrap();
+    let dir = tmp.path().join("runs").join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("final.mp4"), format!("video-{id}")).unwrap();
+}
+
+#[tokio::test]
+async fn deployment_artifacts_include_all_history_and_metadata() {
+    let (app, tmp, repos) = build_app().await;
+    for index in 0..105 {
+        completed_video(&tmp, &repos, &format!("old{index}"), index, None).await;
+    }
+    completed_video(&tmp, &repos, "new", 200, Some("dep-a")).await;
+    completed_video(&tmp, &repos, "foreign", 201, Some("dep-b")).await;
+    let (status, body) = get_json(app.clone(), "/deployments/dep-a/artifacts").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 106);
+    assert_eq!(body["artifacts"][0]["id"], "ltx23-run-new-final");
+    assert_eq!(body["artifacts"][0]["mediaType"], "video/mp4");
+    assert!(body["artifacts"][0]["durationMs"].is_null());
+    assert_eq!(
+        body["artifacts"][0]["finishedAt"],
+        (base_time() + Duration::minutes(200) + Duration::seconds(8)).timestamp()
+    );
+    assert_eq!(
+        body["artifacts"][0]["description"],
+        "Prompt for new\nRequested: 5.0 s · 640×384 · 24 fps"
+    );
+    assert!(body["artifacts"][1]["label"]
+        .as_str()
+        .unwrap()
+        .starts_with("Unassigned history"));
+    assert_eq!(body["canDelete"], false);
+    assert_eq!(body["canExportZip"], false);
+    let (_, runs) = get_json(app, "/deployments/dep-b/runs").await;
+    assert_eq!(runs["total"], 106);
+    assert_eq!(runs["runs"][0]["id"], "foreign");
+    assert_eq!(runs["runs"][0]["durationMs"], 7000);
+    assert!(runs["runs"][0]["startedAt"].as_i64().unwrap() > 1_000_000_000_000);
+}
+
+#[tokio::test]
+async fn deployment_download_and_logs_enforce_persisted_scope() {
+    let (app, tmp, repos) = build_app().await;
+    completed_video(&tmp, &repos, "bound", 0, Some("dep-a")).await;
+    let path = "/deployments/dep-a/artifacts/ltx23-run-bound-final/download";
+    let (status, headers, bytes) = get(app.clone(), path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "video/mp4");
+    assert_eq!(bytes, b"video-bound");
+    assert!(headers[header::CONTENT_DISPOSITION]
+        .to_str()
+        .unwrap()
+        .starts_with("attachment"));
+    for path in [
+        "/deployments/dep-b/artifacts/ltx23-run-bound-final/download",
+        "/deployments/dep-b/runs/bound/logs",
+        "/deployments/dep-a/artifacts/ltx23-run-..-final/download",
+    ] {
+        assert_eq!(get(app.clone(), path).await.0, StatusCode::NOT_FOUND);
+    }
+    std::fs::remove_file(tmp.path().join("runs/bound/final.mp4")).unwrap();
+    let (_, body) = get_json(app.clone(), "/deployments/dep-a/artifacts").await;
+    assert_eq!(body["total"], 0);
+    assert_eq!(get(app, path).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn deployment_logs_merge_durable_worker_and_lifecycle_tails() {
+    let (app, tmp, repos) = build_app().await;
+    completed_video(&tmp, &repos, "logged", 0, Some("dep-a")).await;
+    let dir = tmp.path().join("runs/logged");
+    std::fs::write(
+        dir.join("events.jsonl"),
+        "{\"ts\":2,\"level\":\"info\",\"target\":\"runner\",\"event\":\"Published\"}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("worker-log.jsonl.1"), "{\"ts\":1,\"level\":\"INFO\",\"event\":\"Range started\",\"step\":1,\"prompt\":\"PRIVATE\"}\n").unwrap();
+    std::fs::write(dir.join("worker-log.jsonl"), "{\"ts\":3,\"level\":\"error\",\"target\":\"worker\",\"event\":\"Runtime error\",\"reason\":\"OOM\"}\n{\"ts\":4").unwrap();
+    let (status, body) = get_json(app.clone(), "/deployments/dep-a/runs/logged/logs").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["historical"], false);
+    assert_eq!(body["entries"].as_array().unwrap().len(), 3);
+    assert_eq!(body["entries"][0]["timestamp"], 1000);
+    assert_eq!(body["entries"][0]["level"], "info");
+    assert!(body["entries"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("step=1"));
+    assert!(!body.to_string().contains("PRIVATE"));
+    let (_, tail) = get_json(app, "/deployments/dep-a/runs/logged/logs?limit=2").await;
+    assert_eq!(tail["truncated"], true);
+    assert_eq!(tail["entries"][0]["timestamp"], 2000);
+    assert!(tail["entries"][1]["message"]
+        .as_str()
+        .unwrap()
+        .contains("reason=OOM"));
+}
+
+#[tokio::test]
+async fn historical_failed_logs_report_saved_errors_without_claiming_original_logs() {
+    let (app, _, repos) = build_app().await;
+    let mut row = run_row("failure", 0, request_json("private prompt", None));
+    row.status = "failed".into();
+    row.error_message = Some("GPU out of memory".into());
+    row.completed_at = Some(base_time() + Duration::seconds(20));
+    repos.insert_run(&row).await.unwrap();
+    let (_, body) = get_json(app, "/deployments/dep-a/runs/failure/logs").await;
+    assert_eq!(body["historical"], true);
+    assert!(body["entries"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("original worker logs unavailable"));
+    assert_eq!(body["entries"][1]["level"], "error");
+    assert!(body["entries"][1]["message"]
+        .as_str()
+        .unwrap()
+        .contains("GPU out of memory"));
+    assert!(!body.to_string().contains("private prompt"));
+}
+
+#[tokio::test]
+async fn journal_survives_work_cleanup_and_serializes_concurrent_writes() {
+    let (app, tmp, repos) = build_app().await;
+    completed_video(&tmp, &repos, "durable", 0, None).await;
+    let journal = nexus_video_ltx23_extension::run_logs::RunJournal::default();
+    let runs_dir = tmp.path().join("runs");
+    std::fs::create_dir_all(runs_dir.join("durable/work")).unwrap();
+    let tasks = (0..50)
+        .map(|step| {
+            let journal = journal.clone();
+            let runs_dir = runs_dir.clone();
+            tokio::spawn(async move {
+                journal
+                    .record(
+                        &runs_dir,
+                        "durable",
+                        "info",
+                        "Range progress",
+                        json!({"step": step}),
+                    )
+                    .await;
+            })
+        })
+        .collect::<Vec<_>>();
+    for task in tasks {
+        task.await.unwrap();
+    }
+    std::fs::remove_dir_all(runs_dir.join("durable/work")).unwrap();
+    let (_, body) = get_json(app, "/deployments/dep-a/runs/durable/logs?limit=10000").await;
+    assert_eq!(body["historical"], false);
+    assert_eq!(body["entries"].as_array().unwrap().len(), 50);
+}
+
+#[tokio::test]
+async fn video_download_supports_bounded_single_byte_ranges() {
+    let (app, tmp, repos) = build_app().await;
+    completed_video(&tmp, &repos, "range", 0, Some("dep-a")).await;
+    let path = "/deployments/dep-a/artifacts/ltx23-run-range-final/download";
+    for (range, expected, content_range) in [
+        ("bytes=0-4", "video", "bytes 0-4/11"),
+        ("bytes=6-", "range", "bytes 6-10/11"),
+        ("bytes=-5", "range", "bytes 6-10/11"),
+        ("bytes=6-999", "range", "bytes 6-10/11"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header(header::RANGE, range)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()[header::CONTENT_RANGE], content_range);
+        assert_eq!(
+            response.headers()[header::CONTENT_LENGTH],
+            expected.len().to_string()
+        );
+        assert_eq!(
+            response.into_body().collect().await.unwrap().to_bytes(),
+            expected.as_bytes()
+        );
+    }
+    for range in [
+        "bytes=11-",
+        "bytes=7-6",
+        "bytes=-0",
+        "bytes=bad",
+        "bytes=0-1,3-4",
+        "bytes=18446744073709551616-",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header(header::RANGE, range)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes */11");
+    }
+}
+
+#[tokio::test]
+async fn queued_runs_do_not_claim_to_have_started() {
+    let (app, _, repos) = build_app().await;
+    let mut row = run_row("queued", 0, request_json("Queued prompt", None));
+    row.status = "queued".into();
+    repos.insert_run(&row).await.unwrap();
+    let (_, body) = get_json(app, "/deployments/dep-a/runs").await;
+    assert!(body["runs"][0]["startedAt"].is_null());
+    assert!(body["runs"][0]["finishedAt"].is_null());
+    assert!(body["runs"][0]["durationMs"].is_null());
+}
+
+#[tokio::test]
+async fn journal_rotation_and_oversized_worker_tail_are_bounded() {
+    let (app, tmp, repos) = build_app().await;
+    completed_video(&tmp, &repos, "rotation", 0, None).await;
+    let dir = tmp.path().join("runs/rotation");
+    std::fs::write(
+        dir.join("events.jsonl"),
+        vec![b' '; nexus_video_ltx23_extension::run_logs::JOURNAL_MAX_BYTES as usize],
+    )
+    .unwrap();
+    let journal = nexus_video_ltx23_extension::run_logs::RunJournal::default();
+    journal
+        .record(
+            &tmp.path().join("runs"),
+            "rotation",
+            "info",
+            "New event",
+            json!({"step": 4}),
+        )
+        .await;
+    assert_eq!(
+        std::fs::metadata(dir.join("events.jsonl.1")).unwrap().len(),
+        nexus_video_ltx23_extension::run_logs::JOURNAL_MAX_BYTES
+    );
+    assert!(std::fs::metadata(dir.join("events.jsonl")).unwrap().len() < 1024);
+    let mut worker = vec![b'x'; 1_100_000];
+    worker.extend_from_slice(
+        b"\n{\"ts\":9999999999,\"level\":\"info\",\"event\":\"Last worker event\"}\n",
+    );
+    std::fs::write(dir.join("worker-log.jsonl"), worker).unwrap();
+    let (_, body) = get_json(app, "/deployments/dep-a/runs/rotation/logs?limit=0").await;
+    assert_eq!(body["historical"], false);
+    assert_eq!(body["truncated"], true);
+    assert_eq!(body["entries"].as_array().unwrap().len(), 1);
+    assert!(body["entries"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Last worker event"));
+}
+
+#[test]
+fn deployment_binding_is_optional_but_validates_identifier_shape() {
+    let base = json!({"prompt": "Test", "duration_seconds": 5});
+    let mut request: nexus_video_ltx23_extension::CreateRenderRequest =
+        serde_json::from_value(base).unwrap();
+    assert!(request.validate_field_bounds().is_ok());
+    for id in ["dep-01", "DEP_019E2C21"] {
+        request.deployment_id = Some(id.into());
+        assert!(request.validate_field_bounds().is_ok());
+    }
+    for id in ["", "../dep", "dep/a", "x'; DROP TABLE runs--", "à"] {
+        request.deployment_id = Some(id.into());
+        assert!(request.validate_field_bounds().is_err());
+    }
+    request.deployment_id = Some("a".repeat(129));
+    assert!(request.validate_field_bounds().is_err());
+}
+
+#[cfg(any(unix, windows))]
+#[tokio::test]
+async fn scoped_artifacts_and_logs_reject_cross_run_file_symlinks() {
+    let (app, tmp, repos) = build_app().await;
+    completed_video(&tmp, &repos, "visible", 0, Some("dep-a")).await;
+    completed_video(&tmp, &repos, "hidden", 1, Some("dep-b")).await;
+    let visible = tmp.path().join("runs/visible");
+    let hidden = tmp.path().join("runs/hidden");
+    std::fs::remove_file(visible.join("final.mp4")).unwrap();
+    #[cfg(unix)]
+    let result = std::os::unix::fs::symlink(hidden.join("final.mp4"), visible.join("final.mp4"));
+    #[cfg(windows)]
+    let result =
+        std::os::windows::fs::symlink_file(hidden.join("final.mp4"), visible.join("final.mp4"));
+    if let Err(error) = result {
+        eprintln!("skipped: file symlinks unavailable ({error})");
+        return;
+    }
+    let (_, body) = get_json(app.clone(), "/deployments/dep-a/artifacts").await;
+    assert_eq!(body["total"], 0);
+    assert_eq!(
+        get(
+            app.clone(),
+            "/deployments/dep-a/artifacts/ltx23-run-visible-final/download"
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    std::fs::write(
+        hidden.join("worker-log.jsonl"),
+        b"{\"ts\":1,\"event\":\"Hidden diagnostic\"}\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        hidden.join("worker-log.jsonl"),
+        visible.join("worker-log.jsonl"),
+    )
+    .unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(
+        hidden.join("worker-log.jsonl"),
+        visible.join("worker-log.jsonl"),
+    )
+    .unwrap();
+    assert_eq!(
+        get(app, "/deployments/dep-a/runs/visible/logs").await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn diagnostics_mask_persisted_and_historical_credentials_before_display() {
+    let (app, tmp, repos) = build_app().await;
+    let mut row = run_row("redacted", 0, request_json("Private prompt", None));
+    row.status = "failed".into();
+    row.completed_at = Some(base_time() + Duration::seconds(1));
+    row.error_message =
+        Some("Model request failed: Authorization: Bearer raw-credential-value".into());
+    repos.insert_run(&row).await.unwrap();
+    let (_, history) = get_json(app.clone(), "/deployments/dep-a/runs/redacted/logs").await;
+    let (_, runs) = get_json(app.clone(), "/deployments/dep-a/runs").await;
+    assert!(!history.to_string().contains("raw-credential-value"));
+    assert!(!runs.to_string().contains("raw-credential-value"));
+    let journal = nexus_video_ltx23_extension::run_logs::RunJournal::default();
+    let runs_dir = tmp.path().join("runs");
+    journal
+        .record(
+            &runs_dir,
+            "redacted",
+            "error",
+            "ltx.video.error",
+            json!({
+                "message": "Model request failed: Authorization: 'Token raw-credential-value'",
+                "token_count": 48, "prompt_len": 123,
+            }),
+        )
+        .await;
+    let persisted = std::fs::read_to_string(runs_dir.join("redacted/events.jsonl")).unwrap();
+    assert!(!persisted.contains("raw-credential-value"));
+    assert!(persisted.contains("token_count=48"));
+    assert!(persisted.contains("prompt_len=123"));
+    std::fs::write(
+        runs_dir.join("redacted/worker-log.jsonl"),
+        json!({
+            "ts": 2, "level": "error", "event": "Legacy token=raw-credential-value failure",
+        })
+        .to_string()
+            + "\n",
+    )
+    .unwrap();
+    let (_, logs) = get_json(app, "/deployments/dep-a/runs/redacted/logs").await;
+    assert!(!logs.to_string().contains("raw-credential-value"));
+    assert!(logs.to_string().contains("Model request failed"));
+}
+
+#[tokio::test]
+async fn journal_record_returns_only_after_the_complete_line_is_visible() {
+    let tmp = tempfile::tempdir().unwrap();
+    let journal = nexus_video_ltx23_extension::run_logs::RunJournal::default();
+    for step in 0..200 {
+        journal
+            .record(
+                tmp.path(),
+                "visibility",
+                "info",
+                "Progress",
+                json!({"step": step, "token_count": 48}),
+            )
+            .await;
+        let persisted =
+            std::fs::read_to_string(tmp.path().join("visibility/events.jsonl")).unwrap();
+        assert_eq!(
+            persisted.lines().count(),
+            step + 1,
+            "record returned before write completion"
+        );
+        let latest: Value = serde_json::from_str(persisted.lines().last().unwrap()).unwrap();
+        assert!(latest["event"].as_str().unwrap().contains("token_count=48"));
+    }
+}
+
+#[tokio::test]
+async fn video_metadata_labels_requested_specs_without_claiming_fallback_output_matches() {
+    let (app, tmp, repos) = build_app().await;
+    let mut row = run_row(
+        "fallback",
+        0,
+        json!({
+            "prompt": "A garden in the wind", "deployment_id": "dep-a",
+            "advanced": {"output_width": 1920, "output_height": 1080},
+        })
+        .to_string(),
+    );
+    row.output_fps = 48;
+    row.planned_duration_seconds = Some(5.4);
+    row.final_artifact_id = Some("ltx23-run-fallback-final".into());
+    repos.insert_run(&row).await.unwrap();
+    std::fs::create_dir_all(tmp.path().join("runs/fallback")).unwrap();
+    std::fs::write(
+        tmp.path().join("runs/fallback/final.mp4"),
+        b"native output after optional postprocessing fallback",
+    )
+    .unwrap();
+    let (_, body) = get_json(app.clone(), "/deployments/dep-a/artifacts").await;
+    let video = &body["artifacts"][0];
+    assert_eq!(video["label"], "Video · Requested 5.0 s");
+    assert_eq!(
+        video["description"],
+        "A garden in the wind\nRequested: 5.0 s · 1920×1080 · 48 fps"
+    );
+    assert!(video["durationMs"].is_null());
+    let (_, runs) = get_json(app, "/deployments/dep-a/runs").await;
+    assert_eq!(runs["runs"][0]["label"], "Video · Requested 5.0 s");
 }
 
 fn encode_cursor(cursor: &str) -> String {

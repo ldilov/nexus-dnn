@@ -63,7 +63,10 @@ export const linkButton = style({
   textDecoration: "underline",
   textUnderlineOffset: "2px",
   "@media": { "(max-width: 640px)": { minHeight: "44px", padding: `0 ${d[2]}` } },
-  selectors: { "&:focus-visible": { outline: `2px solid ${c.accent}`, outlineOffset: "2px" } },
+  selectors: {
+    "&:focus-visible": { outline: `2px solid ${c.accent}`, outlineOffset: "2px" },
+    "&:disabled": { color: c.textMuted, cursor: "not-allowed", textDecoration: "none" },
+  },
 });
 
 export const actionRow = style({ display: "flex", alignItems: "center", gap: d[2], flexWrap: "wrap" });

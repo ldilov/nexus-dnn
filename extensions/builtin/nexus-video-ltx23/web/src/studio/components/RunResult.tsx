@@ -11,9 +11,10 @@ interface RunResultProps {
   spec: DeliveredSpec;
   finished: string | null;
   notices?: string[];
+  onEdit?: (() => void) | undefined;
 }
 
-export function RunResult({ artifactId, fileName, spec, finished, notices = [] }: RunResultProps): ReactElement {
+export function RunResult({ artifactId, fileName, spec, finished, notices = [], onEdit }: RunResultProps): ReactElement {
   const url = artifactUrl(artifactId);
   return (
     <figure className={css.result}>
@@ -42,6 +43,11 @@ export function RunResult({ artifactId, fileName, spec, finished, notices = [] }
             {[`${spec.width}×${spec.height} · ${spec.fps} fps`, finished].filter(Boolean).join(" · ")}
           </span>
         </span>
+        {onEdit ? (
+          <button type="button" className={s.button.ghost} onClick={onEdit}>
+            <Icon name="video_settings" />Edit clip
+          </button>
+        ) : null}
         <a className={s.button.accent} href={url} download={fileName}>
           <Icon name="download" />
           Download MP4

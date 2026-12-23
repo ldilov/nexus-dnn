@@ -7,22 +7,25 @@ import { formatStartedAt } from "./eta";
 import { errorText } from "./format";
 import { useCancelFlow } from "./useCancelFlow";
 import { type HistoryRow, historyStatusText } from "./history_model";
-import { Icon } from "./primitives";
+import { Banner, Icon } from "./primitives";
 import * as css from "./recent.css";
 import { useRunHistory } from "./useRunHistory";
 import type { StudioRun } from "./useStudioRun";
+import type { SavedRerunControl } from "./useSavedRerun";
 
 interface RecentRunsProps {
   studioRun: StudioRun;
   onOpen: (row: HistoryRow) => void;
+  savedRerun: SavedRerunControl;
+  rerunBlocker: string | null;
 }
 
-/** Recent renders: open one to watch it and load its settings; cancel live ones in two steps. */
-export function RecentRuns({ studioRun, onOpen }: RecentRunsProps): ReactElement | null {
+/** Inspect recent renders, repeat saved settings, or cancel live ones in two steps. */
+export function RecentRuns({ studioRun, onOpen, savedRerun, rerunBlocker }: RecentRunsProps): ReactElement | null {
   const headingId = useId();
   const history = useRunHistory(studioRun.recent, studioRun.run);
   const [shownIds, setShownIds] = useState<readonly string[]>([]);
-  if (history.rows.length === 0 && !history.note) return null;
+  if (history.rows.length === 0 && !history.note && !savedRerun.error && !savedRerun.pendingId) return null;
   const now = Date.now();
 
   const hide = (id: string): void => setShownIds((ids) => ids.filter((x) => x !== id));
@@ -32,12 +35,28 @@ export function RecentRuns({ studioRun, onOpen }: RecentRunsProps): ReactElement
       <h2 id={headingId} className={`${s.eyebrow} ${s.headingReset}`}>
         Recent renders
       </h2>
+      <p className={s.hint}>Rerun repeats the saved settings and seed. Your draft stays unchanged.</p>
       {history.note ? <p className={s.hint}>{history.note}</p> : null}
+      {savedRerun.error ? <Banner tone="error">{savedRerun.error}</Banner> : null}
+      {savedRerun.pendingId ? <output className={s.hint}>Starting a new render from saved settings…</output> : null}
       <ul className={css.list}>
         {history.rows.map((row) => (
           <li key={row.id} className={css.entry}>
             <div className={css.item}>
               <RowButton row={row} current={row.id === studioRun.runId} now={now} onOpen={() => onOpen(row)} />
+              {!row.live && !row.missing && !row.legacy ? (
+                <button
+                  type="button"
+                  className={s.button.icon}
+                  aria-label={`Rerun saved settings for ${row.prompt || row.id}`}
+                  title={rerunBlocker ?? "Rerun saved settings"}
+                  disabled={rerunBlocker !== null || savedRerun.pendingId !== null}
+                  aria-busy={savedRerun.pendingId === row.id}
+                  onClick={() => void savedRerun.rerun(row.id)}
+                >
+                  <Icon name="replay" />
+                </button>
+              ) : null}
               {row.live && row.id !== studioRun.runId && !row.legacy ? (
                 <button
                   type="button"

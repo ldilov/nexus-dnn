@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { fetchLayout } from "../../../api/client";
+import type { LayoutSizing } from "../../../layout/layout_renderer";
 import {
   ExtensionLayoutUI,
   type LayoutViewState,
@@ -20,9 +21,16 @@ export interface ExtensionLayoutViewProps {
    * (see `apps/web/src/types/extension_actions.ts`).
    */
   rootElementRef?: (el: HTMLElement | null) => void;
+  /** Document layouts use their parent page as the scroll owner. */
+  sizing?: LayoutSizing;
 }
 
-export function ExtensionLayoutView({ layoutId, deploymentId, rootElementRef }: ExtensionLayoutViewProps) {
+export function ExtensionLayoutView({
+  layoutId,
+  deploymentId,
+  rootElementRef,
+  sizing = "viewport",
+}: ExtensionLayoutViewProps) {
   const [state, setState] = useState<LayoutViewState>({ status: "loading" });
 
   const load = useCallback(() => {
@@ -47,6 +55,7 @@ export function ExtensionLayoutView({ layoutId, deploymentId, rootElementRef }: 
       rootAttrs={rootAttrs}
       rootElementRef={rootElementRef}
       deploymentId={deploymentId}
+      sizing={sizing}
     />
   );
 }

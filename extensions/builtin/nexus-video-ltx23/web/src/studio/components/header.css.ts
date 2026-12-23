@@ -4,9 +4,9 @@ import { c, d, font, r } from "../tokens.css";
 export const header = style({
   display: "grid",
   gridTemplateColumns: "minmax(0, 1fr) auto",
-  alignItems: "end",
-  gap: d[5],
-  marginBottom: d[7],
+  alignItems: "start",
+  gap: `${d[3]} ${d[5]}`,
+  marginBottom: d[6],
   "@media": { "(max-width: 760px)": { gridTemplateColumns: "minmax(0, 1fr)", marginBottom: d[5] } },
 });
 
@@ -23,22 +23,22 @@ export const titleBlock = style({ display: "flex", flexDirection: "column", gap:
 
 export const title = style({
   margin: 0,
-  fontSize: "clamp(30px, 1.2rem + 3vw, 52px)",
+  fontSize: "clamp(24px, 1.25rem + 1vw, 32px)",
   fontWeight: 600,
   letterSpacing: "-0.02em",
-  lineHeight: 1.05,
+  lineHeight: 1.2,
 });
 
 export const titleAccent = style({ color: c.accent });
 
-export const lede = style({ margin: 0, maxWidth: "60ch", color: c.textSoft, fontSize: "14px" });
+export const lede = style({ margin: 0, maxWidth: "72ch", color: c.textSoft, fontSize: "13px" });
 
 export const readiness = style({
   display: "flex",
   flexDirection: "column",
   alignItems: "flex-start",
   gap: d[2],
-  minWidth: "240px",
+  minWidth: 0,
   maxWidth: "380px",
   padding: `${d[3]} ${d[4]}`,
   borderRadius: r.card,
@@ -50,7 +50,7 @@ export const readinessHead = style({ display: "flex", alignItems: "center", gap:
 
 export const readinessLabel = style({ fontSize: "13px", fontWeight: 500 });
 
-export const readinessId = style({ fontSize: "11px", color: c.textMuted });
+export const readinessId = style({ fontSize: "11px", color: c.textMuted, overflowWrap: "anywhere" });
 
 export const readinessMeta = style({ fontSize: "11.5px", color: c.textSoft });
 

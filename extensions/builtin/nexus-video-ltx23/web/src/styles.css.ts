@@ -29,6 +29,14 @@ globalStyle(":host", {
   fontSize: "14px",
 });
 
+// Document mounts scroll with the page; standalone layouts keep their viewport.
+globalStyle(':host([data-view="studio"][layout-sizing="document"]), :host([data-view="editor"][layout-sizing="document"])', {
+  height: "auto",
+  overflow: "visible",
+  containerType: "normal",
+  containIntrinsicHeight: "none",
+});
+
 export const shell = style({
   display: "grid",
   gridTemplateColumns: "minmax(360px, 480px) 1fr",

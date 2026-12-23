@@ -1,0 +1,26 @@
+service: "editor-captions"
+display_name: "Editor captions (Whisper small / CPU INT8)"
+family: "python"
+transport: "stdio"
+worker_entrypoint: "caption-worker/worker.py"
+metadata: "runtime.yaml"
+capability_tags:
+  - "audio-transcription"
+  - "word-timestamps"
+  - "cpu"
+supported_roles:
+  - "audio.transcribe"
+compatibility:
+  gpu:
+    vendor: "any"
+    min_vram_mb: 0
+editor_setup:
+  install_route: "/api/v1/extensions/nexus.video.ltx23/editor/captions/install"
+  entrypoint: "caption-worker/setup_runtime.py"
+  requirements: "caption-worker/requirements.lock"
+  environment: "editor/captions/venv"
+  model_directory: "editor/captions/model"
+  python: ">=3.11,<3.13"
+  device: "cpu"
+  compute_type: "int8"
+  max_threads: 4

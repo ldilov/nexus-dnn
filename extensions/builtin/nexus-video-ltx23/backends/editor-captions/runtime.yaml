@@ -1,0 +1,8 @@
+service: "editor-captions"
+version: "0.1.0"
+provisioning: "editor-owned"
+notes: "Provisioned only by CaptionService and the explicit editor caption installer. This is metadata, not a host backend version manifest."
+dependencies:
+  faster-whisper: "1.2.1"
+  lock: "caption-worker/requirements.lock"
+  resolver_lock: "caption-worker/uv.lock"

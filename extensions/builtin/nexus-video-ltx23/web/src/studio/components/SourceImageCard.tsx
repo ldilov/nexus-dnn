@@ -11,6 +11,7 @@ interface SourceImageCardProps {
   artifactId: string | null;
   onChange: (next: string | null, dims: FrameDims | null) => void;
   onDims?: (dims: FrameDims) => void;
+  onUploadingChange?: (pending: boolean) => void;
 }
 
 interface RemoteImage {
@@ -20,42 +21,57 @@ interface RemoteImage {
 }
 
 /** 01 Source: pick or replace the image; only a small thumbnail lives here, the viewfinder is in 03. */
-export function SourceImageCard({ artifactId, onChange, onDims }: SourceImageCardProps): ReactElement {
+export function SourceImageCard({ artifactId, onChange, onDims, onUploadingChange }: SourceImageCardProps): ReactElement {
   const inputId = useId();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [preview, setPreview] = useState<SourcePreview | null>(() => readCachedPreview(artifactId));
   const [uploading, setUploading] = useState(false);
+  const uploadLock = useRef(false);
+  const activeUpload = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [remote, setRemote] = useState<RemoteImage | null>(null);
 
   const consume = useCallback(
     async (file: File) => {
+      if (uploadLock.current) return;
       const invalid = validate(file);
       if (invalid !== null) {
         setError(invalid);
         return;
       }
+      uploadLock.current = true;
+      const uploadId = ++activeUpload.current;
       setUploading(true);
+      onUploadingChange?.(true);
       setError(null);
       try {
-        const [thumb, uploaded] = await Promise.all([makeThumbnail(file), ltxApi.uploadInputImage(file)]);
+        const thumb = await makeThumbnail(file);
+        if (uploadId !== activeUpload.current) return;
+        const uploaded = await ltxApi.uploadInputImage(file);
+        if (uploadId !== activeUpload.current) return;
         const next = { ...thumb, artifactId: uploaded.artifact_id, fileName: file.name };
         writeCachedPreview(next);
         setPreview(next);
         onChange(uploaded.artifact_id, { width: thumb.width, height: thumb.height });
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (uploadId === activeUpload.current) setError(e instanceof Error ? e.message : String(e));
       } finally {
-        setUploading(false);
+        if (uploadId === activeUpload.current) {
+          uploadLock.current = false;
+          setUploading(false);
+          onUploadingChange?.(false);
+        }
       }
     },
-    [onChange],
+    [onChange, onUploadingChange],
   );
+
+  useEffect(() => () => { activeUpload.current += 1; }, []);
 
   useEffect(() => {
     const onPaste = (event: ClipboardEvent): void => {
-      if (uploading || pasteTargetsTextField(event)) return;
+      if (uploadLock.current || pasteTargetsTextField(event)) return;
       const item = [...(event.clipboardData?.items ?? [])].find(
         (i) => i.kind === "file" && i.type.startsWith("image/"),
       );
@@ -67,7 +83,7 @@ export function SourceImageCard({ artifactId, onChange, onDims }: SourceImageCar
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [consume, uploading]);
+  }, [consume]);
 
   const onDrop = (event: DragEvent<HTMLElement>): void => {
     event.preventDefault();
@@ -81,7 +97,7 @@ export function SourceImageCard({ artifactId, onChange, onDims }: SourceImageCar
   const remoteUrl = artifactId && !shown && !remoteHere?.failed ? inputImageUrl(artifactId) : null;
   const thumbUrl = shown?.dataUrl ?? remoteUrl;
   const dims = shown ?? remoteHere?.dims ?? null;
-  const pick = (): void => fileRef.current?.click();
+  const pick = (): void => { if (!uploadLock.current) fileRef.current?.click(); };
 
   return (
     <Section index="01" title="Source">
@@ -92,6 +108,7 @@ export function SourceImageCard({ artifactId, onChange, onDims }: SourceImageCar
         type="file"
         tabIndex={-1}
         accept={INPUT_IMAGE_ACCEPTED_MIMES.join(",")}
+        disabled={uploading}
         onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = "";
@@ -103,9 +120,10 @@ export function SourceImageCard({ artifactId, onChange, onDims }: SourceImageCar
           type="button"
           className={`${css.thumb} ${thumbUrl ? "" : css.thumbEmpty} ${dragging ? css.thumbDragging : ""}`}
           onClick={pick}
+          disabled={uploading}
           onDragOver={(e) => {
             e.preventDefault();
-            setDragging(true);
+            if (!uploadLock.current) setDragging(true);
           }}
           onDragLeave={() => setDragging(false)}
           onDrop={onDrop}
@@ -135,16 +153,18 @@ export function SourceImageCard({ artifactId, onChange, onDims }: SourceImageCar
         </button>
         {artifactId ? (
           <div className={css.meta}>
-            <span className={`${s.mono} ${css.metaText}`}>
+            <span className={`${s.mono} ${css.metaText}`} title={shown ? shown.fileName : artifactId}>
               {shown ? shown.fileName : artifactId}
               {dims ? ` · ${dims.width}×${dims.height}` : ""}
             </span>
             <div className={css.actions}>
-              <button type="button" className={s.button.ghost} onClick={pick}>
+              <button type="button" className={s.button.ghost} onClick={pick} disabled={uploading}>
                 <Icon name="image" />
                 Replace image
               </button>
-              <button type="button" className={s.button.quiet} onClick={() => onChange(null, null)}>
+              <button type="button" className={s.button.quiet} disabled={uploading} onClick={() => {
+                if (!uploadLock.current) onChange(null, null);
+              }}>
                 <Icon name="close" />
                 Remove
               </button>
@@ -152,6 +172,7 @@ export function SourceImageCard({ artifactId, onChange, onDims }: SourceImageCar
           </div>
         ) : null}
       </div>
+      {uploading ? <output className={s.hint}>Uploading image…</output> : null}
       {error ? <Banner tone="error">{error}</Banner> : null}
     </Section>
   );

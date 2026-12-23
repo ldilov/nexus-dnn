@@ -26,7 +26,7 @@ describe("length constants", () => {
     expect(SEGMENT_SECONDS).toBe(5);
     expect(FRAMES_PER_SEGMENT).toBe(121);
     expect(BASE_FPS).toBe(24);
-    expect([...LENGTH_PRESETS_S]).toEqual([5, 10, 20, 30, 60]);
+    expect([...LENGTH_PRESETS_S]).toEqual([3, 5, 10, 20, 30, 60]);
   });
 });
 
@@ -54,7 +54,14 @@ describe("deriveSegments", () => {
     expect(plan.ranges[1]?.ariaLabel).toBe("5 to 10 seconds");
     expect(deriveSegments(65).ranges[12]?.label).toBe("1:00–1:05");
   });
-  it("clamps below 5 s to one range", () => {
+  it("keeps a sub-5 s request as one short range: 3 s is 73 frames, 72 delivered", () => {
+    const plan = deriveSegments(3);
+    expect(plan.ranges.map((r) => [r.seconds, r.frames])).toEqual([[3, 73]]);
+    expect(plan).toMatchObject({ segmentCount: 1, totalFrames: 72, actualSeconds: 3 });
+    expect(deriveSegments(1).ranges.map((r) => r.frames)).toEqual([25]);
+  });
+  it("clamps below 1 s to one 1 s range", () => {
+    expect(deriveSegments(0).actualSeconds).toBe(1);
     expect(deriveSegments(0).segmentCount).toBe(1);
     expect(deriveSegments(-3).segmentCount).toBe(1);
     expect(deriveSegments(Number.NaN).segmentCount).toBe(1);
@@ -113,7 +120,8 @@ describe("parseLengthInput", () => {
     expect(parseLengthInput(" 12.4 ", 5)).toEqual({ value: 12, note: null });
   });
   it("clamps with a stated reason", () => {
-    expect(parseLengthInput("2", 10)).toEqual({ value: 5, note: "Shortest length is 5 s." });
+    expect(parseLengthInput("3", 10)).toEqual({ value: 3, note: null });
+    expect(parseLengthInput("0", 10)).toEqual({ value: 1, note: "Shortest length is 1 s." });
     expect(parseLengthInput("999", 10)).toEqual({ value: 300, note: "Longest length is 300 s." });
   });
   it("keeps the current length for blank or non-numeric input", () => {

@@ -76,6 +76,46 @@ This extension is API-only consumer of the host. Host code contains **zero** LTX
 
 The single host-side addition justified by the acceptance criteria — `apps/web/src/components/media/MediaArtifactPlayer.tsx` — is a generic audio+video player reusable by emotion-tts and any future media-emitting extension.
 
+## Deployment artifacts and run diagnostics
+
+The deployment Artifacts tab lists every retained final MP4 from the extension's persisted render history, with playback and individual download. Input images and intermediate ranges are excluded. New renders carry `deployment_id`; each deployment sees its own renders plus earlier, unassigned history. Existing videos are not copied or reassigned. LTX reports deletion and ZIP export as unsupported, so those controls stay hidden.
+
+Artifact search filters the visible list; Refresh preserves playback and selection. Requested length, resolution, and frame rate are labeled as requested settings. Actual video duration remains unknown until media metadata is recorded, so the duration column does not infer it from the render plan.
+
+Runs & Traces lists render status, timing, and errors. Expand **Logs** to read the latest diagnostics; active runs refresh automatically. Rust lifecycle events and structured Python diagnostics persist beside `final.mp4`, outside the temporary `work/` directory. Each journal has a bounded current file and one rotated file; the log API returns a bounded tail.
+
+Filter logs by text or warnings/errors, then copy or download the visible entries. Failed refreshes retain the last snapshot with a stale-data notice. Opening a recent render in the studio selects the monitor; **Load settings** explicitly replaces the draft and supports Undo. Source replacement blocks Generate and Resume until the upload settles. The studio omits negative prompting; legacy exposes it only when the selected runtime and guidance use it.
+
+**Rerun saved settings** is available from a completed/stopped render's monitor and the replay icon in Recent renders. It creates a new render using the persisted request, including its recorded seed, source image, scenes, and advanced settings; the compose draft is untouched. Only deployment ownership is rebound to the current mount. Preparation is cancellable and duplicate clicks are blocked. Missing settings/seeds, active source runs, legacy paths, or ambiguous Auto profiles cannot be replayed here and show an explanation. Missing source files are reported by the existing render endpoint. Reusing settings does not promise identical output across runtime/model changes.
+
+Old runs without journals expose a clearly labeled timeline reconstructed from saved run and range state. Their original worker logs cannot be recovered. Python startup messages and third-party raw stderr remain in host logs; render-scoped `WorkerLogger` diagnostics are retained per run.
+
+## Edit workspace
+
+**Generate**, **Edit**, and **Legacy** are separate tabs. Switching tabs retains each workspace's draft. A completed render's **Edit clip** action copies its final MP4 into the editor library; the original render stays intact.
+
+Start with the [first-edit guide](docs/editor-guide.md) for import, timeline edits, keyframes, caption review and export.
+
+The editor supports a single clip lane with trim, split, reorder, duplicate, delete and undo/redo. Framing, zoom, exposure, contrast, saturation and opacity use source-timed keyframes with hold, linear or eased interpolation. Constant speed ranges from 0.25× to 4×; original audio follows trim and speed. Projects autosave with revision checks and local draft recovery.
+
+Captions can be entered, edited, imported from SRT/VTT, exported as sidecars, or burned into MP4. Subtitle import reviews original-source timing by default, with a clip-local option. **Set up CPU captions** separately provisions a pinned Whisper small model and isolated Python 3.11/3.12 environment. It downloads about 486 MB of model files plus packages; no setup runs merely by opening Edit. See [caption runtime details](caption-worker/README.md).
+
+Media import and export use CPU FFmpeg/ffprobe with H.264/AAC and libass. Inputs are SDR MP4/MOV/WebM, uploaded in resumable 4 MiB chunks. The enforced per-file upper bound is 2 GiB; a maximum-size transfer has not been stress-tested. HDR editing, compositing lanes, variable speed ramps and additional audio tracks are deferred. Interactive preview approximates finishing; **Render preview** uses the export engine for final review.
+
+All editor files, tables, jobs and caption dependencies belong to this extension. Generation model weights, samplers and the LTX Python environment are unchanged by editor operations. Model-free caption tests do not establish real recognition accuracy or performance.
+
+For an isolated browser development harness, build `web/dist`, then run `cargo run --locked -p nexus-video-ltx23-extension --example editor_preview`. It binds `127.0.0.1:39145` and stores test data under `scratch/editor-20261015/browser`, separate from the active host.
+
+Model-free editor checks from the repository root:
+
+```powershell
+cargo test --locked -p nexus-video-ltx23-extension --lib editor
+cargo test --locked -p nexus-video-ltx23-extension --test editor_api_test
+python -m unittest discover -s extensions/builtin/nexus-video-ltx23/caption-worker/tests -v
+```
+
+Frontend checks run from this extension's `web` directory using the local TypeScript, Biome and Vitest binaries described in `AGENTS.md`.
+
 ## Directory layout
 
 ```

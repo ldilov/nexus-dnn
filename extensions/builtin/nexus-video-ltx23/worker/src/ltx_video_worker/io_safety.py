@@ -84,25 +84,25 @@ def ensure_dict(value: Any, *, name: str, default: dict[str, Any] | None = None)
 
 
 _SECRET_RE = re.compile(
-    r"(?i)(token|secret|api[_-]?key|password|authorization)\s*[:=]\s*['\"]?[A-Za-z0-9._\-/+=]{6,}['\"]?",
+    r"(?i)(token|secret|api[_-]?key|password)\s*[:=]\s*['\"]?[A-Za-z0-9._\-/+=]{6,}['\"]?",
 )
-_HEADER_RE = re.compile(r"(?im)^\s*Authorization\s*:\s*.+$")
-_BEARER_RE = re.compile(r"(?i)(Bearer|Token)\s+[A-Za-z0-9._\-/+=]{6,}")
+_HEADER_RE = re.compile(
+    r"(?im)(?:^\s*Authorization\s*[:=]\s*[^\r\n]+|"
+    r"['\"]?\bAuthorization['\"]?\s*[:=]\s*['\"]?\s*"
+    r"(?:(?:Bearer|Token|Basic)\s+['\"]?|(?!(?:Bearer|Token|Basic)\b))"
+    r"[A-Za-z0-9._\-/+=]{6,}['\"]?)"
+)
+_BEARER_RE = re.compile(r"(?i)(Bearer|Token)\s+['\"]?[A-Za-z0-9._\-/+=]{6,}['\"]?")
 
 
 def scrub_sensitive(message: str) -> str:
-    """Replace token-like substrings with a `<redacted>` marker.
+    """Redact credential assignments, Authorization headers, and bearer tokens.
 
-    Run on every string that leaves the worker to the host (DB rows,
-    SSE notifications, log lines) so a misconfigured private HuggingFace
-    repo or uv resolver-debug output can't echo `HF_TOKEN=...` /
-    `Authorization: Bearer ...` back through the API surface. Errs on
-    the side of over-redaction — false positives only hurt
-    diagnosability, false negatives leak credentials.
+    Use on diagnostics sent to the host; retain nearby error context.
     """
-    redacted = _SECRET_RE.sub(r"\1=<redacted>", message)
-    redacted = _HEADER_RE.sub("Authorization: <redacted>", redacted)
+    redacted = _HEADER_RE.sub("Authorization: <redacted>", message)
     redacted = _BEARER_RE.sub(r"\1 <redacted>", redacted)
+    redacted = _SECRET_RE.sub(r"\1=<redacted>", redacted)
     return redacted
 
 

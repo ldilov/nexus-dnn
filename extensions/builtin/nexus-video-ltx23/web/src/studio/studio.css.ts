@@ -9,26 +9,13 @@ export const root = style({
   isolation: "isolate",
   minHeight: "100%",
   boxSizing: "border-box",
-  padding: `${d[7]} ${d[7]} ${d[8]}`,
+  padding: `${d[6]} ${d[6]} ${d[7]}`,
   background: c.surface,
   color: c.text,
   fontFamily: font.ui,
   fontSize: "14px",
   lineHeight: 1.5,
   overflowX: "clip",
-  "::before": {
-    content: '""',
-    position: "absolute",
-    zIndex: -1,
-    top: "-120px",
-    left: "-80px",
-    width: "520px",
-    height: "360px",
-    borderRadius: "50%",
-    background: c.accentGlow,
-    filter: "blur(60px)",
-    pointerEvents: "none",
-  },
   "@media": { [narrow]: { padding: `${d[5]} ${d[3]} ${d[7]}` } },
 });
 
@@ -71,22 +58,12 @@ export const composeColumn = style({
 
 export const runColumn = style({
   minWidth: 0,
-  "@media": {
-    [wide]: {
-      position: "sticky",
-      top: d[5],
-      maxHeight: [`calc(100vh - 2 * ${d[5]})`, `calc(100cqh - 2 * ${d[5]})`],
-      overflowY: "auto",
-      overscrollBehavior: "contain",
-      borderRadius: r.container,
-    },
-  },
 });
 
 export const section = style({
   background: c.low,
   borderRadius: r.panel,
-  padding: "var(--pad-card, 22px)",
+  padding: d[5],
   display: "flex",
   flexDirection: "column",
   gap: d[4],

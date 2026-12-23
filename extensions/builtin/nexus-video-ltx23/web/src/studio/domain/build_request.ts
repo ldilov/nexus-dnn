@@ -43,6 +43,7 @@ function buildAdvanced(s: StudioState, spec: OutputSpec): AdvancedSettings {
     extend_context_frames: snapContextFrames(s.extendContextFrames),
     ...(s.joinMode === "extend" ? { extend_context_tiling: s.extendContextTiling } : {}),
     attention_backend: s.attentionBackend,
+    refine_compile: s.refineCompile,
     color_lock: s.colorLock,
   };
 }

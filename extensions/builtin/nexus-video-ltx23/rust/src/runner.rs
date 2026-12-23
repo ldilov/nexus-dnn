@@ -178,6 +178,7 @@ pub struct RunnerConfig {
     pub notification_buffer: NotificationBuffer,
     /// Live step counter and post-process fallbacks surfaced on `GET /renders/{id}`.
     pub progress: RunProgressStore,
+    pub journal: crate::run_logs::RunJournal,
 }
 
 /// Per-run abort handle. Held by both the spawned render task and the
@@ -231,7 +232,10 @@ fn truncate_status_msg(message: &str) -> String {
     if message.len() <= STATUS_MSG_CAP {
         message.to_string()
     } else {
-        let keep = STATUS_MSG_CAP - 32;
+        let mut keep = STATUS_MSG_CAP - 32;
+        while !message.is_char_boundary(keep) {
+            keep -= 1;
+        }
         format!(
             "{} … [truncated {} chars]",
             &message[..keep],
@@ -356,6 +360,16 @@ impl Runner {
                 .await
                 .insert(run_id.clone(), notify.clone());
 
+            cfg.journal
+                .record(
+                    &cfg.runs_dir,
+                    &run_id,
+                    "info",
+                    "Render accepted",
+                    serde_json::json!({"runtime": profile, "resume_from_range": start_offset + 1}),
+                )
+                .await;
+
             let result = run_via_lease(
                 &cfg,
                 &run_id_for_task,
@@ -377,7 +391,20 @@ impl Runner {
                 .await
                 .remove(&run_id_for_cleanup);
 
-            if let Err(err) = result {
+            if let Err(ref err) = result {
+                cfg.journal
+                    .record(
+                        &cfg.runs_dir,
+                        &run_id_for_task,
+                        if matches!(err, crate::errors::ExtensionError::RenderCancelled) {
+                            "info"
+                        } else {
+                            "error"
+                        },
+                        "Render terminated",
+                        serde_json::json!({"error": err.to_string()}),
+                    )
+                    .await;
                 // RenderCancelled is the expected terminal Err on the cancel
                 // path — the inner loop has already flipped the row to
                 if matches!(err, crate::errors::ExtensionError::RenderCancelled) {
@@ -414,6 +441,18 @@ impl Runner {
     /// task has been removed from the registry simply return `NotInFlight`.
     pub async fn cancel(&self, run_id: &str) -> CancelOutcome {
         let token = self.cancellers.lock().await.get(run_id).cloned();
+        if token.is_some() {
+            self.cfg
+                .journal
+                .record(
+                    &self.cfg.runs_dir,
+                    run_id,
+                    "info",
+                    "Cancellation requested",
+                    Value::Null,
+                )
+                .await;
+        }
         token.map_or(CancelOutcome::NotInFlight, |notify| {
             notify.notify_waiters();
             CancelOutcome::Signalled
@@ -463,6 +502,15 @@ impl Runner {
         let cfg = self.cfg.clone();
         let retries = self.retries.clone();
         tokio::spawn(async move {
+            cfg.journal
+                .record(
+                    &cfg.runs_dir,
+                    &run_id,
+                    "info",
+                    "Range retry started",
+                    serde_json::json!({"range": segment_index + 1}),
+                )
+                .await;
             let result = retry_segment_via_lease(
                 &cfg,
                 &run_id,
@@ -478,7 +526,16 @@ impl Runner {
             )
             .await;
 
-            if let Err(err) = result {
+            if let Err(ref err) = result {
+                cfg.journal
+                    .record(
+                        &cfg.runs_dir,
+                        &run_id,
+                        "error",
+                        "Range retry failed",
+                        serde_json::json!({"range": segment_index + 1, "error": err.to_string()}),
+                    )
+                    .await;
                 tracing::error!(
                     extension_id = "nexus.video.ltx23",
                     run_id = %run_id,
@@ -493,6 +550,17 @@ impl Runner {
                         i64::from(segment_index),
                         "failed",
                         Some(&truncate_status_msg(&err.to_string())),
+                    )
+                    .await;
+            }
+            if result.is_ok() {
+                cfg.journal
+                    .record(
+                        &cfg.runs_dir,
+                        &run_id,
+                        "info",
+                        "Range retry completed",
+                        serde_json::json!({"range": segment_index + 1}),
                     )
                     .await;
             }
@@ -605,6 +673,15 @@ async fn run_chain_inner(
     cfg.repos
         .update_run_status(run_id, "waiting_for_runtime", None, None, None)
         .await?;
+    cfg.journal
+        .record(
+            &cfg.runs_dir,
+            run_id,
+            "info",
+            "Waiting for runtime",
+            Value::Null,
+        )
+        .await;
 
     let max_restarts = max_restarts_from_env();
     let mut segment_offset: u32 = start_offset;
@@ -615,6 +692,8 @@ async fn run_chain_inner(
         cfg.repos
             .update_run_status(run_id, "rendering", None, None, None)
             .await?;
+        cfg.journal.record(&cfg.runs_dir, run_id, "info", "Render attempt started",
+            serde_json::json!({"from_range": segment_offset + 1, "restart_count": restart_attempts})).await;
 
         let attempt_outcome = run_attempt(
             cfg,
@@ -661,6 +740,8 @@ async fn run_chain_inner(
                     };
                 }
                 restart_attempts += 1;
+                cfg.journal.record(&cfg.runs_dir, run_id, "warn", "VRAM supervisor restart",
+                    serde_json::json!({"reason": reason, "attempt": restart_attempts, "maximum": max_restarts, "next_range": next_offset + 1})).await;
                 last_breach_reason = Some(reason.clone());
                 if let Err(e) = cfg.repos.update_last_breach_reason(run_id, &reason).await {
                     tracing::warn!(
@@ -744,6 +825,15 @@ async fn run_chain_inner(
                     dest.display()
                 ))
             })?;
+            cfg.journal
+                .record(
+                    &cfg.runs_dir,
+                    run_id,
+                    "info",
+                    "Video published",
+                    serde_json::json!({"artifact": artifact_id}),
+                )
+                .await;
             cfg.repos
                 .update_run_status(run_id, "completed", Some(&artifact_id), None, None)
                 .await?;
@@ -759,6 +849,15 @@ async fn run_chain_inner(
             // The worker's RENDER_CANCELLED error code (-32107) lands here when
             // cancel arrived before the grace timeout — collapse it back to the
             if code == -32107 {
+                cfg.journal
+                    .record(
+                        &cfg.runs_dir,
+                        run_id,
+                        "info",
+                        "Render cancelled",
+                        Value::Null,
+                    )
+                    .await;
                 cfg.repos
                     .update_run_status(run_id, "cancelled", None, None, None)
                     .await?;
@@ -766,6 +865,8 @@ async fn run_chain_inner(
                 return Err(crate::errors::ExtensionError::RenderCancelled);
             }
             let error_code = error_label(code, reason.as_deref());
+            cfg.journal.record(&cfg.runs_dir, run_id, "error", "Render failed",
+                serde_json::json!({"code": error_code, "message": truncate_status_msg(&message)})).await;
             cfg.repos
                 .update_run_status(
                     run_id,
@@ -779,6 +880,15 @@ async fn run_chain_inner(
             Err(typed_error_for(code, message))
         }
         NotificationOutcome::Cancelled => {
+            cfg.journal
+                .record(
+                    &cfg.runs_dir,
+                    run_id,
+                    "info",
+                    "Render cancelled",
+                    Value::Null,
+                )
+                .await;
             cfg.repos
                 .update_run_status(run_id, "cancelled", None, None, None)
                 .await?;
@@ -1325,6 +1435,7 @@ async fn handle_notification(
     // completes there is nothing left to render, so a latched breach
     total_segments: u32,
 ) -> Result<Option<NotificationOutcome>> {
+    record_notification(cfg, run_id, note).await;
     match note.method.as_str() {
         "ltx.video.segment.started" => {
             cfg.progress.segment_started(run_id);
@@ -1359,6 +1470,7 @@ async fn handle_notification(
         }
         "ltx.video.segment.step" => {
             record_step(cfg, run_id, &note.params);
+            record_progress(cfg, run_id, &note.params).await;
             Ok(None)
         }
         "ltx.video.done" => {
@@ -1377,31 +1489,22 @@ async fn handle_notification(
                 final_path: PathBuf::from(final_path),
             }))
         }
-        "ltx.video.error" => {
-            let code = note
-                .params
-                .get("code")
-                .and_then(Value::as_i64)
-                .unwrap_or(-32603);
-            let message = note
-                .params
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("worker emitted error without message")
-                .to_string();
-            let reason = reason_of(&note.params);
-            Ok(Some(NotificationOutcome::Error {
-                code,
-                message,
-                reason,
-            }))
-        }
+        "ltx.video.error" => Ok(Some(worker_error(&note.params))),
         "runtime.memory_stats" => {
             // Supervisor reads each VRAM snapshot. Instead of halting
             // immediately, set a latch — the next `segment.completed`
             match evaluate_memory_stats(&cfg.vram_supervisor, profile, &note.params) {
                 VramVerdict::Healthy => Ok(None),
                 VramVerdict::Breach { reason } => {
+                    cfg.journal
+                        .record(
+                            &cfg.runs_dir,
+                            run_id,
+                            "warn",
+                            "VRAM supervisor threshold breached",
+                            serde_json::json!({"reason": reason}),
+                        )
+                        .await;
                     tracing::warn!(
                         extension_id = "nexus.video.ltx23",
                         run_id = %run_id,
@@ -1414,6 +1517,66 @@ async fn handle_notification(
             }
         }
         _ => Ok(None),
+    }
+}
+
+fn worker_error(params: &Value) -> NotificationOutcome {
+    let code = params.get("code").and_then(Value::as_i64).unwrap_or(-32603);
+    let message = params
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("worker emitted error without message")
+        .to_string();
+    let reason = reason_of(params);
+    NotificationOutcome::Error {
+        code,
+        message,
+        reason,
+    }
+}
+
+async fn record_notification(
+    cfg: &RunnerConfig,
+    run_id: &str,
+    note: &nexus_backend_runtimes::generic::leases::trait_def::LeaseNotification,
+) {
+    if matches!(
+        note.method.as_str(),
+        "ltx.video.segment.started"
+            | "ltx.video.segment.completed"
+            | "ltx.video.done"
+            | "ltx.video.error"
+    ) {
+        let fields = serde_json::json!({
+            "range": segment_index(&note.params).map(|index| index + 1),
+            "code": note.params.get("code"),
+            "message": note.params.get("message").and_then(Value::as_str).map(truncate_status_msg),
+        });
+        cfg.journal
+            .record(
+                &cfg.runs_dir,
+                run_id,
+                if note.method == "ltx.video.error" {
+                    "error"
+                } else {
+                    "info"
+                },
+                &note.method,
+                fields,
+            )
+            .await;
+    }
+}
+
+async fn record_progress(cfg: &RunnerConfig, run_id: &str, params: &Value) {
+    let step = params.get("step").and_then(Value::as_u64).unwrap_or(0);
+    let total = params
+        .get("total_steps")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if step == 1 || step == total || step.is_multiple_of(10) {
+        cfg.journal.record(&cfg.runs_dir, run_id, "info", "Range progress",
+                    serde_json::json!({"range": segment_index(params).map(|index| index + 1), "step": step, "total": total})).await;
     }
 }
 
@@ -1880,6 +2043,7 @@ fn insert_ltx25_keys(block: &mut Value, a: &AdvancedSettings) {
     put("eta", f(a.eta));
     put("s_noise", f(a.s_noise));
     put("stage2_start_sigma", f(a.stage2_start_sigma));
+    put("refine_compile", a.refine_compile.map(Value::Bool));
     put(
         "keep_resident_blocks",
         a.keep_resident_blocks.map(Value::from),
@@ -1957,6 +2121,7 @@ mod tests {
             vram_supervisor: VramSupervisor::default(),
             notification_buffer,
             progress: RunProgressStore::default(),
+            journal: crate::run_logs::RunJournal::default(),
         })
     }
 
@@ -2149,6 +2314,15 @@ mod tests {
         let out = truncate_status_msg(&long);
         assert!(out.len() < long.len());
         assert!(out.contains("truncated"));
+    }
+
+    #[test]
+    fn status_diagnostics_truncate_unicode_without_panicking() {
+        let message = "Video failed: ".to_owned() + &"😴".repeat(1000);
+        let truncated = truncate_status_msg(&message);
+        assert!(truncated.len() <= STATUS_MSG_CAP);
+        assert!(truncated.starts_with("Video failed: "));
+        assert!(truncated.contains("truncated"));
     }
 
     // ── Rung 7L: BreachLatch + restart-mid-chain ──────────────────────
@@ -2714,6 +2888,7 @@ mod tests {
             "extend_context_frames",
             "extend_context_tiling",
             "attention_backend",
+            "refine_compile",
         ];
         let d = build_advanced_block(&AdvancedSettings::default(), "nexus.video.ltx23.fake");
         for k in keys {
@@ -2773,6 +2948,20 @@ mod tests {
         };
         let b = build_advanced_block(&advanced, "nexus.video.ltx23.fake");
         assert_eq!(b["attention_backend"].as_str(), Some("sage_refine"));
+    }
+
+    #[test]
+    fn build_advanced_block_forwards_refinement_opt_ins() {
+        for enabled in [true, false] {
+            let advanced = AdvancedSettings {
+                attention_backend: Some(crate::schemas::AttentionBackend::SolRefine),
+                refine_compile: Some(enabled),
+                ..AdvancedSettings::default()
+            };
+            let block = build_advanced_block(&advanced, "nexus.video.ltx23.rtx50-ltx25-nvfp4");
+            assert_eq!(block["attention_backend"].as_str(), Some("sol_refine"));
+            assert_eq!(block["refine_compile"].as_bool(), Some(enabled));
+        }
     }
 
     #[test]
@@ -3613,6 +3802,7 @@ mod tests {
                 vram_supervisor: supervisor,
                 notification_buffer,
                 progress: RunProgressStore::default(),
+                journal: crate::run_logs::RunJournal::default(),
             };
             (cfg, repos)
         }
@@ -3781,6 +3971,12 @@ mod tests {
                 .expect("task should complete within 10s")
                 .expect("task panicked");
             outcome.expect("run_via_lease should return Ok after restart");
+            let logs = tokio::fs::read_to_string(runs_dir.join(run_id).join("events.jsonl"))
+                .await
+                .unwrap();
+            assert!(logs.contains("VRAM supervisor restart"));
+            assert!(logs.contains("Video published"));
+            assert!(!logs.contains("test prompt"));
 
             // Persisted counter reflects exactly one restart attempt.
             let run = repos.get_run(run_id).await.expect("get_run");
@@ -4077,6 +4273,31 @@ mod tests {
         }
 
         #[tokio::test(flavor = "current_thread")]
+        async fn raw_worker_exception_notification_is_scrubbed_only_in_diagnostics() {
+            let message = "Pipeline failed: Authorization: Bearer secret-worker-credential";
+            let (_tmp, repos, tail) = run_chain_to_error_params(
+                LTX25_PROFILE,
+                serde_json::json!({"code": W_RENDER_FAILED, "message": message}),
+            )
+            .await;
+            let workdir = tail.ancestors().nth(3).unwrap();
+            let logs = tokio::fs::read_to_string(workdir.parent().unwrap().join("events.jsonl"))
+                .await
+                .unwrap();
+            assert!(logs.contains("Pipeline failed"));
+            assert!(!logs.contains("secret-worker-credential"));
+            assert_eq!(
+                repos
+                    .get_run("run-retain")
+                    .await
+                    .unwrap()
+                    .error_message
+                    .as_deref(),
+                Some(message)
+            );
+        }
+
+        #[tokio::test(flavor = "current_thread")]
         async fn data_reason_labels_an_internal_error() {
             let (code, _) = persisted_error(serde_json::json!({
                 "code": -32603, "message": "boom", "data": { "reason": "stitch_failed" }
@@ -4134,6 +4355,15 @@ mod tests {
                     !workdir.exists(),
                     "non-LTX-2.5 workdir must be removed on code {code}"
                 );
+                let logs =
+                    tokio::fs::read_to_string(workdir.parent().unwrap().join("events.jsonl"))
+                        .await
+                        .unwrap();
+                assert!(logs.contains(if code == -32107 {
+                    "Render cancelled"
+                } else {
+                    "Render failed"
+                }));
             }
         }
 

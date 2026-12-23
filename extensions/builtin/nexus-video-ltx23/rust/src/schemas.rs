@@ -58,6 +58,8 @@ pub fn is_valid_input_artifact_id(id: &str) -> bool {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CreateRenderRequest {
     pub project_id: Option<String>,
+    #[serde(default)]
+    pub deployment_id: Option<String>,
     pub input_image_artifact_id: Option<String>,
     /// Global / fallback prompt — describes what's happening overall.
     /// Used for every segment unless `scenes[i].prompt` overrides it.
@@ -100,6 +102,15 @@ impl CreateRenderRequest {
     /// `Err(reason)` to a 400 `InvalidRequest`.
     #[allow(clippy::too_many_lines)]
     pub fn validate_field_bounds(&self) -> Result<(), String> {
+        if self
+            .deployment_id
+            .as_deref()
+            .is_some_and(|id| !is_valid_deployment_id(id))
+        {
+            return Err(
+                "deployment_id must contain 1..=128 ASCII letters, digits, '_' or '-'".into(),
+            );
+        }
         if self.prompt.is_empty() {
             return Err("prompt is required".into());
         }
@@ -330,6 +341,15 @@ impl CreateRenderRequest {
     }
 }
 
+#[must_use]
+pub fn is_valid_deployment_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SceneSpec {
     /// What happens in this scene. Combined with the global
@@ -518,9 +538,12 @@ pub struct AdvancedSettings {
     /// default) or `width` (X1, lower VRAM). Ignored in `handoff` mode.
     #[serde(default)]
     pub extend_context_tiling: Option<ContextTiling>,
-    /// LTX-2.5 video self-attention kernel: `native` (default) or `sage`.
+    /// LTX-2.5 video self-attention kernel; refinement backends leave stage 1 native.
     #[serde(default)]
     pub attention_backend: Option<AttentionBackend>,
+    /// Compile refinement block bodies; absent/false keeps eager execution.
+    #[serde(default)]
+    pub refine_compile: Option<bool>,
     /// Delivered width; with `output_height`. Absent = native render size.
     #[serde(default)]
     pub output_width: Option<u32>,
@@ -597,6 +620,7 @@ pub enum AttentionBackend {
     Native,
     Sage,
     SageRefine,
+    SolRefine,
 }
 
 fn check_f32_range(name: &str, v: Option<f32>, lo: f32, hi: f32) -> Result<(), String> {
@@ -1092,6 +1116,7 @@ mod tests {
     fn make_valid_request() -> CreateRenderRequest {
         CreateRenderRequest {
             project_id: None,
+            deployment_id: None,
             input_image_artifact_id: None,
             prompt: "test".into(),
             negative_prompt: None,
@@ -1471,6 +1496,7 @@ mod tests {
             (AttentionBackend::Native, "native"),
             (AttentionBackend::Sage, "sage"),
             (AttentionBackend::SageRefine, "sage_refine"),
+            (AttentionBackend::SolRefine, "sol_refine"),
         ] {
             assert_eq!(serde_json::to_value(k).unwrap(), json!(s));
             assert_eq!(
@@ -1494,6 +1520,31 @@ mod tests {
         let refine: AdvancedSettings =
             serde_json::from_value(json!({"attention_backend": "sage_refine"})).unwrap();
         assert_eq!(refine.attention_backend, Some(AttentionBackend::SageRefine));
+    }
+
+    #[test]
+    fn refinement_accelerators_are_explicit_opt_ins() {
+        let old: AdvancedSettings = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(old.refine_compile, None);
+        for enabled in [true, false] {
+            let settings: AdvancedSettings = serde_json::from_value(json!({
+                "refine_compile": enabled,
+                "attention_backend": "sol_refine",
+            }))
+            .unwrap();
+            assert_eq!(settings.refine_compile, Some(enabled));
+            assert_eq!(
+                settings.attention_backend,
+                Some(AttentionBackend::SolRefine)
+            );
+            let stored = serde_json::to_value(settings).unwrap();
+            assert_eq!(stored["refine_compile"], json!(enabled));
+            assert_eq!(stored["attention_backend"], json!("sol_refine"));
+        }
+        assert!(serde_json::from_value::<AdvancedSettings>(json!({
+            "refine_compile": "true",
+        }))
+        .is_err());
     }
 
     #[test]

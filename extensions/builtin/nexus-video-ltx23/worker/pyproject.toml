@@ -121,6 +121,8 @@ diffusers = [
     # Optional SageAttention 2 attention backend (Windows wheel + its Triton runtime).
     "sageattention ; sys_platform == 'win32'",
     "triton-windows==3.7.1.post27 ; sys_platform == 'win32'",
+    # Public Sol kernels; preserve the existing Torch/CUDA ABI constraints.
+    "sol-attn @ git+https://github.com/NVlabs/Sana.git@62da34b14a53d7289e82fa56692f34e96e089bee#subdirectory=techniques/sparse_backends",
   ]
 # NOTE: RIFE FPS interpolation is NOT a pip dependency. The
 # rife-ncnn-vulkan-python package is sdist-only (CMake+Vulkan source

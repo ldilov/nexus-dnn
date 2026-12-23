@@ -485,6 +485,7 @@ mod tests {
     fn plan_rejects_empty_prompt() {
         let req = CreateRenderRequest {
             project_id: None,
+            deployment_id: None,
             input_image_artifact_id: None,
             prompt: "   ".into(),
             negative_prompt: None,
@@ -508,6 +509,7 @@ mod tests {
     fn plan_rejects_out_of_range_duration() {
         let mk = |dur: f32| CreateRenderRequest {
             project_id: None,
+            deployment_id: None,
             input_image_artifact_id: None,
             prompt: "x".into(),
             negative_prompt: None,
@@ -533,6 +535,7 @@ mod tests {
     fn plan_aligns_dims_to_32() {
         let req = CreateRenderRequest {
             project_id: None,
+            deployment_id: None,
             input_image_artifact_id: None,
             prompt: "x".into(),
             negative_prompt: None,
@@ -560,6 +563,7 @@ mod tests {
     fn plan_segment_seeds_are_deterministic_and_distinct() {
         let req = CreateRenderRequest {
             project_id: None,
+            deployment_id: None,
             input_image_artifact_id: None,
             prompt: "test".into(),
             negative_prompt: None,
@@ -595,6 +599,7 @@ mod tests {
     ) -> CreateRenderRequest {
         CreateRenderRequest {
             project_id: None,
+            deployment_id: None,
             input_image_artifact_id: None,
             prompt: "global fallback prompt".into(),
             negative_prompt: None,
@@ -721,6 +726,7 @@ mod tests {
     fn plan_emits_long_render_warning_above_60s() {
         let req = CreateRenderRequest {
             project_id: None,
+            deployment_id: None,
             input_image_artifact_id: None,
             prompt: "long".into(),
             negative_prompt: None,
@@ -809,6 +815,23 @@ mod tests {
         let five = plan_render(&mk_plain(5.0, Some(1)), LTX25).unwrap();
         assert_eq!((five.segment_count, five.total_frames), (1, Some(120)));
         assert_eq!(five.segments[0].frame_count, 121);
+    }
+
+    #[test]
+    fn ltx25_under_five_seconds_is_one_short_segment() {
+        for (secs, frames, total) in [(1.0, 25, 24), (3.0, 73, 72), (4.0, 97, 96)] {
+            let plan = plan_render(&mk_plain(secs, Some(1)), LTX25).unwrap();
+            assert_eq!(
+                (plan.segment_count, plan.total_frames),
+                (1, Some(total)),
+                "{secs}s"
+            );
+            assert_eq!(plan.segments[0].frame_count, frames, "{secs}s");
+            assert!(
+                (plan.segments[0].duration_seconds - secs).abs() < f32::EPSILON,
+                "{secs}s"
+            );
+        }
     }
 
     #[test]

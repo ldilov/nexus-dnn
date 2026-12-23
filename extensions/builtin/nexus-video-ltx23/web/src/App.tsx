@@ -1,5 +1,7 @@
 import {
   useCallback,
+  useEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
@@ -28,6 +30,9 @@ import {
   FOUNDRY_HREF,
 } from "./api";
 import { InputImagePicker } from "./InputImagePicker";
+import { EditorApp } from "./editor/EditorApp";
+import { WorkspaceErrorBoundary } from "./workspace_error_boundary";
+import { defaultGuidance, usesNegativePrompt } from "./request_capabilities";
 import { StudioApp } from "./studio/StudioApp";
 import { StudioErrorBoundary } from "./studio/components/StudioErrorBoundary";
 import { type AppView, ViewSwitch, loadView, saveView } from "./studio/components/ViewSwitch";
@@ -40,29 +45,50 @@ const initialRequest: CreateRenderRequest = {
   quality_preset: "balanced_16gb",
 };
 
-export function App(): ReactElement {
+export function App({ deploymentId = null, embedded = false, onViewChange }: {
+  deploymentId?: string | null;
+  embedded?: boolean;
+  onViewChange?: (view: AppView) => void;
+} = {}): ReactElement {
   const [view, setView] = useState<AppView>(loadView);
+  const [visited, setVisited] = useState<ReadonlySet<AppView>>(() => new Set([view]));
+  const [importRunId, setImportRunId] = useState<string | null>(null);
+  const workspaceId = useId();
+  useEffect(() => onViewChange?.(view), [onViewChange, view]);
   const changeView = useCallback((next: AppView) => {
     saveView(next);
+    setVisited((previous) => new Set([...previous, next]));
     setView(next);
   }, []);
-  const viewSwitch = <ViewSwitch view={view} onChange={changeView} />;
-  if (view === "studio") {
-    return (
-      <StudioErrorBoundary onOpenLegacy={() => changeView("legacy")}>
-        <StudioApp viewSwitch={viewSwitch} />
-      </StudioErrorBoundary>
-    );
-  }
+  const editRun = useCallback((runId: string) => {
+    setImportRunId(runId);
+    changeView("editor");
+  }, [changeView]);
   return (
     <>
-      {viewSwitch}
-      <LegacyApp />
+      <ViewSwitch view={view} onChange={changeView} idPrefix={workspaceId} />
+      <div role="tabpanel" id={`${workspaceId}-panel-studio`} aria-labelledby={`${workspaceId}-tab-studio`} hidden={view !== "studio"}>
+        {visited.has("studio") ? (
+          <StudioErrorBoundary onOpenLegacy={() => changeView("legacy")}>
+            <StudioApp deploymentId={deploymentId} embedded={embedded} onEditRun={editRun} />
+          </StudioErrorBoundary>
+        ) : null}
+      </div>
+      <div role="tabpanel" id={`${workspaceId}-panel-editor`} aria-labelledby={`${workspaceId}-tab-editor`} hidden={view !== "editor"}>
+        {visited.has("editor") ? (
+          <WorkspaceErrorBoundary key={deploymentId ?? "global"}>
+            <EditorApp deploymentId={deploymentId} embedded={embedded} active={view === "editor"} importRunId={importRunId} onImportedRun={() => setImportRunId(null)} />
+          </WorkspaceErrorBoundary>
+        ) : null}
+      </div>
+      <div role="tabpanel" id={`${workspaceId}-panel-legacy`} aria-labelledby={`${workspaceId}-tab-legacy`} hidden={view !== "legacy"}>
+        {visited.has("legacy") ? <LegacyApp deploymentId={deploymentId} /> : null}
+      </div>
     </>
   );
 }
 
-function LegacyApp(): ReactElement {
+function LegacyApp({ deploymentId }: { deploymentId: string | null }): ReactElement {
   const [draft, setDraft] = useState<CreateRenderRequest>(initialRequest);
   const [plan, setPlan] = useState<RenderPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
@@ -124,7 +150,7 @@ function LegacyApp(): ReactElement {
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const result = await ltxApi.createRender(draft);
+      const result = await ltxApi.createRender(draft, deploymentId);
       setActiveRunId(result.id);
       void refetchRun();
     } catch (e) {
@@ -132,7 +158,7 @@ function LegacyApp(): ReactElement {
     } finally {
       setSubmitting(false);
     }
-  }, [draft, refetchRun]);
+  }, [draft, refetchRun, deploymentId]);
 
   const handleCancel = useCallback(async () => {
     if (!activeRunId || cancelling) return;
@@ -243,7 +269,7 @@ function FormPanel({
 
   return (
     <form className={s.panel} onSubmit={handleFormSubmit} noValidate>
-      <h2 className={s.header}>LTX 2.3 Video Generator</h2>
+      <h2 className={s.header}>Legacy generator</h2>
       <p className={s.subhead}>
         Prompt-driven video synthesis · external-segments mode · 16 GB safe
         defaults
@@ -269,7 +295,7 @@ function FormPanel({
         />
       </div>
 
-      <div className={s.fieldRow}>
+      {usesNegativePrompt(draft) && <div className={s.fieldRow}>
         <label className={s.label} htmlFor="ltx-neg">
           Negative prompt (optional)
         </label>
@@ -285,7 +311,7 @@ function FormPanel({
           }
           placeholder="flicker, watermark, distortion…"
         />
-      </div>
+      </div>}
 
       <div className={s.fieldRow}>
         <label className={s.label} htmlFor="ltx-character">
@@ -964,11 +990,11 @@ function AdvancedKnobs({
                 v === "" ? undefined : Number(v),
               );
             }}
-            placeholder="4.0 (default)"
+            placeholder={`${defaultGuidance(draft.runtime_profile).toFixed(1)} (default)`}
           />
           <span className={s.meta}>
             1–7. Higher = stricter prompt adherence; lower = more
-            creative drift. Distilled LTX 2.3 default is 4.0.
+            creative drift. This runtime defaults to {defaultGuidance(draft.runtime_profile).toFixed(1)}.
           </span>
         </div>
         <div className={s.fieldRow}>

@@ -11,8 +11,10 @@ export const DEFAULT_CONTEXT_TILING: ContextTiling = "temporal";
 /** Stored extend runs from before the knob were encoded width-tiled (X1). */
 export const LEGACY_CONTEXT_TILING: ContextTiling = "width";
 
-export const ATTENTION_BACKENDS: readonly AttentionBackend[] = ["native", "sage_refine", "sage"];
-export const DEFAULT_ATTENTION_BACKEND: AttentionBackend = "native";
+export const ATTENTION_BACKENDS: readonly AttentionBackend[] = ["native", "sage_refine", "sage", "sol_refine"];
+export const DEFAULT_ATTENTION_BACKEND: AttentionBackend = "sol_refine";
+/** Stored forms and runs without a backend were rendered with native attention. */
+export const LEGACY_ATTENTION_BACKEND: AttentionBackend = "native";
 
 export type RecipeId = "x1t" | "x1" | "handoff";
 export interface Recipe {

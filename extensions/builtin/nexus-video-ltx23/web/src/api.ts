@@ -136,7 +136,9 @@ export interface AdvancedSettings {
   /** Extend context VAE tiling: temporal is X1t (default), width is X1 (lower VRAM). */
   extend_context_tiling?: "temporal" | "width";
   /** Video self-attention backend; omitted means native. */
-  attention_backend?: "native" | "sage" | "sage_refine";
+  attention_backend?: "native" | "sage" | "sage_refine" | "sol_refine";
+  /** Opt-in refinement block compilation; unavailable compilers fall back to eager. */
+  refine_compile?: boolean;
   color_lock?: boolean;
 }
 
@@ -158,6 +160,7 @@ export interface SceneSpec {
 }
 
 export interface CreateRenderRequest {
+  deployment_id?: string;
   prompt: string;
   negative_prompt?: string;
   /** Visual-style anchor appended to every scene. e.g. "moody noir,
@@ -382,12 +385,16 @@ export const ltxApi = {
       method: "POST",
       body: JSON.stringify(req),
     }),
-  createRender: (req: CreateRenderRequest) =>
+  createRender: (req: CreateRenderRequest, deploymentId?: string | null) =>
     jsonRequest<{ id: string; status: string; runtime_profile: string }>(
       "/renders",
-      { method: "POST", body: JSON.stringify(req) },
+      {
+        method: "POST",
+        body: JSON.stringify(deploymentId == null ? req : { ...req, deployment_id: deploymentId }),
+      },
     ),
-  getRender: (runId: string) => jsonRequest<RenderRun>(`/renders/${runId}`),
+  getRender: (runId: string, signal?: AbortSignal) =>
+    jsonRequest<RenderRun>(`/renders/${encodeURIComponent(runId)}`, signal ? { signal } : undefined),
   listRenders: (limit: number, before?: string | null) =>
     jsonRequest<RenderRunList>(
       `/renders?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`,

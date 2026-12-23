@@ -4,9 +4,9 @@ import type { FrameDims, JoinMode, SegmentPlan, UpscaleTarget } from "./types";
 export const SEGMENT_SECONDS = 5;
 export const FRAMES_PER_SEGMENT = 121;
 export const BASE_FPS = 24;
-export const LENGTH_PRESETS_S: readonly number[] = [5, 10, 20, 30, 60];
+export const LENGTH_PRESETS_S: readonly number[] = [3, 5, 10, 20, 30, 60];
 
-export const MIN_DURATION_S = 5;
+export const MIN_DURATION_S = 1;
 export const MAX_DURATION_S = 300;
 /* RTX 5070 Ti, 1536x896 two-stage, 121 f, after the VRAM fixes: load 8-40 s, denoise 50-66 s, decode+write 30-40 s. */
 const MIN_PER_SEGMENT = { low: 1.7, high: 2.5 };

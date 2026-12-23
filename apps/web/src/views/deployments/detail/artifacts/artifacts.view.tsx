@@ -2,35 +2,17 @@ import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import useSWR from "swr";
 import { ConfirmDialog } from "../../../../components/base/confirm_dialog";
-import { ArtifactsUI, type ArtifactRow } from "./artifacts.ui";
-
-interface ArtifactsResponse {
-  readonly artifacts: readonly ArtifactRow[];
-  readonly total: number;
-}
+import { ArtifactsUI } from "./artifacts.ui";
+import { type ArtifactsResponse, buildArtifactPath, normalizeArtifacts } from "./artifacts.data";
 
 interface DeleteResponse {
   readonly deleted: number;
 }
 
-function buildArtifactPath(extensionId: string, deploymentId: string, suffix = ""): string {
-  return `/api/v1/extensions/${extensionId}/deployments/${deploymentId}/artifacts${suffix}`;
-}
-
-/**
- * Subset filter for bulk operations. The backend treats the `utteranceIds`
- * query param as an OPT-IN filter on the existing bulk endpoints — when it
- * is absent the operation acts on the full deployment, preserving the
- * "delete all / download all" semantics.
- *
- * IDs are constrained to `[A-Za-z0-9\-_]` server-side so plain `,`-joined
- * concatenation is safe — `URLSearchParams.toString()` would percent-encode
- * commas as `%2C`, and a transparent proxy that re-encodes once more would
- * silently break the split on the receiving end.
- */
+// Legacy bulk endpoints accept comma-separated utteranceIds; encode each ID independently.
 function appendIdsParam(url: string, ids: ReadonlySet<string>): string {
   if (ids.size === 0) return url;
-  const joined = Array.from(ids).join(",");
+  const joined = Array.from(ids, encodeURIComponent).join(",");
   const sep = url.includes("?") ? "&" : "?";
   return `${url}${sep}utteranceIds=${joined}`;
 }
@@ -41,7 +23,7 @@ async function fetchArtifacts(path: string): Promise<ArtifactsResponse> {
     const detail = await safeJson(resp);
     throw new Error(detail?.message ?? `Failed to load artifacts (HTTP ${resp.status})`);
   }
-  return (await resp.json()) as ArtifactsResponse;
+  return normalizeArtifacts(await resp.json());
 }
 
 async function safeJson(resp: Response): Promise<{ message?: string } | null> {
@@ -66,36 +48,48 @@ export function ArtifactsView({ deploymentId, extensionId }: ArtifactsViewProps)
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
 
   const swrKey = extensionId ? buildArtifactPath(extensionId, deploymentId) : null;
-  const { data, error, isLoading, mutate } = useSWR<ArtifactsResponse>(
+  const { data, error, isLoading, isValidating, mutate } = useSWR<ArtifactsResponse>(
     swrKey,
     fetchArtifacts,
-    { revalidateOnFocus: false },
+    {
+      refreshInterval: 5000,
+      revalidateOnFocus: true,
+    },
   );
 
   const artifacts = data?.artifacts ?? [];
+  const canDelete = data?.canDelete ?? false;
+  const canExportZip = data?.canExportZip ?? false;
 
-  // Drop selection IDs that no longer exist in the latest artifact list
-  // (e.g. after a single delete or a server-side prune). Pure derivation —
+  const handleRefresh = useCallback(async () => {
+    try {
+      await mutate();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to refresh artifacts.");
+    }
+  }, [mutate]);
+
+  // Exclude artifacts removed since the selection was made.
   const visibleSelected = useMemo(() => {
     if (selected.size === 0) return selected;
     const present = new Set<string>();
     for (const a of artifacts) {
-      if (selected.has(a.utteranceId)) present.add(a.utteranceId);
+      if (selected.has(a.id)) present.add(a.id);
     }
     return present.size === selected.size ? selected : present;
   }, [artifacts, selected]);
 
-  const handleToggleSelect = useCallback((utteranceId: string) => {
+  const handleToggleSelect = useCallback((id: string) => {
     setSelected((prev) => {
       const next = new Set(prev);
-      if (next.has(utteranceId)) next.delete(utteranceId);
-      else next.add(utteranceId);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   }, []);
 
   const handleSelectAll = useCallback(() => {
-    setSelected(new Set(artifacts.map((a) => a.utteranceId)));
+    setSelected(new Set(artifacts.map((a) => a.id)));
   }, [artifacts]);
 
   const handleClearSelection = useCallback(() => {
@@ -103,27 +97,21 @@ export function ArtifactsView({ deploymentId, extensionId }: ArtifactsViewProps)
   }, []);
 
   const handleDelete = useCallback(
-    async (utteranceId: string) => {
-      if (!extensionId) return;
-      const path = buildArtifactPath(
-        extensionId,
-        deploymentId,
-        `/${utteranceId}`,
-      );
+    async (id: string) => {
+      if (!extensionId || !canDelete) return;
+      const path = buildArtifactPath(extensionId, deploymentId, `/${encodeURIComponent(id)}`);
       try {
         const resp = await fetch(path, { method: "DELETE" });
         if (!resp.ok && resp.status !== 204) {
           const detail = await safeJson(resp);
-          throw new Error(
-            detail?.message ?? `Failed to delete (HTTP ${resp.status})`,
-          );
+          throw new Error(detail?.message ?? `Failed to delete (HTTP ${resp.status})`);
         }
         toast.success("Artifact deleted");
-        if (playingId === utteranceId) setPlayingId(null);
+        if (playingId === id) setPlayingId(null);
         setSelected((prev) => {
-          if (!prev.has(utteranceId)) return prev;
+          if (!prev.has(id)) return prev;
           const next = new Set(prev);
-          next.delete(utteranceId);
+          next.delete(id);
           return next;
         });
         await mutate();
@@ -131,20 +119,18 @@ export function ArtifactsView({ deploymentId, extensionId }: ArtifactsViewProps)
         toast.error(err instanceof Error ? err.message : "Delete failed");
       }
     },
-    [deploymentId, extensionId, mutate, playingId],
+    [canDelete, deploymentId, extensionId, mutate, playingId],
   );
 
   const handleConfirmDeleteAll = useCallback(async () => {
-    if (!extensionId) return;
+    if (!extensionId || !canDelete) return;
     setDeleteAllBusy(true);
     const path = buildArtifactPath(extensionId, deploymentId);
     try {
       const resp = await fetch(path, { method: "DELETE" });
       if (!resp.ok) {
         const detail = await safeJson(resp);
-        throw new Error(
-          detail?.message ?? `Failed to delete all (HTTP ${resp.status})`,
-        );
+        throw new Error(detail?.message ?? `Failed to delete all (HTTP ${resp.status})`);
       }
       const body = (await resp.json()) as DeleteResponse;
       toast.success(
@@ -161,22 +147,17 @@ export function ArtifactsView({ deploymentId, extensionId }: ArtifactsViewProps)
     } finally {
       setDeleteAllBusy(false);
     }
-  }, [deploymentId, extensionId, mutate]);
+  }, [canDelete, deploymentId, extensionId, mutate]);
 
   const handleConfirmDeleteSelected = useCallback(async () => {
-    if (!extensionId || visibleSelected.size === 0) return;
+    if (!extensionId || !canDelete || visibleSelected.size === 0) return;
     setDeleteSelectedBusy(true);
-    const path = appendIdsParam(
-      buildArtifactPath(extensionId, deploymentId),
-      visibleSelected,
-    );
+    const path = appendIdsParam(buildArtifactPath(extensionId, deploymentId), visibleSelected);
     try {
       const resp = await fetch(path, { method: "DELETE" });
       if (!resp.ok) {
         const detail = await safeJson(resp);
-        throw new Error(
-          detail?.message ?? `Failed to delete selection (HTTP ${resp.status})`,
-        );
+        throw new Error(detail?.message ?? `Failed to delete selection (HTTP ${resp.status})`);
       }
       const body = (await resp.json()) as DeleteResponse;
       toast.success(
@@ -193,27 +174,27 @@ export function ArtifactsView({ deploymentId, extensionId }: ArtifactsViewProps)
     } finally {
       setDeleteSelectedBusy(false);
     }
-  }, [deploymentId, extensionId, mutate, playingId, visibleSelected]);
+  }, [canDelete, deploymentId, extensionId, mutate, playingId, visibleSelected]);
 
   const handleDownloadZip = useCallback(() => {
-    if (!extensionId) return;
+    if (!extensionId || !canExportZip) return;
     const path = buildArtifactPath(extensionId, deploymentId, ".zip");
     window.location.href = path;
-  }, [deploymentId, extensionId]);
+  }, [canExportZip, deploymentId, extensionId]);
 
   const handleDownloadSelected = useCallback(() => {
-    if (!extensionId || visibleSelected.size === 0) return;
+    if (!extensionId || !canExportZip || visibleSelected.size === 0) return;
     const path = appendIdsParam(
       buildArtifactPath(extensionId, deploymentId, ".zip"),
       visibleSelected,
     );
     window.location.href = path;
-  }, [deploymentId, extensionId, visibleSelected]);
+  }, [canExportZip, deploymentId, extensionId, visibleSelected]);
 
   const buildDownloadUrl = useCallback(
-    (utteranceId: string) =>
+    (id: string) =>
       extensionId
-        ? buildArtifactPath(extensionId, deploymentId, `/${utteranceId}/download`)
+        ? buildArtifactPath(extensionId, deploymentId, `/${encodeURIComponent(id)}/download`)
         : "",
     [deploymentId, extensionId],
   );
@@ -229,6 +210,8 @@ export function ArtifactsView({ deploymentId, extensionId }: ArtifactsViewProps)
         }
         playingId={null}
         selected={new Set()}
+        canDelete={false}
+        canExportZip={false}
         onPlayToggle={noop}
         onDelete={noop}
         onDeleteAll={noop}
@@ -249,8 +232,13 @@ export function ArtifactsView({ deploymentId, extensionId }: ArtifactsViewProps)
         artifacts={artifacts}
         loading={isLoading}
         error={error instanceof Error ? error.message : null}
+        hasSnapshot={data !== undefined}
+        refreshing={isValidating}
+        onRefresh={handleRefresh}
         playingId={playingId}
         selected={visibleSelected}
+        canDelete={canDelete}
+        canExportZip={canExportZip}
         onPlayToggle={(id) => setPlayingId((prev) => (prev === id ? null : id))}
         onDelete={handleDelete}
         onDeleteAll={() => setConfirmDeleteAllOpen(true)}
@@ -266,11 +254,10 @@ export function ArtifactsView({ deploymentId, extensionId }: ArtifactsViewProps)
         open={confirmDeleteAllOpen}
         eyebrow="Destructive action"
         title="Delete all artifacts?"
-        description="Every produced audio artifact for this deployment will be detached from the listing. The underlying run rows are kept so you can still see what was generated."
+        description="Every artifact for this deployment will be detached from the listing. Run history is kept so you can still see what was generated."
         impactLines={[
           "All artifact references are cleared.",
-          "Run history and per-utterance metadata stay.",
-          "Voice assets and mappings are untouched.",
+          "Run history and output metadata stay.",
         ]}
         confirmLabel="Delete all"
         destructive
@@ -284,11 +271,11 @@ export function ArtifactsView({ deploymentId, extensionId }: ArtifactsViewProps)
         open={confirmDeleteSelectedOpen}
         eyebrow="Destructive action"
         title={`Delete ${visibleSelected.size} selected artifact${visibleSelected.size === 1 ? "" : "s"}?`}
-        description="Selected audio artifacts will be detached from the listing. The underlying run rows are kept so you can still see what was generated."
+        description="Selected artifacts will be detached from the listing. Run history is kept so you can still see what was generated."
         impactLines={[
           `${visibleSelected.size} artifact reference${visibleSelected.size === 1 ? " is" : "s are"} cleared.`,
           "Other artifacts in this deployment are untouched.",
-          "Run history and per-utterance metadata stay.",
+          "Run history and output metadata stay.",
         ]}
         confirmLabel={`Delete ${visibleSelected.size}`}
         destructive

@@ -53,7 +53,7 @@ describe("persist", () => {
   });
   it("drops fields with the wrong type", () => {
     storage.setItem(STORAGE_KEY, JSON.stringify({ seed: "abc", rife: "yes", overrides: 3 }));
-    expect(loadStudioState(storage)).toEqual(DEFAULT_STUDIO_STATE);
+    expect(loadStudioState(storage)).toEqual({ ...DEFAULT_STUDIO_STATE, attentionBackend: "native" });
   });
   it("falls back to rife on when missing but keeps a stored explicit false", () => {
     storage.setItem(STORAGE_KEY, JSON.stringify({ seed: 7 }));

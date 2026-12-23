@@ -1,0 +1,13 @@
+# Editor captions runtime
+
+The editor's **Set up CPU captions** action creates `editor/captions/venv` and downloads the pinned multilingual Whisper small model into `editor/captions/model`. It requires Python 3.11 or 3.12 on the host and network access to PyPI and Hugging Face. It never installs into the active Python environment or LTX generation worker. Wheels are required; unsupported host platforms fail explicitly rather than compiling dependencies.
+
+`requirements.lock` contains exact dependency versions and package hashes; `uv.lock` records the independent resolution. The installer verifies every model file against a pinned SHA-256 before publishing `ready.json`. Failed/interrupted setup never publishes readiness. The model is approximately 486 MB; packages need additional disk space. Setup imports libraries to validate them but does not load a model or perform inference.
+
+Readiness verifies model SHA-256 values, caching results against file size and modification/creation times. Dependency imports run without loading a model and cache for 30 seconds, with immediate invalidation when interpreter/package directory metadata changes. Confirmed initialization failures clear readiness so **Set up CPU captions** can repair the runtime. Repair reinstalls the locked dependencies, including files missing from distributions whose metadata survived. Installer child processes disable inherited pip configuration; machine-wide pip settings remain unchanged.
+
+Each transcription owns one worker process. JSON-line `start` returns `running` promptly; `status` returns progress state and the completed raw transcript. `cancel` returns `cancelled` and exits the process; the Rust bridge also kills and reaps its owned process on cancellation, failure, timeout, or success. Model loading uses only the installed directory with `local_files_only=True` and offline hub mode. Recognition uses CPU INT8, one model worker, four threads, VAD, and word timestamps. Times are WAV-relative seconds; the media job adds the extraction offset.
+
+Run model-free tests with `python -m unittest discover -s extensions/builtin/nexus-video-ltx23/caption-worker/tests -v`. Tests use fake recognizers and downloads. Installation, model inference, recognition accuracy, and platform performance require separate authorized validation.
+
+Pins were checked against [faster-whisper 1.2.1](https://pypi.org/project/faster-whisper/1.2.1/), its [local model/word timing/VAD implementation](https://github.com/SYSTRAN/faster-whisper/blob/v1.2.1/faster_whisper/transcribe.py), and the [model revision](https://huggingface.co/Systran/faster-whisper-small/tree/536b0662742c02347bc0e980a01041f333bce120).

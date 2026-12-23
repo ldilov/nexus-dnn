@@ -1,0 +1,2164 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "LTX editor API",
+    "version": "0.1.0",
+    "description": "Editor-owned media processing and transcription; LTX generation conditioning remains independent."
+  },
+  "servers": [
+    {
+      "url": "/api/v1/extensions/nexus.video.ltx23"
+    }
+  ],
+  "paths": {
+    "/editor/capabilities": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        }
+      ],
+      "get": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Check media tools, fonts, ASR setup and effective limits",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/font": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        }
+      ],
+      "get": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Bundled Noto Sans caption font used for preview and exports",
+        "responses": {
+          "200": {
+            "description": "Licensed font",
+            "content": {
+              "font/ttf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/captions/install": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        }
+      ],
+      "get": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Read independent caption runtime installation status",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptionStatus"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Explicitly provision isolated CPU transcription runtime and pinned model",
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptionStatus"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/assets": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        }
+      ],
+      "get": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "List editor-owned media in deployment scope",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EditorAsset"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/assets/from-render": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        }
+      ],
+      "post": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Copy an accessible completed render into immutable editor media",
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorAsset"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "run_id"
+                ],
+                "properties": {
+                  "run_id": {
+                    "type": "string"
+                  },
+                  "deployment_id": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/assets/{asset_id}": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        },
+        {
+          "name": "asset_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Read editor asset metadata",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorAsset"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/assets/{asset_id}/media": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        },
+        {
+          "name": "asset_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Scrubbable browser-playable editor media",
+        "parameters": [
+          {
+            "name": "Range",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Entire media",
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Requested byte range",
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown asset/scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "Unsatisfiable byte range"
+          }
+        }
+      }
+    },
+    "/editor/uploads": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        }
+      ],
+      "post": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Allocate bounded resumable upload",
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorUpload"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "byte_length"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "byte_length": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483648
+                  },
+                  "deployment_id": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/uploads/{upload_id}": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        },
+        {
+          "name": "upload_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Read received chunk indices",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorUpload"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Abort accepting upload without removing published media",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorUpload"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/uploads/{upload_id}/chunks/{index}": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        },
+        {
+          "name": "upload_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "index",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Upload one bounded idempotent chunk",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorUpload"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Chunk-SHA256",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "maxLength": 4194304
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/uploads/{upload_id}/complete": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        },
+        {
+          "name": "upload_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Atomically claim or reconnect upload finalization",
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "job_id",
+                    "asset_id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "job_id": {
+                      "type": "string"
+                    },
+                    "asset_id": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/projects": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        }
+      ],
+      "get": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "List saved editor projects",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EditorProject"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Create editor project",
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorProject"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "title",
+                  "document"
+                ],
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "deployment_id": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "document": {
+                    "$ref": "#/components/schemas/EditorDocument"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/projects/{project_id}": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        },
+        {
+          "name": "project_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Load saved editor project",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorProject"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Save editor project with optimistic revision check",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorProject"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision conflict; draft not overwritten",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid project/source bounds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "expected_revision",
+                  "title",
+                  "document"
+                ],
+                "properties": {
+                  "expected_revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "document": {
+                    "$ref": "#/components/schemas/EditorDocument"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/projects/{project_id}/jobs": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        },
+        {
+          "name": "project_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Queue immutable export, rendered preview, or transcription",
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorJob"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision",
+                  "kind",
+                  "idempotency_key"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "export",
+                      "preview",
+                      "transcribe"
+                    ]
+                  },
+                  "idempotency_key": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "clip_id": {
+                    "type": "string"
+                  },
+                  "language": {
+                    "type": "string"
+                  },
+                  "burn_captions": {
+                    "type": "boolean"
+                  },
+                  "preview_start_frame": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "preview_frame_count": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/jobs": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        }
+      ],
+      "get": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "List reconnectable editor jobs",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EditorJob"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/jobs/{job_id}": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        },
+        {
+          "name": "job_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Read persisted phase/progress/results",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorJob"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/jobs/{job_id}/cancel": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        },
+        {
+          "name": "job_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Cancel job and stop only its owned subprocesses",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorJob"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media/document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Required runtime or media tooling unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/editor/jobs/{job_id}/outputs/{output_id}": {
+      "parameters": [
+        {
+          "name": "deployment_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Omit for unassigned scope; resources in another scope return404."
+        },
+        {
+          "name": "job_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "output_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "LTX Editor"
+        ],
+        "summary": "Download immutable validated export or subtitle sidecar",
+        "responses": {
+          "200": {
+            "description": "Output bytes"
+          },
+          "206": {
+            "description": "MP4 byte range"
+          },
+          "404": {
+            "description": "Unknown output/scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Rational": {
+        "type": "object",
+        "required": [
+          "n",
+          "d"
+        ],
+        "properties": {
+          "n": {
+            "type": "string",
+            "pattern": "^-?[0-9]+$",
+            "maxLength": 20
+          },
+          "d": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$",
+            "maxLength": 20
+          }
+        }
+      },
+      "EditorCue": {
+        "type": "object",
+        "required": [
+          "id",
+          "start",
+          "end",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "start": {
+            "$ref": "#/components/schemas/Rational"
+          },
+          "end": {
+            "$ref": "#/components/schemas/Rational"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        }
+      },
+      "EditorKey": {
+        "type": "object",
+        "required": [
+          "id",
+          "time",
+          "value",
+          "interpolation"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "time": {
+            "$ref": "#/components/schemas/Rational"
+          },
+          "value": {
+            "type": "number"
+          },
+          "interpolation": {
+            "type": "string",
+            "enum": [
+              "hold",
+              "linear",
+              "ease"
+            ]
+          }
+        }
+      },
+      "EditorClip": {
+        "type": "object",
+        "required": [
+          "id",
+          "asset_id",
+          "source_start",
+          "frame_count",
+          "speed",
+          "fit",
+          "curves",
+          "captions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "asset_id": {
+            "type": "string"
+          },
+          "source_start": {
+            "$ref": "#/components/schemas/Rational"
+          },
+          "frame_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "speed": {
+            "$ref": "#/components/schemas/Rational"
+          },
+          "fit": {
+            "type": "string",
+            "enum": [
+              "fit",
+              "fill"
+            ]
+          },
+          "curves": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/EditorKey"
+                }
+              },
+              "y": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/EditorKey"
+                }
+              },
+              "zoom": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/EditorKey"
+                }
+              },
+              "exposure": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/EditorKey"
+                }
+              },
+              "contrast": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/EditorKey"
+                }
+              },
+              "saturation": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/EditorKey"
+                }
+              },
+              "opacity": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/EditorKey"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "captions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EditorCue"
+            },
+            "maxItems": 10000
+          },
+          "muted": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "EditorDocument": {
+        "type": "object",
+        "required": [
+          "schema_version",
+          "canvas",
+          "clips",
+          "caption_style"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "canvas": {
+            "type": "object",
+            "required": [
+              "width",
+              "height",
+              "fps"
+            ],
+            "properties": {
+              "width": {
+                "type": "integer",
+                "minimum": 2
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 2
+              },
+              "fps": {
+                "$ref": "#/components/schemas/Rational"
+              }
+            }
+          },
+          "clips": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "$ref": "#/components/schemas/EditorClip"
+            }
+          },
+          "caption_style": {
+            "type": "object",
+            "required": [
+              "size",
+              "color",
+              "outline",
+              "background",
+              "position"
+            ],
+            "properties": {
+              "size": {
+                "type": "number",
+                "minimum": 12,
+                "maximum": 120
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "background": {
+                "type": "boolean"
+              },
+              "position": {
+                "type": "string",
+                "enum": [
+                  "bottom",
+                  "center",
+                  "top"
+                ]
+              }
+            }
+          },
+          "audio_clips": {
+            "type": "array",
+            "maxItems": 32,
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EditorAudioClip"
+            },
+            "description": "Fixed project-frame sounds; mixed and cropped to video duration."
+          }
+        }
+      },
+      "EditorProject": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "deployment_id",
+          "revision",
+          "document",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "deployment_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "document": {
+            "$ref": "#/components/schemas/EditorDocument"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "EditorAsset": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "sha256",
+          "status",
+          "duration",
+          "width",
+          "height",
+          "fps",
+          "has_audio",
+          "media_url"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "deployment_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "processing",
+              "ready",
+              "failed"
+            ]
+          },
+          "duration": {
+            "$ref": "#/components/schemas/Rational"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "fps": {
+            "$ref": "#/components/schemas/Rational"
+          },
+          "has_audio": {
+            "type": "boolean"
+          },
+          "audio_stream_index": {
+            "type": "integer",
+            "nullable": true
+          },
+          "origin_run_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "media_url": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "video",
+              "audio"
+            ],
+            "default": "video"
+          }
+        }
+      },
+      "EditorUpload": {
+        "type": "object",
+        "required": [
+          "id",
+          "chunk_bytes",
+          "byte_length",
+          "status",
+          "received"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "chunk_bytes": {
+            "type": "integer",
+            "enum": [
+              4194304
+            ]
+          },
+          "byte_length": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483648
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepting",
+              "finalizing",
+              "completed",
+              "failed",
+              "aborted"
+            ]
+          },
+          "received": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "EditorJob": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "phase",
+          "progress",
+          "outputs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "revision": {
+            "type": "integer",
+            "nullable": true
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ingest",
+              "export",
+              "preview",
+              "transcribe"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "cancelling",
+              "completed",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "phase": {
+            "type": "string"
+          },
+          "progress": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "mime",
+                "url"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "mime": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "transcript": {
+            "type": "object",
+            "nullable": true,
+            "description": "Immutable source-timed transcript with original asset, clip and project revision context; applying it is a separate project edit."
+          }
+        }
+      },
+      "CaptionStatus": {
+        "type": "object",
+        "required": [
+          "state",
+          "error",
+          "model"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "not_installed",
+              "installing",
+              "ready",
+              "failed"
+            ]
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "model": {
+            "type": "string"
+          }
+        }
+      },
+      "EditorError": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "EditorAudioClip": {
+        "type": "object",
+        "required": [
+          "id",
+          "asset_id",
+          "start_frame",
+          "source_start",
+          "frame_count"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "asset_id": {
+            "type": "string"
+          },
+          "start_frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source_start": {
+            "$ref": "#/components/schemas/Rational"
+          },
+          "frame_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "muted": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

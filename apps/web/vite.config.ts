@@ -38,7 +38,8 @@ export default defineConfig({
     proxy: {
       "/api": {
         target: "http://localhost:3000",
-        changeOrigin: true,
+        // Preserve the browser-facing authority for API origin validation.
+        changeOrigin: false,
         ws: true,
       },
     },

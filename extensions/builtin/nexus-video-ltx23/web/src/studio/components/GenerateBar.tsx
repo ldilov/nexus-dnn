@@ -49,7 +49,8 @@ function useBarLayout(bar: RefObject<HTMLDivElement | null>): boolean {
   useEffect(() => {
     const el = bar.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const root = el.ownerDocument.documentElement;
+    const surface = el.getRootNode();
+    const root = surface instanceof ShadowRoot ? surface.host as HTMLElement : el.ownerDocument.documentElement;
     const publish = (): void => root.style.setProperty(BAR_HEIGHT_VAR, `${Math.ceil(el.getBoundingClientRect().height)}px`);
     publish();
     const observer = new ResizeObserver(publish);
@@ -60,20 +61,29 @@ function useBarLayout(bar: RefObject<HTMLDivElement | null>): boolean {
     };
   }, [bar]);
   useEffect(() => {
-    const onIn = (e: FocusEvent): void => setEditing(isTextEntry(e.target) && !bar.current?.contains(e.target as Node));
+    const surface = bar.current?.getRootNode();
+    const scope = surface instanceof ShadowRoot ? surface : document;
+    const onIn = (e: FocusEvent): void => {
+      if (e.target instanceof Node && bar.current?.contains(e.target)) return;
+      setEditing(isTextEntry(e.target));
+    };
     const onOut = (e: FocusEvent): void => {
       const el = bar.current;
       if (el && e.relatedTarget instanceof Node && el.contains(e.relatedTarget)) {
-        el.addEventListener("click", () => setEditing(false), { once: true });
         return;
       }
       setEditing(false);
     };
-    document.addEventListener("focusin", onIn);
-    document.addEventListener("focusout", onOut);
+    const onClick = (e: Event): void => {
+      if (e.target instanceof Node && bar.current?.contains(e.target)) setEditing(false);
+    };
+    scope.addEventListener("focusin", onIn as EventListener);
+    scope.addEventListener("focusout", onOut as EventListener);
+    scope.addEventListener("click", onClick);
     return () => {
-      document.removeEventListener("focusin", onIn);
-      document.removeEventListener("focusout", onOut);
+      scope.removeEventListener("focusin", onIn as EventListener);
+      scope.removeEventListener("focusout", onOut as EventListener);
+      scope.removeEventListener("click", onClick);
     };
   }, [bar]);
   return editing;

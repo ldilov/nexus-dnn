@@ -316,8 +316,138 @@ paths:
         '503':
           description: Worker runtime unavailable
 
+  /deployments/{deployment_id}/artifacts:
+    get:
+      summary: All available completed videos for this deployment and unassigned history
+      parameters:
+        - $ref: '#/components/parameters/DeploymentId'
+      responses:
+        '200':
+          description: Canonical final MP4s, newest first; unavailable files are omitted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeploymentArtifacts' }
+        '400': { description: Invalid deployment identifier }
+
+  /deployments/{deployment_id}/artifacts/{artifact_id}/download:
+    get:
+      summary: Download a completed final video within deployment scope
+      parameters:
+        - $ref: '#/components/parameters/DeploymentId'
+        - name: artifact_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: Range
+          in: header
+          schema: { type: string }
+      responses:
+        '200':
+          description: Streamed canonical final.mp4
+          content:
+            video/mp4:
+              schema: { type: string, format: binary }
+        '404': { description: Missing video or a run bound to another deployment }
+        '206':
+          description: A single closed, open-ended or suffix byte range
+          content:
+            video/mp4:
+              schema: { type: string, format: binary }
+        '416': { description: Invalid or unsatisfiable byte range }
+
+  /deployments/{deployment_id}/runs:
+    get:
+      summary: Persisted deployment runs and explicitly unassigned historical runs
+      parameters:
+        - $ref: '#/components/parameters/DeploymentId'
+      responses:
+        '200':
+          description: Runs, newest first; timestamps are Unix milliseconds
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeploymentRuns' }
+
+  /deployments/{deployment_id}/runs/{run_id}/logs:
+    get:
+      summary: Bounded chronological tail of durable lifecycle and worker diagnostics
+      parameters:
+        - $ref: '#/components/parameters/DeploymentId'
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 300, minimum: 1, maximum: 1000 }
+      responses:
+        '200':
+          description: Logs or an honest saved-status historical timeline
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeploymentRunLogs' }
+        '404': { description: Missing run or a run bound to another deployment }
+
+  /editor/capabilities:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1capabilities'
+
+  /editor/font:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1font'
+
+  /editor/captions/install:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1captions~1install'
+
+  /editor/assets:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1assets'
+
+  /editor/assets/from-render:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1assets~1from-render'
+
+  /editor/assets/{asset_id}:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1assets~1{asset_id}'
+
+  /editor/assets/{asset_id}/media:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1assets~1{asset_id}~1media'
+
+  /editor/uploads:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1uploads'
+
+  /editor/uploads/{upload_id}:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1uploads~1{upload_id}'
+
+  /editor/uploads/{upload_id}/chunks/{index}:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1uploads~1{upload_id}~1chunks~1{index}'
+
+  /editor/uploads/{upload_id}/complete:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1uploads~1{upload_id}~1complete'
+
+  /editor/projects:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1projects'
+
+  /editor/projects/{project_id}:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1projects~1{project_id}'
+
+  /editor/projects/{project_id}/jobs:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1projects~1{project_id}~1jobs'
+
+  /editor/jobs:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1jobs'
+
+  /editor/jobs/{job_id}:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1jobs~1{job_id}'
+
+  /editor/jobs/{job_id}/cancel:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1jobs~1{job_id}~1cancel'
+
+  /editor/jobs/{job_id}/outputs/{output_id}:
+    $ref: './editor.openapi.yaml#/paths/~1editor~1jobs~1{job_id}~1outputs~1{output_id}'
+
 components:
   parameters:
+    DeploymentId:
+      name: deployment_id
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' }
     ProfileId:
       name: profile_id
       in: path
@@ -328,11 +458,75 @@ components:
         enum: [rtx40-fp8, rtx50-fp8, rtx50-ltx25-nvfp4, rtx50-nvfp4]
 
   schemas:
+    DeploymentArtifacts:
+      type: object
+      required: [artifacts, total, canDelete, canExportZip]
+      properties:
+        total: { type: integer }
+        canDelete: { type: boolean, enum: [false] }
+        canExportZip: { type: boolean, enum: [false] }
+        artifacts:
+          type: array
+          items:
+            type: object
+            required: [id, runId, label, description, mediaType, outputFormat, durationMs, finishedAt, filename, edited]
+            properties:
+              id: { type: string }
+              runId: { type: string }
+              label: { type: string }
+              description: { type: string }
+              mediaType: { type: string, enum: [video/mp4] }
+              outputFormat: { type: string, enum: [mp4] }
+              durationMs: { type: integer, nullable: true, description: Actual media duration; null until verified output metadata is available }
+              finishedAt: { type: integer, description: Unix seconds }
+              filename: { type: string }
+              edited: { type: boolean, enum: [false] }
+    DeploymentRuns:
+      type: object
+      required: [runs, total]
+      properties:
+        total: { type: integer }
+        runs:
+          type: array
+          items:
+            type: object
+            required: [id, label, status, startedAt, finishedAt, durationMs, detail, logsAvailable]
+            properties:
+              id: { type: string }
+              label: { type: string }
+              status: { type: string }
+              startedAt: { type: integer, nullable: true, description: Unix milliseconds; null before rendering starts }
+              finishedAt: { type: integer, nullable: true, description: Unix milliseconds }
+              durationMs: { type: integer, nullable: true }
+              detail: { type: string }
+              logsAvailable: { type: boolean }
+    DeploymentRunLogs:
+      type: object
+      required: [entries, truncated, historical]
+      properties:
+        truncated: { type: boolean }
+        historical: { type: boolean, description: Saved status timeline when original diagnostics do not exist }
+        entries:
+          type: array
+          items:
+            type: object
+            required: [timestamp, level, message]
+            properties:
+              timestamp: { type: integer, description: Unix milliseconds }
+              level: { type: string }
+              message: { type: string }
     Ltx23CreateRenderRequest:
       type: object
       required: [prompt, duration_seconds]
       properties:
         project_id: { type: string }
+        deployment_id:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9_-]+$'
+          description: Optional deployment binding; omitted legacy renders remain explicitly unassigned.
         input_image_artifact_id: { type: string }
         prompt:
           type: string
@@ -528,8 +722,12 @@ components:
           description: How the extend context clip is VAE-encoded. temporal (X1t) tiles over frames; width (X1) tiles spatially for lower VRAM. Ignored in handoff mode. Defaults to temporal.
         attention_backend:
           type: string
-          enum: [native, sage, sage_refine]
-          description: LTX-2.5 video self-attention kernel. native is BF16 torch SDPA; sage is SageAttention 2 in both stages (fastest, may rush motion on busy prompts); sage_refine keeps native attention in the half-res motion stage and uses SageAttention only in the full-res refine stage (faster, keeps pacing). Both fall back to native when unavailable. Defaults to native.
+          enum: [native, sage, sage_refine, sol_refine]
+          description: LTX-2.5 video self-attention kernel. native is BF16 torch SDPA; sage uses SageAttention in both stages; sage_refine and sol_refine keep stage 1 native and change only refinement video self-attention. Sol requires the shipped three-step Euler refinement schedule and guidance 1. Unavailable or unsupported optimized attention falls back to native with a notice. Fresh and recommended Studio settings select sol_refine; omitted fields in API and historical requests retain native behavior.
+        refine_compile:
+          type: boolean
+          default: false
+          description: Opt-in compilation of LTX-2.5 refinement block bodies without CUDA graphs. First use can be slower; unavailable or failed compilation falls back to eager execution with a notice. Ignored by single-stage renders.
         output_width:
           type: integer
           minimum: 256

@@ -39,6 +39,7 @@ const ATTENTIONS: readonly { value: AttentionBackend; label: string }[] = [
   { value: "native", label: "Native (BF16)" },
   { value: "sage_refine", label: "Sage · refine only" },
   { value: "sage", label: "Sage · full" },
+  { value: "sol_refine", label: "Sol · refine only (default)" },
 ];
 
 const two = (v: number): string => v.toFixed(2);
@@ -46,8 +47,6 @@ const blocks = (v: number): string => (v < 0 ? "all" : String(v));
 
 export function AdvancedSection({ value, onChange }: AdvancedSectionProps): ReactElement {
   const regionId = useId();
-  const negId = useId();
-  const negHintId = useId();
   const [open, setOpen] = useState(false);
   const pristine = isRecommendedRecipe(value);
   const extend = value.joinMode === "extend";
@@ -71,23 +70,6 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
           The recommended recipe (preset <span className={s.mono}>{PROFILE_D_ID}</span>) is validated for
           smooth long shots on RTX 50. Changing these knobs can cause drift or visible seams.
         </p>
-        <div className={s.field}>
-          <label className={s.label} htmlFor={negId}>
-            Negative prompt
-          </label>
-          <input
-            id={negId}
-            className={s.input}
-            value=""
-            disabled
-            placeholder="Off for this recipe"
-            aria-describedby={negHintId}
-            readOnly
-          />
-          <p className={s.hint} id={negHintId}>
-            Not used: the recipe renders at guidance 1.0, where a negative prompt has no effect.
-          </p>
-        </div>
         <div className={css.pair}>
           <div className={s.field}>
             <span className={s.label}>Range seam</span>
@@ -114,8 +96,14 @@ export function AdvancedSection({ value, onChange }: AdvancedSectionProps): Reac
         <div className={s.field}>
           <span className={s.label}>Attention</span>
           <Segmented label="Attention" options={ATTENTIONS} value={value.attentionBackend} onChange={(attentionBackend) => onChange({ attentionBackend })} />
-          <p className={s.hint}>Refine only = faster, keeps pacing. Full = fastest, may rush motion on busy prompts. Falls back to Native if unavailable.</p>
+          <p className={s.hint}>Sage refine and Sol apply only during refinement. Sol uses experimental sparse video attention; compare detail and motion. Unsupported attention falls back to Native.</p>
         </div>
+        <Toggle
+          label="Compile refinement"
+          description="Compile repeated refinement operations. The first compile can be slow; unavailable compilers use eager execution."
+          checked={value.refineCompile}
+          onChange={(refineCompile) => onChange({ refineCompile })}
+        />
         <div className={css.pair}>
           <div className={s.field}>
             <span className={s.label}>Stage 1 sampler</span>

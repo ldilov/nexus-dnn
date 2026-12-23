@@ -6,7 +6,7 @@ export const shell = style({
   flexDirection: "column",
   gap: d[2],
   marginTop: d[4],
-  padding: `${d[4]} var(--pad-card, 22px)`,
+  padding: `${d[4]} ${d[5]}`,
   borderRadius: r.container,
   background: c.low,
   "@media": { "(max-width: 640px)": { padding: d[4] } },

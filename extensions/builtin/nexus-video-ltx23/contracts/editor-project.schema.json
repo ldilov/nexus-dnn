@@ -1,0 +1,298 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nexus.video.ltx23/editor-document-v1",
+  "$ref": "#/$defs/EditorDocument",
+  "$defs": {
+    "EditorDocument": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "canvas",
+        "clips",
+        "caption_style"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "enum": [
+            1
+          ]
+        },
+        "canvas": {
+          "type": "object",
+          "required": [
+            "width",
+            "height",
+            "fps"
+          ],
+          "properties": {
+            "width": {
+              "type": "integer",
+              "minimum": 2
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 2
+            },
+            "fps": {
+              "$ref": "#/$defs/Rational"
+            }
+          }
+        },
+        "clips": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "$ref": "#/$defs/EditorClip"
+          }
+        },
+        "caption_style": {
+          "type": "object",
+          "required": [
+            "size",
+            "color",
+            "outline",
+            "background",
+            "position"
+          ],
+          "properties": {
+            "size": {
+              "type": "number",
+              "minimum": 12,
+              "maximum": 120
+            },
+            "color": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "outline": {
+              "type": "boolean"
+            },
+            "background": {
+              "type": "boolean"
+            },
+            "position": {
+              "type": "string",
+              "enum": [
+                "bottom",
+                "center",
+                "top"
+              ]
+            }
+          }
+        },
+        "audio_clips": {
+          "type": "array",
+          "maxItems": 32,
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/EditorAudioClip"
+          },
+          "description": "Fixed project-frame sounds; mixed and cropped to video duration."
+        }
+      }
+    },
+    "EditorClip": {
+      "type": "object",
+      "required": [
+        "id",
+        "asset_id",
+        "source_start",
+        "frame_count",
+        "speed",
+        "fit",
+        "curves",
+        "captions"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "asset_id": {
+          "type": "string"
+        },
+        "source_start": {
+          "$ref": "#/$defs/Rational"
+        },
+        "frame_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "speed": {
+          "$ref": "#/$defs/Rational"
+        },
+        "fit": {
+          "type": "string",
+          "enum": [
+            "fit",
+            "fill"
+          ]
+        },
+        "curves": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/EditorKey"
+              }
+            },
+            "y": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/EditorKey"
+              }
+            },
+            "zoom": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/EditorKey"
+              }
+            },
+            "exposure": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/EditorKey"
+              }
+            },
+            "contrast": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/EditorKey"
+              }
+            },
+            "saturation": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/EditorKey"
+              }
+            },
+            "opacity": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/EditorKey"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "captions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EditorCue"
+          },
+          "maxItems": 10000
+        },
+        "muted": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "EditorCue": {
+      "type": "object",
+      "required": [
+        "id",
+        "start",
+        "end",
+        "text"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "start": {
+          "$ref": "#/$defs/Rational"
+        },
+        "end": {
+          "$ref": "#/$defs/Rational"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4000
+        }
+      }
+    },
+    "EditorKey": {
+      "type": "object",
+      "required": [
+        "id",
+        "time",
+        "value",
+        "interpolation"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "time": {
+          "$ref": "#/$defs/Rational"
+        },
+        "value": {
+          "type": "number"
+        },
+        "interpolation": {
+          "type": "string",
+          "enum": [
+            "hold",
+            "linear",
+            "ease"
+          ]
+        }
+      }
+    },
+    "Rational": {
+      "type": "object",
+      "required": [
+        "n",
+        "d"
+      ],
+      "properties": {
+        "n": {
+          "type": "string",
+          "pattern": "^-?[0-9]+$",
+          "maxLength": 20
+        },
+        "d": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "maxLength": 20
+        }
+      }
+    },
+    "EditorAudioClip": {
+      "type": "object",
+      "required": [
+        "id",
+        "asset_id",
+        "start_frame",
+        "source_start",
+        "frame_count"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "asset_id": {
+          "type": "string"
+        },
+        "start_frame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "source_start": {
+          "$ref": "#/$defs/Rational"
+        },
+        "frame_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "muted": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -19,13 +19,14 @@ describe("isRecommendedRecipe", () => {
 });
 
 describe("attention backend recipe", () => {
-  it("makes sage Custom and Reset restores native", () => {
+  it("makes sage Custom and Reset restores Sol", () => {
     const sage = { ...DEFAULT_STUDIO_STATE, attentionBackend: "sage" as const };
     expect(isRecommendedRecipe(sage)).toBe(false);
     expect(isRecommendedRecipe({ ...sage, ...RECIPE_RESET })).toBe(true);
+    expect(RECIPE_RESET.attentionBackend).toBe("sol_refine");
   });
 
-  it("makes sage_refine Custom and Reset restores native", () => {
+  it("makes sage_refine Custom and Reset restores Sol", () => {
     const refine = { ...DEFAULT_STUDIO_STATE, attentionBackend: "sage_refine" as const };
     expect(isRecommendedRecipe(refine)).toBe(false);
     expect(isRecommendedRecipe({ ...refine, ...RECIPE_RESET })).toBe(true);

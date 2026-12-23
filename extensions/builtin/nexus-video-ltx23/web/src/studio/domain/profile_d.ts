@@ -40,6 +40,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   extendContextFrames: DEFAULT_CONTEXT_FRAMES,
   extendContextTiling: DEFAULT_CONTEXT_TILING,
   attentionBackend: DEFAULT_ATTENTION_BACKEND,
+  refineCompile: false,
   colorLock: false,
   presetId: PROFILE_D_ID,
   knobs: PROFILE_D_KNOBS,

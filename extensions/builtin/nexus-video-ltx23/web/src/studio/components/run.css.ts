@@ -5,14 +5,13 @@ export const panel = style({
   display: "flex",
   flexDirection: "column",
   gap: d[4],
-  padding: "var(--pad-card, 22px)",
+  padding: d[5],
   borderRadius: r.container,
   background: c.low,
-  boxShadow: "var(--shadow-md, 0 12px 32px rgba(0, 0, 0, 0.4))",
   "@media": { "(max-width: 640px)": { padding: d[4] } },
 });
 
-export const panelHead = style({ display: "flex", alignItems: "center", justifyContent: "space-between", gap: d[3] });
+export const panelHead = style({ display: "flex", alignItems: "center", justifyContent: "space-between", gap: d[3], minWidth: 0 });
 
 export const runId = style({
   fontSize: "11px",
@@ -21,6 +20,7 @@ export const runId = style({
   textOverflow: "ellipsis",
   whiteSpace: "nowrap",
   minWidth: 0,
+  maxWidth: "50%",
 });
 
 export const idle = style({ display: "flex", flexDirection: "column", gap: d[3], padding: `${d[4]} 0` });

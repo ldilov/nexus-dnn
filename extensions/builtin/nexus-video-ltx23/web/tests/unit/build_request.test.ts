@@ -136,14 +136,15 @@ describe("buildLtx25Request", () => {
     expect(req).toMatchObject({ width: 896, height: 1536 });
   });
   it("clamps out-of-range durations via deriveSegments", () => {
-    expect(buildLtx25Request({ ...DEFAULT_STUDIO_STATE, durationSeconds: 0 }).duration_seconds).toBe(5);
+    expect(buildLtx25Request({ ...DEFAULT_STUDIO_STATE, durationSeconds: 0 }).duration_seconds).toBe(1);
     expect(buildLtx25Request({ ...DEFAULT_STUDIO_STATE, durationSeconds: 301 }).duration_seconds).toBe(300);
   });
 });
 
 describe("attention backend", () => {
-  it("emits native by default and sage when selected", () => {
-    expect(buildLtx25Request(DEFAULT_STUDIO_STATE).advanced).toMatchObject({ attention_backend: "native" });
+  it("emits Sol by default and preserves explicitly selected alternatives", () => {
+    expect(buildLtx25Request(DEFAULT_STUDIO_STATE).advanced).toMatchObject({ attention_backend: "sol_refine" });
+    expect(buildLtx25Request({ ...DEFAULT_STUDIO_STATE, attentionBackend: "native" }).advanced).toMatchObject({ attention_backend: "native" });
     expect(buildLtx25Request({ ...DEFAULT_STUDIO_STATE, attentionBackend: "sage" }).advanced).toMatchObject({ attention_backend: "sage" });
     expect(buildLtx25Request({ ...DEFAULT_STUDIO_STATE, attentionBackend: "sage_refine" }).advanced).toMatchObject({ attention_backend: "sage_refine" });
   });

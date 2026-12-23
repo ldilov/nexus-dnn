@@ -16,6 +16,14 @@ class Ltx23VideoAppElement extends HTMLElement {
   private root: Root | null = null;
   private shadow: ShadowRoot | null = null;
 
+  static get observedAttributes(): string[] {
+    return ["deployment-id", "layout-sizing"];
+  }
+
+  attributeChangedCallback(): void {
+    this.paint();
+  }
+
   connectedCallback(): void {
     // Open shadow DOM so each LTX UI mount is fully isolated from the
     // host's CSS. Without this, vanilla-extract's `globalStyle` rules
@@ -47,7 +55,11 @@ class Ltx23VideoAppElement extends HTMLElement {
     if (!this.root) return;
     this.root.render(
       <StrictMode>
-        <App />
+        <App
+          deploymentId={this.getAttribute("deployment-id")}
+          embedded={this.getAttribute("layout-sizing") === "document"}
+          onViewChange={(view) => this.setAttribute("data-view", view)}
+        />
       </StrictMode>,
     );
   }

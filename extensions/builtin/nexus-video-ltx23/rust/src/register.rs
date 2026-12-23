@@ -133,6 +133,7 @@ impl LtxRouterProvider {
             vram_supervisor: VramSupervisor::from_env(),
             notification_buffer,
             progress: crate::run_progress::RunProgressStore::default(),
+            journal: crate::run_logs::RunJournal::default(),
         });
 
         let host_data_root = self
@@ -148,6 +149,27 @@ impl LtxRouterProvider {
 
         runner.spawn_startup_sweep();
 
+        let editor_root = extension_data_root.join("editor");
+        let captions = crate::editor::captions::CaptionService::new(
+            self.resources.extension_dir.clone(),
+            editor_root.clone(),
+        );
+        let editor = crate::editor::EditorService::new(
+            self.resources.pool.clone(),
+            editor_root,
+            runs_dir.clone(),
+            captions,
+        );
+        let editor_router = match editor.initialize().await {
+            Ok(()) => crate::editor::router(editor),
+            Err(error) => {
+                tracing::error!(%error, "Editor initialization failed; generation remains available");
+                Router::new()
+                    .route("/editor", axum::routing::any(editor_unavailable))
+                    .route("/editor/{*path}", axum::routing::any(editor_unavailable))
+            }
+        };
+
         let state = ApiState::new(
             repos,
             runner,
@@ -156,7 +178,58 @@ impl LtxRouterProvider {
             EXTENSION_VERSION,
             profile_install,
         );
-        Ok(router(state))
+        Ok(router(state).merge(editor_router))
+    }
+}
+
+async fn editor_unavailable() -> (axum::http::StatusCode, axum::Json<serde_json::Value>) {
+    (
+        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        axum::Json(serde_json::json!({"error": {
+            "code": "unavailable",
+            "message": "Editor storage could not initialize. Check host logs, then restart after repairing storage."
+        }})),
+    )
+}
+
+#[cfg(test)]
+mod editor_isolation_tests {
+    use super::*;
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn editor_storage_failure_preserves_generation_routes() {
+        let dir = tempfile::tempdir().unwrap();
+        let extension = dir.path().join("extensions").join(EXTENSION_ID);
+        tokio::fs::create_dir_all(&extension).await.unwrap();
+        tokio::fs::write(extension.join("editor"), b"blocked directory")
+            .await
+            .unwrap();
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let provider = LtxRouterProvider::new(
+            LtxProviderResources::new(pool).with_host_data_dir(dir.path().to_owned()),
+        );
+        let app = provider.build_router_inner().await.unwrap();
+        for (path, expected) in [
+            ("/health", StatusCode::OK),
+            ("/runtime-profiles", StatusCode::OK),
+            ("/editor/capabilities", StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{path}");
+        }
     }
 }
 
@@ -237,6 +310,8 @@ impl ExtensionRouterProvider for LtxRouterProvider {
         _cx: &ExtensionContext<'_>,
     ) -> Result<(Router, Vec<String>), BuildRouterError> {
         let router = block_on(self.build_router_inner())?;
-        Ok((router, http_routes()))
+        let mut routes = http_routes();
+        routes.extend(crate::editor::http_routes());
+        Ok((router, routes))
     }
 }

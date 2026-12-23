@@ -94,9 +94,9 @@ impl Repos {
                 width, height, base_fps, output_fps, segment_count, seed, quality_preset, \
                 render_mode, request_json, plan_json, error_code, error_message, \
                 final_artifact_id, created_at, started_at, completed_at, cancelled_at, \
-                restart_count, max_restart_count, last_breach_reason\
+                restart_count, max_restart_count, last_breach_reason, deployment_id\
              ) VALUES (\
-                ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?\
+                ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?\
              )",
         )
         .bind(&run.id)
@@ -125,6 +125,8 @@ impl Repos {
         .bind(run.restart_count)
         .bind(run.max_restart_count)
         .bind(&run.last_breach_reason)
+        .bind(serde_json::from_str::<serde_json::Value>(&run.request_json).ok()
+            .and_then(|request| request["deployment_id"].as_str().map(str::to_owned)))
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -176,6 +178,42 @@ impl Repos {
         .await?
         .ok_or_else(|| ExtensionError::NotFound(format!("run {run_id}")))?;
         row.try_into()
+    }
+
+    pub async fn list_deployment_runs(&self, deployment_id: &str) -> Result<Vec<RenderRunRow>> {
+        let rows = sqlx::query_as::<_, RenderRunRowRaw>(
+            "SELECT id, project_id, status, runtime_profile, requested_duration_seconds,
+                 planned_duration_seconds, width, height, base_fps, output_fps, segment_count,
+                 seed, quality_preset, render_mode, request_json, plan_json, error_code,
+                 error_message, final_artifact_id, created_at, started_at, completed_at,
+                 cancelled_at, restart_count, max_restart_count, last_breach_reason
+             FROM ext_nexus_video_ltx23__runs
+             WHERE deployment_id = ? OR deployment_id IS NULL
+             ORDER BY created_at DESC, id DESC",
+        )
+        .bind(deployment_id)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(TryInto::try_into).collect()
+    }
+
+    pub async fn get_deployment_run(
+        &self,
+        deployment_id: &str,
+        run_id: &str,
+    ) -> Result<RenderRunRow> {
+        let visible: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM ext_nexus_video_ltx23__runs
+             WHERE id = ? AND (deployment_id = ? OR deployment_id IS NULL))",
+        )
+        .bind(run_id)
+        .bind(deployment_id)
+        .fetch_one(&self.pool)
+        .await?;
+        if !visible {
+            return Err(ExtensionError::NotFound(format!("run {run_id}")));
+        }
+        self.get_run(run_id).await
     }
 
     /// Runs whose status is one of `statuses`, in no particular order.

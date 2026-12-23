@@ -9,23 +9,25 @@ interface StudioHeaderProps {
   joinMode: JoinMode;
   contextFrames: number;
   viewSwitch?: ReactNode;
+  embedded?: boolean;
 }
 
-export function StudioHeader({ readiness, joinMode, contextFrames, viewSwitch }: StudioHeaderProps): ReactElement {
+export function StudioHeader({ readiness, joinMode, contextFrames, viewSwitch, embedded = false }: StudioHeaderProps): ReactElement {
   return (
     <header className={h.header}>
       <div className={h.topRow}>
-        <span className={s.eyebrow}>nexus.video.ltx23 · long image-to-video</span>
+        <span className={s.eyebrow}>{embedded ? "LTX-2.5 · image to video" : "Image to video"}</span>
         {viewSwitch}
       </div>
       <div className={h.titleBlock}>
-        <h1 className={h.title}>
-          LTX-2.5 Long I2V <span className={h.titleAccent}>Studio</span>
-        </h1>
+        {embedded ? (
+          <h2 className={h.title}>Create video</h2>
+        ) : (
+          <h1 className={h.title}>LTX-2.5 <span className={h.titleAccent}>Studio</span></h1>
+        )}
         <p className={h.lede}>
-          One source image, one direction, chained into a single shot in {SEGMENT_SECONDS} s ranges, each{" "}
-          {joinCarryPhrase(joinMode, contextFrames)}, rendered with the recommended LTX-2.5 recipe tuned for
-          smooth long shots.
+          Animate one source image into a continuous shot. Render in {SEGMENT_SECONDS} s ranges, each{" "}
+          {joinCarryPhrase(joinMode, contextFrames)}.
         </p>
       </div>
       <ProfileReadinessCard readiness={readiness} />

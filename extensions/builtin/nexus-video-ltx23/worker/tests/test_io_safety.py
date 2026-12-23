@@ -17,6 +17,7 @@ from ltx_video_worker.io_safety import (
     ensure_dict,
     sanitize_run_id,
     sanitize_workdir,
+    scrub_sensitive,
     truncate_for_log,
 )
 
@@ -150,3 +151,65 @@ def test_truncate_for_log_respects_custom_cap() -> None:
     out = truncate_for_log("y" * 1000, max_chars=200)
     assert len(out) < 300
     assert "truncated" in out
+
+
+@pytest.mark.parametrize("scheme", ["Bearer", "Token", "Basic", ""])
+@pytest.mark.parametrize("separator", [":", "="])
+def test_scrub_sensitive_redacts_authorization_before_generic_assignments(scheme, separator) -> None:
+    secret = "hf_example123456789"
+    message = f"Traceback: failed\nAuthorization{separator} {scheme} {secret}\nHTTP 401"
+    redacted = scrub_sensitive(message)
+    assert secret not in redacted
+    assert "<redacted>" in redacted
+    assert "Traceback: failed" in redacted and "HTTP 401" in redacted
+
+
+@pytest.mark.parametrize("scheme", ["Bearer", "Token", "Basic", ""])
+@pytest.mark.parametrize("quote", ["", "'", '"'])
+def test_scrub_sensitive_inline_authorization_keeps_error_context(scheme, quote) -> None:
+    secret = "hf_example123456789"
+    redacted = scrub_sensitive(f"model request: Authorization: {scheme} {quote}{secret}{quote}; HTTP 401")
+    assert secret not in redacted
+    assert "<redacted>" in redacted
+    assert "model request" in redacted and "HTTP 401" in redacted
+
+
+@pytest.mark.parametrize("scheme", ["Bearer", "Token", "Basic"])
+def test_scrub_sensitive_does_not_consume_authorization_scheme_as_credential(scheme) -> None:
+    message = f"model request: Authorization: {scheme}; HTTP 401"
+    assert scrub_sensitive(message) == message
+
+
+@pytest.mark.parametrize("scheme", ["Bearer", "Token", "Basic", ""])
+@pytest.mark.parametrize("quote", ["'", '"'])
+@pytest.mark.parametrize("name_quote", ["", "'", '"'])
+@pytest.mark.parametrize("separator", [":", "="])
+def test_scrub_sensitive_whole_quoted_authorization_values(scheme, quote, name_quote, separator) -> None:
+    secret = "hf_example123456789"
+    assignment = f"{name_quote}Authorization{name_quote}{separator} {quote}{scheme} {secret}{quote}"
+    for message in [f"model request: {assignment}; HTTP 401", f"{{{assignment}, status: HTTP 401}}"]:
+        redacted = scrub_sensitive(message)
+        assert secret not in redacted and "<redacted>" in redacted
+        assert "HTTP 401" in redacted
+
+
+@pytest.mark.parametrize("scheme", ["Bearer", "Token"])
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_scrub_sensitive_redacts_standalone_quoted_bearer_tokens(scheme, quote) -> None:
+    secret = "hf_example123456789"
+    redacted = scrub_sensitive(f"request failed: {scheme} {quote}{secret}{quote}; HTTP 401")
+    assert secret not in redacted and "<redacted>" in redacted
+    assert "HTTP 401" in redacted
+
+
+@pytest.mark.parametrize("name", ["HF_TOKEN", "api_key", "password", "secret"])
+def test_scrub_sensitive_redacts_assignments_and_retains_context(name) -> None:
+    secret = "hf_example123456789"
+    redacted = scrub_sensitive(f"download failed: {name}={secret}; HTTP 401")
+    assert secret not in redacted
+    assert "<redacted>" in redacted and "HTTP 401" in redacted
+
+
+def test_scrub_sensitive_retains_harmless_diagnostics() -> None:
+    message = "HTTP 401: model unavailable; retry 3 of 4"
+    assert scrub_sensitive(message) == message

@@ -1,9 +1,15 @@
 import { style } from "@vanilla-extract/css";
 import { c, d, font, motion, r, shadow } from "../tokens.css";
 
-const THUMB_WIDTH = "96px";
+const THUMB_WIDTH = "80px";
 
-export const row = style({ display: "flex", alignItems: "center", gap: d[4], flexWrap: "wrap" });
+export const row = style({
+  display: "grid",
+  gridTemplateColumns: "auto minmax(0, 1fr)",
+  alignItems: "center",
+  gap: d[4],
+  "@media": { "(max-width: 480px)": { gridTemplateColumns: "minmax(0, 1fr)" } },
+});
 
 export const thumb = style({
   position: "relative",
@@ -28,7 +34,7 @@ export const thumb = style({
   },
 });
 
-export const thumbEmpty = style({ width: "100%", maxWidth: "240px" });
+export const thumbEmpty = style({ gridColumn: "1 / -1", width: "100%", maxWidth: "240px", height: "auto", minHeight: "96px" });
 
 export const thumbDragging = style({ boxShadow: `inset 0 0 0 2px ${c.accent}`, background: c.accentWash });
 

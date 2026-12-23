@@ -57,6 +57,7 @@ async fn build_app() -> (Router, tempfile::TempDir) {
         vram_supervisor: nexus_video_ltx23_extension::vram_supervisor::VramSupervisor::default(),
         notification_buffer,
         progress: nexus_video_ltx23_extension::run_progress::RunProgressStore::default(),
+        journal: nexus_video_ltx23_extension::run_logs::RunJournal::default(),
     });
     let profile_install = ProfileInstallService::new(
         Arc::new(nexus_video_ltx23_extension::lease::LtxLeaseFactory::new(

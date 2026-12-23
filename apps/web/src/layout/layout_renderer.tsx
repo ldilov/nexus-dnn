@@ -5,6 +5,8 @@ import { getComponentRenderer } from "./component_registry";
 import { LayoutContext, type LayoutContextValue } from "./layout_context";
 import * as styles from "./layout_renderer.css";
 
+export type LayoutSizing = "viewport" | "document";
+
 interface LayoutContextProviderProps {
   deploymentId?: string;
   children: ReactNode;
@@ -38,16 +40,24 @@ type LayoutRendererProps = {
    * to extension custom elements through `rootAttrs`.
    */
   deploymentId?: string;
+  /** Document layouts grow with content; viewport layouts keep bounded sizing. */
+  sizing?: LayoutSizing;
 };
 
-export function LayoutRenderer({ layout, rootAttrs, rootElementRef, deploymentId }: LayoutRendererProps) {
+export function LayoutRenderer({
+  layout,
+  rootAttrs,
+  rootElementRef,
+  deploymentId,
+  sizing = "viewport",
+}: LayoutRendererProps) {
   const resolvedDeploymentId = deploymentId ?? rootAttrs?.["deployment-id"];
   return (
     <LayoutContextProvider deploymentId={resolvedDeploymentId}>
-      <div className={styles.rendererRoot}>
+      <div className={sizing === "document" ? styles.documentRoot : styles.rendererRoot}>
         <LayoutNodeRenderer
           node={layout.root}
-          injectAttrs={rootAttrs}
+          injectAttrs={{ ...rootAttrs, "layout-sizing": sizing }}
           elementRef={rootElementRef}
         />
       </div>

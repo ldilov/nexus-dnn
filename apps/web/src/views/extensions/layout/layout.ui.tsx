@@ -1,5 +1,5 @@
 import type { LayoutDefinition } from "../../../api/client";
-import { LayoutRenderer } from "../../../layout/layout_renderer";
+import { LayoutRenderer, type LayoutSizing } from "../../../layout/layout_renderer";
 import { Button } from "../../../components/base/button";
 import * as styles from "./layout.css";
 
@@ -28,6 +28,7 @@ export interface ExtensionLayoutUIProps {
    * `LayoutContext`. Mirrors `rootAttrs["deployment-id"]`.
    */
   deploymentId?: string;
+  sizing?: LayoutSizing;
 }
 
 export function ExtensionLayoutUI({
@@ -36,6 +37,7 @@ export function ExtensionLayoutUI({
   rootAttrs,
   rootElementRef,
   deploymentId,
+  sizing = "viewport",
 }: ExtensionLayoutUIProps) {
   if (state.status === "loading") {
     return (
@@ -58,12 +60,13 @@ export function ExtensionLayoutUI({
     );
   }
   return (
-    <div className={styles.container}>
+    <div className={sizing === "document" ? styles.documentContainer : styles.container}>
       <LayoutRenderer
         layout={state.layout}
         rootAttrs={rootAttrs}
         rootElementRef={rootElementRef}
         deploymentId={deploymentId}
+        sizing={sizing}
       />
     </div>
   );

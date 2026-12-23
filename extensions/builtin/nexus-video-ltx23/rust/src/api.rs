@@ -119,6 +119,22 @@ pub fn router(state: ApiState) -> Router {
             get(serve_segment_tail),
         )
         .route("/artifacts/{artifact_id}", get(serve_artifact))
+        .route(
+            "/deployments/{deployment_id}/artifacts",
+            get(crate::deployment_history::artifacts),
+        )
+        .route(
+            "/deployments/{deployment_id}/artifacts/{artifact_id}/download",
+            get(crate::deployment_history::download),
+        )
+        .route(
+            "/deployments/{deployment_id}/runs",
+            get(crate::deployment_history::runs),
+        )
+        .route(
+            "/deployments/{deployment_id}/runs/{run_id}/logs",
+            get(crate::deployment_history::logs),
+        )
         .route("/input-images/{artifact_id}", get(serve_input_image))
         .route(
             "/input-images",
@@ -148,6 +164,10 @@ pub fn http_routes() -> Vec<String> {
         "/renders/{run_id}/segments".into(),
         "/renders/{run_id}/segments/{index}/tail".into(),
         "/artifacts/{artifact_id}".into(),
+        "/deployments/{deployment_id}/artifacts".into(),
+        "/deployments/{deployment_id}/artifacts/{artifact_id}/download".into(),
+        "/deployments/{deployment_id}/runs".into(),
+        "/deployments/{deployment_id}/runs/{run_id}/logs".into(),
         "/input-images".into(),
         "/input-images/{artifact_id}".into(),
         "/profiles/{profile_id}/install".into(),
@@ -1227,9 +1247,9 @@ async fn serve_input_image(
 #[allow(dead_code)]
 pub(crate) const fn _resolved_runtime_unused(_p: RuntimeProfilePreference) {}
 
-type ApiResult<T> = std::result::Result<T, ApiError>;
+pub(crate) type ApiResult<T> = std::result::Result<T, ApiError>;
 
-struct ApiError(ExtensionError);
+pub(crate) struct ApiError(pub(crate) ExtensionError);
 
 impl From<ExtensionError> for ApiError {
     fn from(err: ExtensionError) -> Self {
@@ -1274,6 +1294,18 @@ impl IntoResponse for ApiError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn idempotency_fingerprint_includes_deployment_binding() {
+        let mut request: crate::schemas::CreateRenderRequest =
+            serde_json::from_value(serde_json::json!({"prompt": "Test", "duration_seconds": 5}))
+                .unwrap();
+        let unassigned = super::hash_create_render_request(&request);
+        request.deployment_id = Some("dep-a".into());
+        let first = super::hash_create_render_request(&request);
+        request.deployment_id = Some("dep-b".into());
+        assert_ne!(unassigned, first);
+        assert_ne!(first, super::hash_create_render_request(&request));
+    }
     use super::*;
 
     #[test]

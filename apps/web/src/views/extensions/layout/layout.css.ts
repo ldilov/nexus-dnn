@@ -11,6 +11,11 @@ export const container = style({
   overflow: "hidden",
 });
 
+export const documentContainer = style([
+  container,
+  { height: "auto", overflow: "visible" },
+]);
+
 export const stateShell = style({
   display: "flex",
   flexDirection: "column",

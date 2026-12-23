@@ -30,4 +30,9 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "runs_last_breach_reason",
         sql: include_str!("../../storage/migrations/005_runs_last_breach_reason.sql"),
     },
+    Migration {
+        version: 6,
+        name: "runs_deployment_scope",
+        sql: include_str!("../../storage/migrations/006_runs_deployment_scope.sql"),
+    },
 ];

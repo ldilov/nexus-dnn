@@ -5,8 +5,8 @@ import { vars } from "../../../theme/contract.css";
 export const root = style({
   display: "flex",
   flexDirection: "column",
-  gap: vars.density.d5,
-  paddingBlock: vars.density.padSection,
+  gap: vars.density.d4,
+  paddingBlock: vars.density.d5,
   height: "100%",
   minHeight: 0,
   // audit-allow: px — fixed layout breakpoint
@@ -58,8 +58,8 @@ export const header = style({
 
 export const headerRow = style({
   display: "flex",
-  alignItems: "flex-end",
-  gap: vars.density.d5,
+  alignItems: "center",
+  gap: vars.density.d4,
   flexWrap: "wrap",
 });
 
@@ -68,47 +68,26 @@ export const titleBlock = style({
   flexDirection: "column",
   gap: vars.density.d2,
   minWidth: 0,
-  flex: "1 1 auto",
+  flex: "1 1 32rem",
 });
 
 export const title = style({
   margin: 0,
   fontFamily: vars.font.ui,
   // audit-allow: px — fluid clamp anchors, design-spec sizing
-  fontSize: "clamp(28px, 1.8rem + 1.0vw, 44px)",
-  fontWeight: vars.font.weight.regular,
-  lineHeight: 1.05,
+  fontSize: "clamp(24px, 1.4rem + 0.55vw, 32px)",
+  fontWeight: vars.font.weight.medium,
+  lineHeight: 1.2,
   letterSpacing: "-0.02em",
   color: vars.color.text.primary,
-  display: "flex",
-  flexWrap: "wrap",
-  alignItems: "baseline",
-  // audit-allow: px — relative em-anchored gap
-  gap: "0.25em",
   textWrap: "balance",
-});
-
-export const titleModule = style({
-  color: vars.color.text.muted,
-  fontWeight: vars.font.weight.regular,
-});
-
-export const titleSep = style({
-  color: vars.color.accent.accent,
-  fontWeight: vars.font.weight.regular,
-  // audit-allow: px — relative em-anchored gap
-  margin: "0 0.05em",
-});
-
-export const titleName = style({
-  color: vars.color.text.primary,
-  fontWeight: vars.font.weight.medium,
+  overflowWrap: "anywhere",
 });
 
 export const meta = style({
   display: "flex",
   alignItems: "center",
-  gap: vars.density.d3,
+  gap: vars.density.d2,
   color: vars.color.text.muted,
   fontSize: vars.font.size.bodySm,
   flexWrap: "wrap",
@@ -122,11 +101,17 @@ export const recipeIdLabel = style({
   display: "inline-flex",
   alignItems: "baseline",
   gap: vars.density.d2,
+  minWidth: 0,
+  maxWidth: "100%",
 });
 
 export const recipeIdValue = style({
   fontFamily: vars.font.code,
   color: vars.color.accent.accent,
+  minWidth: 0,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
 });
 
 export const actions = style({
@@ -134,13 +119,12 @@ export const actions = style({
   gap: vars.density.d2,
   flexWrap: "wrap",
   alignItems: "center",
-  flexShrink: 0,
+  flex: "0 1 auto",
   "@media": {
-    // Below tablet the cluster takes its own row (parent .headerRow already
-    // wraps) and pins right so it never crowds the clamped title.
+    // Keep wrapped actions aligned with the title and recipe content.
     [media.maxTablet]: {
       flex: "1 1 100%",
-      justifyContent: "flex-end",
+      justifyContent: "flex-start",
     },
   },
 });

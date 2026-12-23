@@ -60,6 +60,7 @@ async fn build_app() -> Harness {
         vram_supervisor: nexus_video_ltx23_extension::vram_supervisor::VramSupervisor::default(),
         notification_buffer,
         progress: RunProgressStore::default(),
+        journal: nexus_video_ltx23_extension::run_logs::RunJournal::default(),
     });
     let install = ProfileInstallService::new(factory(), tmp.path().to_path_buf(), None);
     let state = ApiState::new(

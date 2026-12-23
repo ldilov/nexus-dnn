@@ -79,7 +79,7 @@ export interface DeploymentDetailUIProps {
   deploymentId: string;
   displayName: string | null;
   slug: string | null;
-  /** Module name shown left-of-dash in the title. Derived host-side. */
+  /** Source module shown in the deployment title's tooltip. */
   moduleName: string | null;
   /** "live" if the host has any active runtime lease; otherwise "ready". */
   status: StatusKind;
@@ -111,30 +111,6 @@ export interface DeploymentDetailUIProps {
   /** Host preset control rendered in the header actions. Generic node so the
    * presentational shell stays agnostic about preset behavior. */
   presetMenu?: ReactNode;
-}
-
-function renderTitle(moduleName: string | null, name: string) {
-  if (!moduleName) {
-    return <span className={s.titleName}>{name}</span>;
-  }
-  return (
-    <>
-      <span className={s.titleModule} aria-hidden="true">
-        {moduleName}
-      </span>
-      <span className={s.titleSep} aria-hidden="true">
-        —
-      </span>
-      <span className={s.titleName} aria-hidden="true">
-        {name}
-      </span>
-    </>
-  );
-}
-
-function buildTitleAriaLabel(moduleName: string | null, name: string): string {
-  if (!moduleName) return name;
-  return `${moduleName} ${name}`;
 }
 
 function mergeActionState(
@@ -226,7 +202,6 @@ export function DeploymentDetailUI({
   presetMenu,
 }: DeploymentDetailUIProps) {
   const name = displayName ?? "Deployment detail";
-  const titleAriaLabel = buildTitleAriaLabel(moduleName, name);
 
   const tabRefs = useRef<Map<DetailTabId, HTMLButtonElement>>(new Map());
   const setTabRef = useCallback(
@@ -373,8 +348,8 @@ export function DeploymentDetailUI({
       <header className={s.header}>
         <div className={s.headerRow}>
           <div className={s.titleBlock}>
-            <h1 className={s.title} aria-label={titleAriaLabel}>
-              {renderTitle(moduleName, name)}
+            <h1 className={s.title} title={moduleName ? `${name} · ${moduleName}` : name}>
+              {name}
             </h1>
             <div className={s.meta}>
               <div role="status" aria-live="polite">
@@ -389,7 +364,7 @@ export function DeploymentDetailUI({
               </span>
               <span className={s.recipeIdLabel}>
                 recipe{" "}
-                <span className={s.recipeIdValue}>
+                <span className={s.recipeIdValue} title={slug ?? deploymentId}>
                   {slug ?? deploymentId}
                 </span>
               </span>
@@ -495,6 +470,7 @@ export function DeploymentDetailUI({
                 layoutId={extensionLayout.id}
                 deploymentId={deploymentId}
                 rootElementRef={handleElementRef}
+                sizing="document"
               />
             </div>
           ) : (

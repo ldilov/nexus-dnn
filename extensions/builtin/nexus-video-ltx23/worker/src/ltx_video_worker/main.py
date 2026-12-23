@@ -16,6 +16,7 @@ import asyncio
 import gc
 import sys
 import threading
+from contextlib import nullcontext
 from typing import Any, Awaitable, Callable
 
 from . import __version__
@@ -28,7 +29,7 @@ from .rpc import (
     ok_response,
     parse_request,
 )
-from .telemetry import WorkerLogger
+from .telemetry import WorkerLogger, run_log_context
 
 Handler = Callable[
     [dict[str, Any] | list[Any] | None], Awaitable[Any]
@@ -192,24 +193,30 @@ class Worker:
                 )
             return
 
-        try:
-            result = await handler(req.params)
-        except ValueError as exc:
-            self.logger.error("rpc.invalid_params", method=req.method, err=str(exc))
-            if req.id is not None:
-                self._write(
-                    error_response(
-                        req.id, ErrorCodes.INVALID_PARAMS, str(exc)
+        context = (
+            run_log_context(req.params)
+            if req.method in (Methods.RENDER_START, Methods.SEGMENT_RETRY)
+            else nullcontext()
+        )
+        with context:
+            try:
+                result = await handler(req.params)
+            except ValueError as exc:
+                self.logger.error("rpc.invalid_params", method=req.method, err=str(exc))
+                if req.id is not None:
+                    self._write(
+                        error_response(
+                            req.id, ErrorCodes.INVALID_PARAMS, str(exc)
+                        )
                     )
-                )
-            return
-        except Exception as exc:
-            self.logger.error("rpc.internal_error", method=req.method, err=str(exc))
-            if req.id is not None:
-                self._write(
-                    error_response(req.id, ErrorCodes.INTERNAL_ERROR, str(exc))
-                )
-            return
+                return
+            except Exception as exc:
+                self.logger.error("rpc.internal_error", method=req.method, err=str(exc))
+                if req.id is not None:
+                    self._write(
+                        error_response(req.id, ErrorCodes.INTERNAL_ERROR, str(exc))
+                    )
+                return
 
         if req.id is not None:
             self._write(ok_response(req.id, result))

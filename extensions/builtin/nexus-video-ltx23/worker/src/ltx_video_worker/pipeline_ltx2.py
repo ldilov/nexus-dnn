@@ -1863,8 +1863,11 @@ def evict_transformer(stack: _NativeStack) -> None:
     """
     import torch
 
+    from .ltx25_acceleration import restore_accelerators
+
     if stack.transformer is None:
         return
+    restore_accelerators(stack.transformer)
     stack.transformer = None
     gc.collect()
     if torch.cuda.is_available():

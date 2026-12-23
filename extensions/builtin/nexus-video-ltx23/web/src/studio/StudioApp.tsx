@@ -22,6 +22,7 @@ import { useNow } from "./components/useNow";
 import { useRunSignals } from "./components/useRunSignals";
 import { loadFailure, useRunSettingsLoader } from "./components/useRunSettingsLoader";
 import { useStudioRun } from "./components/useStudioRun";
+import { useSavedRerun } from "./components/useSavedRerun";
 import { blockersFor, composePlan, resumeOffer, runEstimate, runtimeWarning } from "./compose_model";
 import {
   type FrameDims,
@@ -36,6 +37,8 @@ import {
 import * as s from "./studio.css";
 
 const CLOCK_TICK_MS = 30_000;
+const SOURCE_UPLOAD_BLOCKER = "Wait for the source image to finish uploading";
+const SAVED_RERUN_PENDING = "Starting a new render from saved settings…";
 
 function sourceImageUrl(artifactId: string | null): string | null {
   if (artifactId === null) return null;
@@ -48,15 +51,42 @@ function cachedSourceDims(artifactId: string | null): FrameDims | null {
 }
 
 /** LTX-2.5 long image-to-video studio: compose on the left, monitor the chained render on the right. */
-export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElement {
+export function StudioApp({ viewSwitch, deploymentId = null, embedded = false, onEditRun }: {
+  viewSwitch?: ReactNode;
+  deploymentId?: string | null;
+  embedded?: boolean;
+  onEditRun?: (runId: string) => void;
+}): ReactElement {
   const [state, setState] = useState<StudioState>(() => loadStudioState());
   const [sourceDims, setSourceDims] = useState<FrameDims | null>(() => cachedSourceDims(state.imageArtifactId));
   const readiness = useProfileReadiness();
-  const studioRun = useStudioRun();
+  const studioRun = useStudioRun(deploymentId);
   const signals = useRunSignals(studioRun.run, studioRun.current?.prompt || "LTX-2.5 render");
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const now = useNow(true, CLOCK_TICK_MS);
   const [sizeError, setSizeError] = useState<string | null>(null);
+  const [sourceUploading, setSourceUploading] = useState(false);
+  const sourceUploadRef = useRef(false);
+  const onSourceUploading = useCallback((pending: boolean) => {
+    sourceUploadRef.current = pending;
+    setSourceUploading(pending);
+  }, []);
+  const focusMonitor = useCallback((scroll: boolean) => {
+    const heading = headingRef.current;
+    if (!heading) return;
+    heading.focus({ preventScroll: true });
+    if (scroll) heading.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, []);
+  const rerunBlocker = studioRun.busy || studioRun.resumingIndex !== null
+    ? "Wait for the current render to finish"
+    : readiness.state === "missing" ? "Install the runtime to rerun"
+      : readiness.state === "installing" ? "Runtime is installing" : null;
+  const savedRerun = useSavedRerun({
+    submit: studioRun.submit,
+    blocked: () => rerunBlocker,
+    onStarted: () => focusMonitor(true),
+    thumbForRun: (id) => studioRun.recent.find((run) => run.id === id)?.thumb ?? null,
+  });
 
   useEffect(() => saveStudioState(state), [state]);
   const patch = useCallback((next: Partial<StudioState>) => setState((prev) => ({ ...prev, ...next })), []);
@@ -67,34 +97,30 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
   const loader = useRunSettingsLoader(studioRun.run, state, sourceDims, applyLoaded);
   const { attach } = studioRun;
   const { request: requestLoad } = loader;
-  const openRun = useCallback(
-    (row: HistoryRow) => {
-      attach(row.id);
-      if (!row.legacy) requestLoad(row.id);
-    },
-    [attach, requestLoad],
-  );
+  const openRun = useCallback((row: HistoryRow) => attach(row.id), [attach]);
   const monitored = studioRun.run;
-  const loadMonitored = monitored && !loadFailure(monitored) ? () => requestLoad(monitored.id) : undefined;
+  const loadMonitored = monitored && !sourceUploading && !loadFailure(monitored)
+    ? () => { if (!sourceUploadRef.current) requestLoad(monitored.id); }
+    : undefined;
 
   const compose = composePlan(state, sourceDims);
   const { frame, spec } = compose;
   const imageUrl = useMemo(() => sourceImageUrl(state.imageArtifactId), [state.imageArtifactId]);
-  const blockers = [...blockersFor(state, readiness.state, studioRun.busy), ...(sizeError ? [sizeError] : [])];
-  const offer = resumeOffer(studioRun.run, studioRun.busy, readiness.state, studioRun.resumingIndex);
+  const blockers = savedRerun.pendingId ? [SAVED_RERUN_PENDING] : [
+    ...blockersFor(state, readiness.state, studioRun.busy),
+    ...(sourceUploading ? [SOURCE_UPLOAD_BLOCKER] : []),
+    ...(sizeError ? [sizeError] : []),
+  ];
+  const savedRunOffer = resumeOffer(studioRun.run, studioRun.busy, readiness.state, studioRun.resumingIndex);
+  const offer = savedRunOffer && (sourceUploading || savedRerun.pendingId !== null)
+    ? { ...savedRunOffer, blocked: sourceUploading ? SOURCE_UPLOAD_BLOCKER : SAVED_RERUN_PENDING }
+    : savedRunOffer;
   const estimate = studioRun.run
     ? runEstimate(studioRun.run, studioRun.current)
     : { segmentMs: compose.segmentMs, finishingMs: compose.finishingMs };
 
-  const focusMonitor = useCallback((scroll: boolean) => {
-    const heading = headingRef.current;
-    if (!heading) return;
-    heading.focus({ preventScroll: true });
-    if (scroll) heading.scrollIntoView({ block: "start", behavior: "smooth" });
-  }, []);
-
   const generate = useCallback(async () => {
-    if (blockers.length > 0 || studioRun.submitting) return;
+    if (savedRerun.isPending() || sourceUploadRef.current || blockers.length > 0 || studioRun.submitting) return;
     const seed = seedForSubmit(state);
     if (seed !== state.seed) patch({ seed });
     const { plan } = compose;
@@ -107,12 +133,12 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
       thumbSource: readCachedPreview(state.imageArtifactId)?.dataUrl ?? null,
     });
     if (ok) focusMonitor(false);
-  }, [blockers.length, compose, focusMonitor, frame, patch, sourceDims, spec, state, studioRun]);
+  }, [blockers.length, compose, focusMonitor, frame, patch, savedRerun, sourceDims, spec, state, studioRun]);
 
   const resume = useCallback(() => {
-    if (!offer || offer.pending || offer.blocked) return;
+    if (savedRerun.isPending() || sourceUploadRef.current || !offer || offer.pending || offer.blocked) return;
     void studioRun.resume(offer.index).then(() => focusMonitor(false));
-  }, [focusMonitor, offer, studioRun]);
+  }, [focusMonitor, offer, savedRerun, studioRun]);
 
   return (
     <div className={s.root}>
@@ -121,12 +147,18 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
         joinMode={state.joinMode}
         contextFrames={state.extendContextFrames}
         viewSwitch={viewSwitch}
+        embedded={embedded}
       />
       <RunStatusStrip run={studioRun.run} estimate={estimate} onView={() => focusMonitor(true)} />
       <div className={s.layout}>
         <div className={s.composeColumn}>
           {loader.notice ? (
-            <LoadNoticeBanner notice={loader.notice} onUndo={loader.undo} onDismiss={loader.dismiss} />
+            <LoadNoticeBanner
+              notice={loader.notice}
+              onUndo={() => { if (!sourceUploadRef.current) loader.undo(); }}
+              onDismiss={loader.dismiss}
+              undoDisabled={sourceUploading}
+            />
           ) : null}
           <SourceImageCard
             artifactId={state.imageArtifactId}
@@ -135,6 +167,7 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
               patch({ imageArtifactId });
             }}
             onDims={setSourceDims}
+            onUploadingChange={onSourceUploading}
           />
           <PromptSection
             prompt={state.prompt}
@@ -144,6 +177,7 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
             onPrompt={(prompt) => patch({ prompt })}
             onOverrides={(overrides) => patch({ overrides })}
             onSubmitShortcut={offer ? resume : () => void generate()}
+            shortcutAction={offer ? offer.finalize ? "Finalize" : "Resume" : "Generate"}
           />
           <FrameSection
             value={state}
@@ -193,6 +227,7 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
           <RunPanel
             studioRun={studioRun}
             plannedSegments={compose.plan.segmentCount}
+            plannedSeconds={compose.plan.actualSeconds}
             joinMode={state.joinMode}
             contextFrames={state.extendContextFrames}
             estimate={estimate}
@@ -201,8 +236,11 @@ export function StudioApp({ viewSwitch }: { viewSwitch?: ReactNode }): ReactElem
             onFocusMonitor={() => focusMonitor(false)}
             onReuseSeed={(seed) => patch({ seed, seedMode: "keep" })}
             onLoadSettings={loadMonitored}
+            savedRerun={savedRerun}
+            rerunBlocker={rerunBlocker}
+            onEditRun={onEditRun}
           />
-          <RecentRuns studioRun={studioRun} onOpen={openRun} />
+          <RecentRuns studioRun={studioRun} onOpen={openRun} savedRerun={savedRerun} rerunBlocker={rerunBlocker} />
         </div>
       </div>
     </div>

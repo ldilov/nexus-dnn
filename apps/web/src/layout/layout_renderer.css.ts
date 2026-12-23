@@ -7,6 +7,11 @@ export const rendererRoot = style({
   overflow: "hidden",
 });
 
+export const documentRoot = style([
+  rendererRoot,
+  { height: "auto", overflow: "visible" },
+]);
+
 export const loadingContainer = style({
   display: "flex",
   flexDirection: "column",

@@ -107,11 +107,13 @@ export function readStep(run: RenderRun): { step: number; total: number } | null
   return typeof step === "number" && typeof total === "number" && total > 0 ? { step, total } : null;
 }
 
-/** Plain-language notice for one worker post-processing fallback code (e.g. `rife:unavailable`). */
+/** Plain-language notice for one worker fallback code (e.g. `rife:unavailable`). */
 export function fallbackNotice(code: string, run: RenderRun): string {
   if (code === "rife:unavailable") return `RIFE unavailable — delivered at ${run.base_fps} fps`;
   if (code === "esrgan:unavailable") return "Real-ESRGAN unavailable — upscaled with Lanczos instead";
   if (code === "lanczos:failed") return "Upscale unavailable — delivered at the native render resolution";
+  if (code === "compile:eager") return "Refinement compilation unavailable — using eager execution";
+  if (code === "attention:native") return "Requested attention unavailable — using Native attention";
   return code.replace(/[:_]/g, " ");
 }
 

@@ -1825,6 +1825,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fs2"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9564fc758e15025b46aa6643b1b77d047d1a56a1aea6e01002ac0c7026876213"
+dependencies = [
+ "libc",
+ "winapi",
+]
+
+[[package]]
 name = "futures"
 version = "0.3.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3911,11 +3921,13 @@ dependencies = [
  "async-trait",
  "axum 0.8.8",
  "chrono",
+ "fs2",
  "futures",
  "http-body-util",
  "nexus-artifact",
  "nexus-backend-runtimes",
  "nexus-extension",
+ "regex",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -3929,6 +3941,7 @@ dependencies = [
  "tokio-util",
  "tower 0.5.3",
  "tracing",
+ "ttf-parser",
  "ulid",
 ]
 
@@ -7008,6 +7021,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "pin-project-lite",
  "tokio",
 ]
@@ -7440,6 +7454,12 @@ dependencies = [
  "syn 2.0.117",
  "termcolor",
 ]
+
+[[package]]
+name = "ttf-parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "tungstenite"

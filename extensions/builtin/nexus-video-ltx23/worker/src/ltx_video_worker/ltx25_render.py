@@ -18,9 +18,13 @@ from . import ltx25_native as native
 from .ltx25_attention import (
     BACKEND_NATIVE,
     BACKEND_SAGE_REFINE,
+    BACKEND_SOL_REFINE,
     apply_refine_attention,
     normalize_backend,
 )
+from .ltx25_acceleration import restore_accelerators
+from .ltx25_compile import apply_refine_compile
+from .ltx25_sol_attention import apply_sol_refine_attention
 from .rpc import ErrorCodes, Notifications
 from .vram import memory_stats, release_cuda_cache
 
@@ -114,6 +118,7 @@ class RenderRecipe:
     extend_context_frames: int = _DEFAULT_EXTEND_CONTEXT_FRAMES
     extend_context_tiling: str = _DEFAULT_CONTEXT_TILING
     attention_backend: str = BACKEND_NATIVE
+    refine_compile: bool = False
 
 
 def _opt_float(advanced: dict[str, Any], key: str, default: float) -> float:
@@ -124,6 +129,15 @@ def _opt_float(advanced: dict[str, Any], key: str, default: float) -> float:
 def _opt_int(advanced: dict[str, Any], key: str) -> int | None:
     raw = advanced.get(key)
     return None if raw is None else int(raw)
+
+
+def _opt_bool(advanced: dict[str, Any], key: str) -> bool:
+    raw = advanced.get(key)
+    if raw is None:
+        return False
+    if not isinstance(raw, bool):
+        raise ValueError(f"{key} must be a boolean")
+    return raw
 
 
 def _stage2_sigmas(advanced: dict[str, Any]) -> tuple[float, ...] | None:
@@ -213,6 +227,7 @@ def resolve_recipe(raw_params: dict[str, Any], advanced: dict[str, Any]) -> Rend
         or _DEFAULT_EXTEND_CONTEXT_FRAMES,
         extend_context_tiling=_context_tiling(advanced),
         attention_backend=normalize_backend(advanced.get("attention_backend")),
+        refine_compile=_opt_bool(advanced, "refine_compile"),
     )
 
 
@@ -310,17 +325,25 @@ def _between_stages_hook(
     keep_stage2: int,
     fallbacks: list[str] | None,
 ) -> Callable[[], None]:
-    """Rebalance, then for `sage_refine` (two-stage only) put sage on the stage-2 transformer."""
+    """Rebalance before attention routing and optional stage-two compilation."""
     rebalance = _stage2_rebalancer(stack, device, logger, keep_stage1, keep_stage2)
     two_stage = bool(recipe.stage1_samp.get("two_stage", True))
-    if recipe.attention_backend != BACKEND_SAGE_REFINE or not two_stage:
+    if not two_stage:
         return rebalance
 
-    def rebalance_then_sage() -> None:
+    def prepare_refinement() -> None:
         rebalance()
-        apply_refine_attention(stack.transformer, logger, fallbacks)
+        if recipe.attention_backend == BACKEND_SAGE_REFINE:
+            apply_refine_attention(stack.transformer, logger, fallbacks)
+        elif recipe.attention_backend == BACKEND_SOL_REFINE:
+            apply_sol_refine_attention(
+                stack.transformer, logger, fallbacks,
+                sigmas=recipe.stage2_sigmas, samp=recipe.stage2_samp,
+            )
+        if getattr(recipe, "refine_compile", False):
+            apply_refine_compile(stack.transformer, logger, fallbacks)
 
-    return rebalance_then_sage
+    return prepare_refinement
 
 
 def _input_image_path(raw_params: dict[str, Any]) -> str | None:
@@ -669,6 +692,7 @@ async def render_segment(
             except Exception:  # noqa: BLE001 — telemetry must never abort a render
                 pass
         finally:
+            restore_accelerators(stack.transformer)
             p2.evict_transformer(stack)
         stack = conditioning = None
 
@@ -694,6 +718,9 @@ async def render_segment(
         await on_progress("written", 1.0)
         return out_mp4
     finally:
+        if stack is not None and getattr(stack, "transformer", None) is not None:
+            restore_accelerators(getattr(stack, "transformer", None))
+            p2.evict_transformer(stack)
         stack = conditioning = grid_latent = frames = None
         _release_cache_quietly(logger)
 
