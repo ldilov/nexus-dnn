@@ -77,6 +77,7 @@ from .ltx2_native_loader import (
 )
 from .planning_validate import validate_plan
 from .rpc import ErrorCodes, Methods, Notifications
+from .video_encode import DELIVERED, EncodeSettings, encode_frames
 from .vram import evict_models, memory_stats
 
 _LAZY_TORCH: Any = None
@@ -2140,69 +2141,16 @@ def _decode_video_latent(
 # IO helpers
 
 
-def _write_frames_as_mp4(frames: Any, path: Path, frame_rate: int) -> None:
-    """Encode frames to H.264 mp4 through ffmpeg, with a bounded wait.
+def _write_frames_as_mp4(
+    frames: Any, path: Path, frame_rate: int, settings: EncodeSettings = DELIVERED
+) -> None:
+    """Encode frames to H.264 mp4 through ffmpeg.
 
-    Two hard-won details, both from a real freeze on this host:
-
-    1. ``-nostdin``. The worker's stdin is the host's JSON-RPC pipe — held open,
-       written by the host, and NEVER read by ffmpeg's parent. Without the flag
-       ffmpeg's own stdin *is* that pipe, and it blocks on it: measured ffmpeg
-       wedged with 0.0 s of CPU delta for 20+ minutes while the same command
-       run from a plain shell finished in 1 s. The output file stops mid-write,
-       so the mp4 has no ``moov`` atom and will not play.
-
-    2. An explicit ``communicate(timeout=)`` instead of ``.run()`s unbounded
-       wait, so a stalled child raises with ffmpeg's stderr instead of hanging
-       the render forever.
+    Two rules from a real freeze: ffmpeg must never inherit the worker's stdin
+    (the host's JSON-RPC pipe), and every wait is bounded. See ``video_encode``.
     """
-    import subprocess
-    import tempfile
-
-    import ffmpeg  # type: ignore
-
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="ltx2-seg-") as tmp:
-        tmp_dir = Path(tmp)
-        for i, frame in enumerate(frames):
-            frame.save(tmp_dir / f"frame_{i:05d}.png")
-
-        # Budget scales with frame count: measured ~10 s for 121 frames at
-        # 1536x896 on this box, so 2 s/frame + 60 s of slack is generous while
-        # still bounding a true hang.
-        n_frames = len(frames) if hasattr(frames, "__len__") else 121
-        timeout = max(120.0, 2.0 * n_frames + 60.0)
-
-        process = (
-            ffmpeg.input(
-                str(tmp_dir / "frame_%05d.png"), framerate=frame_rate
-            )
-            .output(
-                str(path),
-                vcodec="libx264",
-                pix_fmt="yuv420p",
-                movflags="+faststart",
-                loglevel="error",
-            )
-            .global_args("-nostdin")
-            .overwrite_output()
-            .run_async(cmd="ffmpeg", pipe_stderr=True, quiet=True)
-        )
-        try:
-            _out, err = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            _out, err = process.communicate()
-            raise TimeoutError(
-                f"ffmpeg did not finish within {timeout:.0f}s for {n_frames} "
-                f"frames ({frame_rate} fps). stderr: "
-                f"{(err or b'').decode('utf-8', 'replace')[-1500:]}"
-            ) from None
-        if process.returncode:
-            raise RuntimeError(
-                f"ffmpeg exited {process.returncode}: "
-                f"{(err or b'').decode('utf-8', 'replace')[-1500:]}"
-            )
+    encode_frames(frames, path, frame_rate, settings)
 
 
 def _save_last_frame(frames: Any, path: Path) -> None:

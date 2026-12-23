@@ -26,6 +26,7 @@ from .ltx25_acceleration import restore_accelerators
 from .ltx25_compile import apply_refine_compile
 from .ltx25_sol_attention import apply_sol_refine_attention
 from .rpc import ErrorCodes, Notifications
+from .video_encode import INTERMEDIATE
 from .vram import memory_stats, release_cuda_cache
 
 # Profile D (docs/superpowers/specs/2026-09-28-ltx25-long-i2v-studio-design.md).
@@ -712,7 +713,14 @@ async def render_segment(
         if context_video is not None:
             frames = _trim_context(frames, context_frames, geometry["num_frames"])
         out_mp4.parent.mkdir(parents=True, exist_ok=True)
-        await run_stage("encode_failed", p2._write_frames_as_mp4, frames, out_mp4, geometry["frame_rate"])
+        await run_stage(
+            "encode_failed",
+            p2._write_frames_as_mp4,
+            frames,
+            out_mp4,
+            geometry["frame_rate"],
+            INTERMEDIATE,
+        )
         del frames
         gc.collect()
         await on_progress("written", 1.0)

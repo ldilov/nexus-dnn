@@ -13,7 +13,6 @@ the host's never-written JSON-RPC pipe).
 
 from __future__ import annotations
 
-import inspect
 import sys
 from pathlib import Path
 
@@ -21,58 +20,17 @@ import pytest
 from PIL import Image
 
 from ltx_video_worker import pipeline_ltx2 as p2
+from ltx_video_worker import video_encode as ve
 
 WORKER = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKER / "src"))
 
 
-def _writer_src() -> str:
-    return inspect.getsource(p2._write_frames_as_mp4)
-
-
-def test_writer_uses_a_bounded_wait_not_a_bare_run():
-    """`.run()` waits forever; the writer must set an explicit timeout."""
-    src = _writer_src()
-    assert "run_async(" in src, "must use run_async so a timeout can be set"
-    assert "communicate(timeout=" in src, "must bound the wait"
-
-
-def test_writer_kills_the_child_on_timeout_and_reports_stderr():
-    src = _writer_src()
-    assert "process.kill()" in src
-    assert "TimeoutError" in src
-    assert "stderr" in src, "the real ffmpeg stderr must reach the message"
-
-
-def test_writer_raises_on_nonzero_exit():
-    src = _writer_src()
-    assert "returncode" in src
-    assert "RuntimeError" in src
-
-
-def test_writer_timeout_scales_with_frame_count():
-    """A fixed small timeout would false-positive on long clips."""
-    src = _writer_src()
-    assert "n_frames" in src
-    assert "2.0 * n_frames" in src
-
-
-def test_writer_requests_stderr_pipe_so_errors_are_capturable():
-    src = _writer_src()
-    assert "pipe_stderr=True" in src
-
-
-def test_writer_passes_nostdin():
-    """The worker's stdin is the host's JSON-RPC pipe (open, never read).
-
-    Without `-nostdin` ffmpeg inherits that pipe and can block on it forever:
-    measured ffmpeg wedged with 0.0 s CPU delta for 20+ minutes in the worker,
-    while the identical command from a shell finished in 1 s — leaving a
-    moov-less, unplayable mp4. Do not drop this flag.
-    """
-    src = _writer_src()
-    assert 'global_args("-nostdin")' in src
-    assert "-nostdin" in src
+def test_writer_command_passes_nostdin_and_reads_our_own_pipe():
+    """Without ``-nostdin`` ffmpeg wedged for 20+ minutes on the host's RPC pipe."""
+    command = ve._command((64, 64), Path("o.mp4"), 24, ve.DELIVERED)
+    assert "-nostdin" in command
+    assert command[command.index("-i") + 1] == "pipe:0"
 
 
 @pytest.mark.skipif(

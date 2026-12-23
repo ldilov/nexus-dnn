@@ -191,11 +191,11 @@ def test_apply_post_swallows_exceptions_from_helpers(
 def test_apply_post_success_paths_are_recorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fake_interp(src: Path, dst: Path, base: int, target: int, logger: object = None) -> bool:
+    def fake_interp(src: Path, dst: Path, base: int, target: int, logger: object = None, **kw) -> bool:
         shutil.copyfile(src, dst)
         return True
 
-    def fake_up(src: Path, dst: Path, tw: int, th: int, logger: object = None) -> bool:
+    def fake_up(src: Path, dst: Path, tw: int, th: int, logger: object = None, **kw) -> bool:
         shutil.copyfile(src, dst)
         return True
 
@@ -212,7 +212,7 @@ def test_apply_post_success_paths_are_recorded(
 def _rife_like(colors_by_frame: list[str] | None = None):
     """Fake `try_interpolate` behaving like the RIFE binary: n_out = round(2*t/b)."""
 
-    def fake(src: Path, dst: Path, base: int, target: int, logger: object = None) -> bool:
+    def fake(src: Path, dst: Path, base: int, target: int, logger: object = None, **kw) -> bool:
         n_out = max(2, round(2 * target / base))
         subprocess.run(
             [FFMPEG, "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
@@ -274,9 +274,9 @@ def test_stitch_does_not_copy_frames_into_the_sequence(
         raise AssertionError("frames must be linked, not copied")
 
     monkeypatch.setattr(post.shutil, "copyfile", no_copy)
-    segs = [_make_clip(tmp_path / "s.mp4", "red", 6)]
+    segs = [_make_clip(tmp_path / f"{i}.mp4", "red", 6) for i in range(2)]
     out = post.stitch_segments(segs, tmp_path / "o.mp4", fps=FPS, work_dir=tmp_path / "w")
-    assert _count(out) == 6
+    assert _count(out) == 11
 
 
 def test_stitch_stops_between_segments_when_cancelled(tmp_path: Path) -> None:
@@ -386,7 +386,7 @@ def test_larger_delivered_size_runs_esrgan_at_cover_dims_then_crops(
 ) -> None:
     calls: list[tuple[int, int]] = []
 
-    def fake_up(src: Path, dst: Path, tw: int, th: int, logger: object = None) -> bool:
+    def fake_up(src: Path, dst: Path, tw: int, th: int, logger: object = None, **kw) -> bool:
         calls.append((tw, th))
         _make_clip(dst, "red", 4, w=tw, h=th)
         return True
@@ -460,7 +460,7 @@ def test_clamp_delivered_caps_short_side_and_keeps_even() -> None:
 def test_legacy_2160p_target_is_clamped_to_1440(tmp_path: Path, monkeypatch) -> None:
     seen: list[tuple[int, int]] = []
 
-    def fake_up(src: Path, dst: Path, tw: int, th: int, logger: object = None) -> bool:
+    def fake_up(src: Path, dst: Path, tw: int, th: int, logger: object = None, **kw) -> bool:
         seen.append((tw, th))
         return False
 
@@ -505,13 +505,13 @@ def test_pad_that_shrinks_the_frame_never_runs_esrgan(tmp_path: Path, monkeypatc
 
 
 def _record_stages(monkeypatch, esrgan_calls: list[tuple[int, int]], order: list[str]) -> None:
-    def fake_up(src: Path, dst: Path, tw: int, th: int, logger: object = None) -> bool:
+    def fake_up(src: Path, dst: Path, tw: int, th: int, logger: object = None, **kw) -> bool:
         esrgan_calls.append((tw, th))
         order.append("esrgan")
         _make_clip(dst, "red", 4, w=tw, h=th)
         return True
 
-    def fake_rife(src: Path, dst: Path, base: int, target: int, logger: object = None) -> bool:
+    def fake_rife(src: Path, dst: Path, base: int, target: int, logger: object = None, **kw) -> bool:
         order.append(f"rife@{_size(src)[0]}x{_size(src)[1]}")
         shutil.copyfile(src, dst)
         return True
@@ -561,7 +561,7 @@ def test_enlargement_at_the_threshold_still_runs_esrgan(tmp_path: Path, monkeypa
 def test_legacy_low_enlargement_skips_esrgan(tmp_path: Path, monkeypatch) -> None:
     calls: list[tuple[int, int]] = []
     _record_stages(monkeypatch, calls, [])
-    monkeypatch.setattr(post, "_scale_lanczos", lambda s, d, w, h, f: shutil.copyfile(s, d) or True)
+    monkeypatch.setattr(post, "_scale_lanczos", lambda s, d, *_: shutil.copyfile(s, d) or True)
     src = _make_clip(tmp_path / "s.mp4", "red", 2, w=1152, h=896)
     res = post.apply_post(
         src, tmp_path / "o.mp4", base_fps=FPS, output_fps=FPS,

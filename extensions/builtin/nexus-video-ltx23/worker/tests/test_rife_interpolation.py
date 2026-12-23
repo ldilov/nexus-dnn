@@ -249,7 +249,7 @@ def test_try_interpolate_falls_through_to_ffmpeg_without_binary(
 ):
     calls: dict[str, int] = {"n": 0}
 
-    def fake_ffmpeg(src: Path, dst: Path, target_fps: int) -> bool:
+    def fake_ffmpeg(src: Path, dst: Path, target_fps: int, settings: object) -> bool:
         calls["n"] += 1
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(b"\x00")

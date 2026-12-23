@@ -621,7 +621,7 @@ def _patch_render_stack(monkeypatch, order, fail_load=False, refs=None, decode_r
             raise RuntimeError("decode boom")
         return "FRAMES"
 
-    def fake_write(frames, path, fps):
+    def fake_write(frames, path, fps, settings):
         order.append(("write", fps))
         _settle(lambda: refs["grid"]() is None)
         refs["grid_alive_at_write"] = refs["grid"]() is not None
@@ -800,7 +800,7 @@ def _render_extend(monkeypatch, tmp_path, *, decoded=193, context_frames=73, adv
         lambda grid, paths, device, logger, n, tiling: list(range(decoded)),
     )
     monkeypatch.setattr(
-        p2, "_write_frames_as_mp4", lambda frames, path, fps: written.update(frames=list(frames))
+        p2, "_write_frames_as_mp4", lambda frames, *_: written.update(frames=list(frames))
     )
     monkeypatch.setattr(N, "encode_context_clip", lambda *a, **k: _Latent("CTX"), raising=False)
 

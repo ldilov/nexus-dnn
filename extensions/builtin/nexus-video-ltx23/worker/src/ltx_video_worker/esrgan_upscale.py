@@ -7,6 +7,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from .video_encode import DELIVERED, EncodeSettings
+
 # Real-ESRGAN spatial super-resolution via the upstream
 # xinntao/Real-ESRGAN-ncnn-vulkan prebuilt binary (BSD/MIT, models
 
@@ -169,6 +171,7 @@ def try_upscale(
     target_w: int,
     target_h: int,
     logger: object = None,
+    settings: EncodeSettings = DELIVERED,
 ) -> bool:
     """Real-ESRGAN super-resolve `src` then resize to exactly
     (target_w, target_h), preserving the source frame rate. Returns
@@ -243,9 +246,7 @@ def try_upscale(
                 .filter("scale", target_w, target_h, flags="lanczos")
                 .output(
                     str(dst),
-                    vcodec="libx264",
-                    pix_fmt="yuv420p",
-                    movflags="+faststart",
+                    **settings.ffmpeg_kwargs(),
                     loglevel="error",
                 )
                 .overwrite_output()

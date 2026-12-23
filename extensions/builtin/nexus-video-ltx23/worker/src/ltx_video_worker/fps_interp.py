@@ -7,6 +7,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from .video_encode import DELIVERED, EncodeSettings
+
 _RIFE_BIN_ENV = "NEXUS_VIDEO_LTX23_RIFE_BIN"
 _RIFE_AUTOSTAGE_ENV = "NEXUS_VIDEO_LTX23_RIFE_AUTOSTAGE"
 _RIFE_URL_ENV = "NEXUS_VIDEO_LTX23_RIFE_URL"
@@ -35,12 +37,13 @@ def try_interpolate(
     base_fps: int,
     target_fps: int,
     logger: object = None,
+    settings: EncodeSettings = DELIVERED,
 ) -> bool:
     if target_fps <= base_fps:
         return False
-    if _interpolate_via_rife_binary(src, dst, base_fps, target_fps, logger):
+    if _interpolate_via_rife_binary(src, dst, base_fps, target_fps, logger, settings):
         return True
-    return _interpolate_via_ffmpeg(src, dst, target_fps)
+    return _interpolate_via_ffmpeg(src, dst, target_fps, settings)
 
 
 def _platform_rife_url() -> str | None:
@@ -167,6 +170,7 @@ def _interpolate_via_rife_binary(
     base_fps: int,
     target_fps: int,
     logger: object = None,
+    settings: EncodeSettings = DELIVERED,
 ) -> bool:
     resolved = _resolve_rife_binary(logger)
     if resolved is None:
@@ -224,9 +228,7 @@ def _interpolate_via_rife_binary(
                 ffmpeg.input(str(outdir / "%08d.png"), framerate=target_fps)
                 .output(
                     str(dst),
-                    vcodec="libx264",
-                    pix_fmt="yuv420p",
-                    movflags="+faststart",
+                    **settings.ffmpeg_kwargs(),
                     loglevel="error",
                 )
                 .overwrite_output()
@@ -238,7 +240,9 @@ def _interpolate_via_rife_binary(
         return False
 
 
-def _interpolate_via_ffmpeg(src: Path, dst: Path, target_fps: int) -> bool:
+def _interpolate_via_ffmpeg(
+    src: Path, dst: Path, target_fps: int, settings: EncodeSettings = DELIVERED
+) -> bool:
     try:
         import ffmpeg  # type: ignore
 
@@ -255,9 +259,7 @@ def _interpolate_via_ffmpeg(src: Path, dst: Path, target_fps: int) -> bool:
             )
             .output(
                 str(dst),
-                vcodec="libx264",
-                pix_fmt="yuv420p",
-                movflags="+faststart",
+                **settings.ffmpeg_kwargs(),
                 loglevel="error",
             )
             .overwrite_output()
