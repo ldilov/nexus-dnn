@@ -18,6 +18,8 @@ export function scopedUrl(path: string, deploymentId: string | null): string {
   else url.searchParams.delete("deployment_id");
   return `${url.pathname}${url.search}`;
 }
+export type UploadResult = { uploadId: string; assetId: string | null };
+type UploadCompletion = { id: string; asset_id: string | null };
 export function editorApi(deploymentId: string | null) {
   const url = (path: string) => scopedUrl(`${EDITOR_BASE}${path}`, deploymentId);
   async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
@@ -38,6 +40,11 @@ export function editorApi(deploymentId: string | null) {
       );
     }
     return response.json() as Promise<T>;
+  }
+  async function complete(uploadId: string): Promise<UploadResult> {
+    const path = `/uploads/${encodeURIComponent(uploadId)}/complete`;
+    const completion = await request<UploadCompletion>(path, "POST");
+    return { uploadId, assetId: completion.asset_id };
   }
   return {
     url,
@@ -65,11 +72,17 @@ export function editorApi(deploymentId: string | null) {
         ...options,
       }),
     cancel: (id: string) => request<Job>(`/jobs/${encodeURIComponent(id)}/cancel`, "POST"),
+    async abortUpload(id: string): Promise<void> {
+      const response = await fetch(url(`/uploads/${encodeURIComponent(id)}`), {
+        method: "DELETE",
+      });
+      if (!response.ok) throw new Error(`The upload was not removed (${response.status}).`);
+    },
     async upload(
       file: File,
       progress: (percent: number) => void,
       signal?: AbortSignal,
-    ): Promise<void> {
+    ): Promise<UploadResult> {
       type Upload = {
         id: string;
         chunk_bytes: number;
@@ -104,9 +117,9 @@ export function editorApi(deploymentId: string | null) {
       }
       if (upload.status !== "accepting") {
         signal?.throwIfAborted();
-        await request(`/uploads/${encodeURIComponent(upload.id)}/complete`, "POST");
+        const completion = await complete(upload.id);
         progress(100);
-        return;
+        return completion;
       }
       const count = Math.ceil(file.size / upload.chunk_bytes);
       for (let i = 0; i < count; i++) {
@@ -132,7 +145,7 @@ export function editorApi(deploymentId: string | null) {
         }
         progress(((i + 1) / count) * 100);
       }
-      await request(`/uploads/${encodeURIComponent(upload.id)}/complete`, "POST");
+      return complete(upload.id);
     },
   };
 }

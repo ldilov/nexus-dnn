@@ -339,6 +339,7 @@ impl EditorService {
                 origin_run_id: run,
                 error: None,
                 media_url: Self::url(&format!("assets/{id}/media"), scope.as_deref()),
+                narration: None,
             },
             source,
             proxy: None,

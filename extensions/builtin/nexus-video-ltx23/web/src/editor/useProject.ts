@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type EditorApi, EditorError } from "./api";
 import { type History, defaultDocument, historyCommit, historyRedo, historyUndo } from "./model";
-import { type Draft, type Recovery, copyProject, decodeRecovery, encodeRecovery } from "./session";
+import { type RecoveryStore, browserRecoveryStore } from "./recovery_store";
+import { CONFLICT_STATUS, type Draft, type Recovery, copyProject, saveDraft } from "./session";
 import type { EditorDocument, Project } from "./types";
 
 export function useProject(api: EditorApi, scope: string) {
-  const storageKey = `ltx-editor-draft-v1:${scope}`;
+  const store = useRef<RecoveryStore | null>(null);
   const restored = useRef<Recovery | null>(null);
   const initialized = useRef(false);
   if (!initialized.current) {
     initialized.current = true;
+    store.current = browserRecoveryStore(scope);
     try {
-      restored.current = decodeRecovery(localStorage.getItem(storageKey));
+      restored.current = store.current?.load() ?? null;
     } catch {
       restored.current = null;
     }
@@ -24,12 +26,12 @@ export function useProject(api: EditorApi, scope: string) {
   });
   const [project, setProject] = useState<Project | null>(restored.current?.project ?? null);
   const [state, setState] = useState<"unsaved" | "saving" | "saved" | "failed" | "conflict">(
-    initial ? "unsaved" : "saved",
+    restored.current?.dirty ? "unsaved" : "saved",
   );
   const [error, setError] = useState<string | null>(null);
   const current = useRef(history.present);
   current.current = history.present;
-  const saved = useRef<Draft | null>(initial ? null : history.present);
+  const saved = useRef<Draft | null>(restored.current?.dirty ? null : history.present);
   const projectRef = useRef(project);
   projectRef.current = project;
   const pending = useRef<Promise<Project> | null>(null);
@@ -42,13 +44,24 @@ export function useProject(api: EditorApi, scope: string) {
       alive.current = false;
     };
   }, []);
-  useEffect(() => {
+  const remember = useCallback(() => {
+    const draft = current.current;
     try {
-      localStorage.setItem(storageKey, encodeRecovery(project, history.present));
+      store.current?.write({
+        project: projectRef.current,
+        draft,
+        dirty: saved.current !== draft,
+      });
     } catch {
       /* Server saves remain usable when browser storage is full. */
     }
-  }, [storageKey, project, history.present]);
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Each change of these must be written.
+  useEffect(remember, [remember, project, history.present, state]);
+  useEffect(() => {
+    window.addEventListener("pagehide", remember);
+    return () => window.removeEventListener("pagehide", remember);
+  }, [remember]);
   const save = useCallback(
     async function persist(): Promise<Project> {
       if (pending.current) {
@@ -60,9 +73,7 @@ export function useProject(api: EditorApi, scope: string) {
       const generation = epoch.current;
       setState("saving");
       setError(null);
-      const operation = projectRef.current
-        ? api.save(projectRef.current, draft.title, draft.document)
-        : api.create(draft.title, draft.document);
+      const operation = saveDraft(api, projectRef.current, draft);
       pending.current = operation;
       try {
         const result = await operation;
@@ -76,7 +87,7 @@ export function useProject(api: EditorApi, scope: string) {
       } catch (failure) {
         if (generation === epoch.current && alive.current) {
           setState(
-            failure instanceof EditorError && failure.status === 409 ? "conflict" : "failed",
+            failure instanceof EditorError && failure.status === CONFLICT_STATUS ? "conflict" : "failed",
           );
           setError(failure instanceof Error ? failure.message : String(failure));
         }
@@ -88,7 +99,11 @@ export function useProject(api: EditorApi, scope: string) {
     [api],
   );
   useEffect(() => {
-    if (saved.current === history.present || state === "conflict" || state === "failed") return;
+    if (saved.current === history.present) {
+      if (state === "unsaved") setState("saved");
+      return;
+    }
+    if (state === "conflict" || state === "failed") return;
     const timeout = setTimeout(() => {
       void save().catch(() => undefined);
     }, 900);
@@ -124,6 +139,20 @@ export function useProject(api: EditorApi, scope: string) {
     setState("saved");
     setError(null);
   }, []);
+  useEffect(() => {
+    const recovery = restored.current;
+    if (!recovery?.project || recovery.dirty) return;
+    const { id, revision } = recovery.project;
+    const generation = epoch.current;
+    const draft = current.current;
+    void api
+      .project(id)
+      .then((latest) => {
+        const untouched = epoch.current === generation && current.current === draft;
+        if (alive.current && untouched && latest.revision > revision) open(latest);
+      })
+      .catch(() => undefined);
+  }, [api, open]);
   const copy = useCallback(async () => {
     if (pending.current) await pending.current.catch(() => undefined);
     const generation = ++epoch.current;

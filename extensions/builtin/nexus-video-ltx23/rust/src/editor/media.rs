@@ -1,4 +1,4 @@
-use super::{types::*, uploads::hash_file, EditorService, Error, Result};
+use super::{narration, types::*, uploads::hash_file, EditorService, Error, Result};
 use serde_json::Value;
 use std::{collections::VecDeque, path::Path, process::Stdio, time::Duration};
 use tokio::{
@@ -377,6 +377,36 @@ impl EditorService {
         }
         missing
     }
+    async fn assemble_upload(
+        &self,
+        upload_id: &str,
+        scope: Option<&str>,
+        destination: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        let upload = self.upload(upload_id, scope).await?;
+        let chunks = self.0.root.join("uploads").join(upload_id);
+        let partial = destination.with_extension("part");
+        let mut out = tokio::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&partial)
+            .await?;
+        for index in 0..upload.byte_length.div_ceil(super::uploads::CHUNK_BYTES) {
+            if cancel.is_cancelled() {
+                return Err(Error::conflict("Job cancelled"));
+            }
+            let mut chunk = tokio::fs::File::open(chunks.join(format!("{index}.chunk"))).await?;
+            tokio::io::copy(&mut chunk, &mut out).await?;
+        }
+        out.sync_all().await?;
+        drop(out);
+        if tokio::fs::metadata(&partial).await?.len() != upload.byte_length {
+            return Err(Error::invalid("Assembled source length mismatch"));
+        }
+        tokio::fs::rename(partial, destination).await?;
+        Ok(())
+    }
     pub(crate) async fn ingest_asset(
         &self,
         id: &str,
@@ -387,33 +417,15 @@ impl EditorService {
         let mut asset = self.asset(id, scope).await?;
         let source = self.0.root.join(&asset.source);
         if let Some(upload) = upload_id {
-            let u = self.upload(upload, scope).await?;
-            let partial = source.with_extension("part");
-            let mut out = tokio::fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&partial)
-                .await?;
-            for index in 0..u.byte_length.div_ceil(super::uploads::CHUNK_BYTES) {
-                if cancel.is_cancelled() {
-                    return Err(Error::conflict("Job cancelled"));
-                }
-                let mut chunk = tokio::fs::File::open(
-                    self.0
-                        .root
-                        .join("uploads")
-                        .join(upload)
-                        .join(format!("{index}.chunk")),
-                )
-                .await?;
-                tokio::io::copy(&mut chunk, &mut out).await?;
+            if narration::is_bundle(&asset.asset.name) {
+                let bundle = source.with_file_name("bundle.zip");
+                self.assemble_upload(upload, scope, &bundle, cancel).await?;
+                let narration = self.build_narration(&bundle, &source, cancel).await?;
+                asset.asset.name = narration::asset_name(&asset.asset.name);
+                asset.asset.narration = Some(narration);
+            } else {
+                self.assemble_upload(upload, scope, &source, cancel).await?;
             }
-            out.sync_all().await?;
-            drop(out);
-            if tokio::fs::metadata(&partial).await?.len() != u.byte_length {
-                return Err(Error::invalid("Assembled source length mismatch"));
-            }
-            tokio::fs::rename(partial, &source).await?;
         }
         let p = probe(&source, cancel, false).await?;
         asset.asset.kind = p.kind.clone();

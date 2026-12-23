@@ -61,7 +61,8 @@ describe("upload preparation retry", () => {
     );
     const api = editorApi("deployment one");
     const progress = vi.fn();
-    await api.upload(file, progress);
+    const first = await api.upload(file, progress);
+    expect(first).toEqual({ uploadId: "original-upload", assetId: "source" });
     expect(state).toBe("finalizing");
     expect([...saved.values()]).toEqual(["original-upload"]);
     expect(creates).toBe(1);
@@ -75,7 +76,7 @@ describe("upload preparation retry", () => {
     expect(requests.at(-1)?.path).toBe(`${EDITOR_BASE}/uploads/original-upload/complete`);
     expect([...saved.values()]).toEqual(["original-upload"]);
     state = "completed";
-    await api.upload(file, progress);
+    expect(await api.upload(file, progress)).toEqual(first);
     expect(creates).toBe(1);
     expect(chunks).toBe(2);
     expect(completions).toBe(3);

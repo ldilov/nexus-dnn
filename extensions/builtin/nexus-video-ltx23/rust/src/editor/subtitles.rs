@@ -33,6 +33,31 @@ pub(crate) fn mapped_cues(document: &Document) -> Result<Vec<TimedCue>> {
         }
         frame += clip.frame_count;
     }
+    let duration = Rat::new(frame as i128, 1)?.div(fps)?;
+    output.extend(document_cues(document, duration)?);
+    output.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.end.total_cmp(&b.end)));
+    Ok(output)
+}
+/// Timeline captions, cropped to the video because it owns the duration.
+fn document_cues(document: &Document, duration: Rat) -> Result<Vec<TimedCue>> {
+    let mut output = vec![];
+    if document.captions_hidden {
+        return Ok(output);
+    }
+    for cue in &document.captions {
+        let start = cue.start.rat()?;
+        let mut end = cue.end.rat()?;
+        if end.cmp(duration)? == std::cmp::Ordering::Greater {
+            end = duration;
+        }
+        if end.cmp(start)? == std::cmp::Ordering::Greater {
+            output.push(TimedCue {
+                start: start.f(),
+                end: end.f(),
+                text: cue.text.clone(),
+            });
+        }
+    }
     Ok(output)
 }
 fn timestamp(seconds: f64, vtt: bool) -> String {
@@ -119,6 +144,43 @@ pub(crate) fn ass(document: &Document, cues: &[TimedCue]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn combined_document() -> Document {
+        serde_json::from_value(serde_json::json!({
+            "schema_version":1,"canvas":{"width":160,"height":90,"fps":{"n":"24","d":"1"}},
+            "clips":[
+                {"id":"one","asset_id":"a","source_start":{"n":"5","d":"1"},"frame_count":48,"speed":{"n":"1","d":"1"},"fit":"fit"},
+                {"id":"two","asset_id":"a","source_start":{"n":"0","d":"1"},"frame_count":48,"speed":{"n":"1","d":"1"},"fit":"fit",
+                 "captions":[{"id":"c","start":{"n":"1","d":"2"},"end":{"n":"1","d":"1"},"text":"clip"}]}
+            ],
+            "captions":[
+                {"id":"n1","start":{"n":"1","d":"1"},"end":{"n":"3","d":"1"},"text":"across the cut"},
+                {"id":"n2","start":{"n":"7","d":"2"},"end":{"n":"6","d":"1"},"text":"cropped"},
+                {"id":"n3","start":{"n":"6","d":"1"},"end":{"n":"7","d":"1"},"text":"after the video"}
+            ],
+            "caption_style":{"size":12,"color":"#ffffff","outline":true,"background":false,"position":"bottom"}
+        })).unwrap()
+    }
+    #[test]
+    fn document_captions_merge_in_time_order_and_stop_at_the_video_end() {
+        let mut document = combined_document();
+        let cues = mapped_cues(&document).unwrap();
+        let timeline = cues
+            .iter()
+            .map(|cue| (cue.start, cue.end, cue.text.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            timeline,
+            [
+                (1.0, 3.0, "across the cut"),
+                (2.5, 3.0, "clip"),
+                (3.5, 4.0, "cropped"),
+            ]
+        );
+        document.captions_hidden = true;
+        let visible = mapped_cues(&document).unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].text, "clip");
+    }
     #[test]
     fn sidecars_keep_unicode_and_plain_metacharacters() {
         let cues = vec![TimedCue {

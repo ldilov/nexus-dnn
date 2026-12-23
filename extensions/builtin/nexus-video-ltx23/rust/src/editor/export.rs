@@ -615,6 +615,7 @@ fn preview_document(document: &Document, start: u64, count: u64) -> Result<Docum
     let mut doc = document.clone();
     doc.clips.clear();
     doc.audio_clips.clear();
+    doc.captions = preview_captions(document, start, end)?;
     let mut global = 0;
     for clip in &document.clips {
         let a = start.max(global);
@@ -652,9 +653,54 @@ fn preview_document(document: &Document, start: u64, count: u64) -> Result<Docum
     }
     Ok(doc)
 }
+/// Moves timeline captions into a preview window that starts at zero.
+fn preview_captions(document: &Document, start: u64, end: u64) -> Result<Vec<Cue>> {
+    let fps = document.canvas.fps.rat()?;
+    let window_start = Rat::new(start as i128, 1)?.div(fps)?;
+    let window_end = Rat::new(end as i128, 1)?.div(fps)?;
+    let mut captions = vec![];
+    for cue in &document.captions {
+        let mut from = cue.start.rat()?;
+        let mut to = cue.end.rat()?;
+        if from.cmp(window_start)? == std::cmp::Ordering::Less {
+            from = window_start;
+        }
+        if to.cmp(window_end)? == std::cmp::Ordering::Greater {
+            to = window_end;
+        }
+        if to.cmp(from)? == std::cmp::Ordering::Greater {
+            captions.push(Cue {
+                id: cue.id.clone(),
+                start: from.sub(window_start)?.wire(),
+                end: to.sub(window_start)?.wire(),
+                text: cue.text.clone(),
+            });
+        }
+    }
+    Ok(captions)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cropped_preview_rebases_document_captions() {
+        let document: Document = serde_json::from_value(serde_json::json!({
+            "schema_version":1,"canvas":{"width":160,"height":90,"fps":{"n":"24","d":"1"}},
+            "clips":[{"id":"video","asset_id":"asset","source_start":{"n":"0","d":"1"},"frame_count":240,"speed":{"n":"1","d":"1"},"fit":"fit"}],
+            "captions":[
+                {"id":"before","start":{"n":"0","d":"1"},"end":{"n":"1","d":"1"},"text":"before"},
+                {"id":"crossing","start":{"n":"1","d":"1"},"end":{"n":"5","d":"2"},"text":"crossing"},
+                {"id":"tail","start":{"n":"7","d":"2"},"end":{"n":"9","d":"1"},"text":"tail"}
+            ],"caption_style":{"size":12,"color":"#ffffff","outline":true,"background":false,"position":"bottom"}
+        })).unwrap();
+        let preview = preview_document(&document, 48, 48).unwrap();
+        let cues = subtitles::mapped_cues(&preview).unwrap();
+        let timeline = cues
+            .iter()
+            .map(|cue| (cue.start, cue.end, cue.text.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(timeline, [(0.0, 0.5, "crossing"), (1.5, 2.0, "tail")]);
+    }
     #[test]
     fn cropped_preview_intersects_sounds_and_advances_exact_source_time() {
         let doc: Document = serde_json::from_value(serde_json::json!({

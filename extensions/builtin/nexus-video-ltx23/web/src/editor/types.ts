@@ -34,6 +34,8 @@ export type EditorDocument = {
   canvas: { width: number; height: number; fps: Rational };
   clips: Clip[];
   audio_clips?: AudioClip[];
+  captions?: Cue[];
+  captions_hidden?: boolean;
   caption_style: CaptionStyle;
 };
 export type Project = {
@@ -45,6 +47,8 @@ export type Project = {
   created_at: string;
   updated_at: string;
 };
+export type NarrationCue = { start: Rational; end: Rational; text: string };
+export type Narration = { cues: NarrationCue[]; passage_count: number; skipped_count: number };
 export type Asset = {
   id: string;
   name: string;
@@ -61,6 +65,7 @@ export type Asset = {
   origin_run_id: string | null;
   error: string | null;
   media_url: string;
+  narration?: Narration;
 };
 export type Transcript = {
   target: {

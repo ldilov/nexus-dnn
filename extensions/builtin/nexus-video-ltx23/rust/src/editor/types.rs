@@ -2,6 +2,9 @@ use super::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
+pub(crate) const MAX_TIMELINE_SECONDS: i128 = 3600;
+const MAX_CUE_TEXT_BYTES: usize = 8192;
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Rational {
@@ -232,6 +235,11 @@ pub struct Document {
     pub clips: Vec<Clip>,
     #[serde(default)]
     pub audio_clips: Vec<AudioClip>,
+    /// Captions in timeline time; they stay fixed when clips move.
+    #[serde(default)]
+    pub captions: Vec<Cue>,
+    #[serde(default)]
+    pub captions_hidden: bool,
     pub caption_style: CaptionStyle,
 }
 impl Document {
@@ -307,31 +315,7 @@ impl Document {
                 }
                 key_count += keys.len();
             }
-            let mut prior_end = None;
-            let mut cue_ids = HashSet::new();
-            for cue in &clip.captions {
-                check_id(&cue.id)?;
-                let a = cue.start.rat()?;
-                let b = cue.end.rat()?;
-                if a.n < 0
-                    || b.cmp(a)? != std::cmp::Ordering::Greater
-                    || cue.text.trim().is_empty()
-                    || cue.text.len() > 8192
-                    || cue
-                        .text
-                        .chars()
-                        .any(|c| c == '\0' || (c.is_control() && c != '\n' && c != '\t'))
-                    || !cue_ids.insert(&cue.id)
-                {
-                    return Err(Error::invalid("invalid caption cue"));
-                }
-                if let Some(p) = prior_end {
-                    if a.cmp(p)? == std::cmp::Ordering::Less {
-                        return Err(Error::invalid("caption cues overlap or are unordered"));
-                    }
-                }
-                prior_end = Some(b);
-            }
+            check_cues(&clip.captions)?;
             cue_count += clip.captions.len();
         }
         if self.audio_clips.len() > 32 {
@@ -358,6 +342,14 @@ impl Document {
             }
             let _ = clip.source_end(fps)?;
         }
+        check_cues(&self.captions)?;
+        cue_count += self.captions.len();
+        if let Some(last) = self.captions.last() {
+            let limit = Rat::new(MAX_TIMELINE_SECONDS, 1)?;
+            if last.end.rat()?.cmp(limit)? == std::cmp::Ordering::Greater {
+                return Err(Error::invalid("Caption exceeds timeline limits"));
+            }
+        }
         if key_count > 10000
             || cue_count > 10000
             || Rat::new(frames as i128, 1)?.div(fps)?.f() > 3600.0
@@ -369,6 +361,35 @@ impl Document {
     pub fn frames(&self) -> u64 {
         self.clips.iter().map(|c| c.frame_count).sum()
     }
+}
+fn check_cues(cues: &[Cue]) -> Result<()> {
+    let mut prior_end = None;
+    let mut ids = HashSet::new();
+    for cue in cues {
+        check_id(&cue.id)?;
+        let start = cue.start.rat()?;
+        let end = cue.end.rat()?;
+        let has_forbidden_control = cue
+            .text
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t');
+        if start.n < 0
+            || end.cmp(start)? != std::cmp::Ordering::Greater
+            || cue.text.trim().is_empty()
+            || cue.text.len() > MAX_CUE_TEXT_BYTES
+            || has_forbidden_control
+            || !ids.insert(&cue.id)
+        {
+            return Err(Error::invalid("invalid caption cue"));
+        }
+        if let Some(prior) = prior_end {
+            if start.cmp(prior)? == std::cmp::Ordering::Less {
+                return Err(Error::invalid("caption cues overlap or are unordered"));
+            }
+        }
+        prior_end = Some(end);
+    }
+    Ok(())
 }
 pub fn check_id(id: &str) -> Result<()> {
     if id.is_empty()
@@ -420,6 +441,21 @@ pub struct Asset {
     pub origin_run_id: Option<String>,
     pub error: Option<String>,
     pub media_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub narration: Option<Narration>,
+}
+/// Passage timing of an audio asset built from a narration bundle.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Narration {
+    pub cues: Vec<NarrationCue>,
+    pub passage_count: usize,
+    pub skipped_count: usize,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct NarrationCue {
+    pub start: Rational,
+    pub end: Rational,
+    pub text: String,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct JobOutput {
@@ -572,6 +608,46 @@ mod tests {
         doc.validate().unwrap();
         doc.clips.clear();
         doc.validate().unwrap();
+    }
+    fn caption(id: &str, start: i128, end: i128) -> Cue {
+        Cue {
+            id: id.into(),
+            start: Rat::new(start, 1).unwrap().wire(),
+            end: Rat::new(end, 1).unwrap().wire(),
+            text: id.into(),
+        }
+    }
+    #[test]
+    fn document_captions_default_empty_and_are_bounded_ordered_and_counted() {
+        let mut doc = document();
+        assert!(doc.captions.is_empty());
+        assert!(!doc.captions_hidden);
+        doc.captions = vec![caption("a", 0, 2), caption("b", 2, 3600)];
+        doc.validate().unwrap();
+        for invalid in [
+            vec![caption("a", 0, 3601)],
+            vec![caption("a", -1, 1)],
+            vec![caption("a", 2, 2)],
+            vec![caption("a", 0, 2), caption("b", 1, 3)],
+            vec![caption("a", 2, 3), caption("b", 0, 1)],
+            vec![caption("a", 0, 1), caption("a", 1, 2)],
+        ] {
+            doc.captions = invalid;
+            assert!(doc.validate().is_err(), "{:?}", doc.captions);
+        }
+        let many = |count: i128| -> Vec<Cue> {
+            (0..count)
+                .map(|index| Cue {
+                    start: Rat::new(index, 10).unwrap().wire(),
+                    end: Rat::new(index + 1, 10).unwrap().wire(),
+                    ..caption(&format!("cue-{index}"), 0, 1)
+                })
+                .collect()
+        };
+        doc.captions = many(10_000);
+        doc.validate().unwrap();
+        doc.captions = many(10_001);
+        assert!(doc.validate().is_err());
     }
     #[test]
     fn exact_split_mapping_conserves_source_clock() {

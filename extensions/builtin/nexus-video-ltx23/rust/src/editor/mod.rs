@@ -3,6 +3,7 @@ pub mod captions;
 mod export;
 mod jobs;
 mod media;
+mod narration;
 mod store;
 mod subtitles;
 pub mod types;

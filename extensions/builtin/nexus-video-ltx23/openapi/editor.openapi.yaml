@@ -1827,6 +1827,20 @@
               "$ref": "#/components/schemas/EditorAudioClip"
             },
             "description": "Fixed project-frame sounds; mixed and cropped to video duration."
+          },
+          "captions": {
+            "type": "array",
+            "maxItems": 10000,
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EditorCue"
+            },
+            "description": "Captions in timeline seconds; ordered, cropped to the video at export."
+          },
+          "captions_hidden": {
+            "type": "boolean",
+            "default": false,
+            "description": "Keeps document captions without rendering them."
           }
         }
       },
@@ -1943,6 +1957,9 @@
               "audio"
             ],
             "default": "video"
+          },
+          "narration": {
+            "$ref": "#/components/schemas/EditorNarration"
           }
         }
       },
@@ -2158,6 +2175,47 @@
           }
         },
         "additionalProperties": false
+      },
+      "EditorNarration": {
+        "type": "object",
+        "description": "Present on a sound built from a narration bundle (ZIP upload).",
+        "required": [
+          "cues",
+          "passage_count",
+          "skipped_count"
+        ],
+        "properties": {
+          "cues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "start",
+                "end",
+                "text"
+              ],
+              "properties": {
+                "start": {
+                  "$ref": "#/components/schemas/Rational"
+                },
+                "end": {
+                  "$ref": "#/components/schemas/Rational"
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "passage_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "skipped_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
       }
     }
   }

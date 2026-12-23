@@ -71,6 +71,12 @@ export function exportSubtitles(doc: EditorDocument, format: "srt" | "vtt"): str
     }
     offset = add(offset, div(rational(clip.frame_count), doc.canvas.fps));
   }
-  rows.sort((a, b) => compare(a.start, b.start));
+  if (!doc.captions_hidden) {
+    for (const cue of doc.captions ?? []) {
+      const end = min(cue.end, offset);
+      if (compare(end, cue.start) > 0) rows.push({ start: cue.start, end, text: cue.text });
+    }
+  }
+  rows.sort((a, b) => compare(a.start, b.start) || compare(a.end, b.end));
   return `${format === "vtt" ? "WEBVTT\n\n" : ""}${rows.map((row, i) => `${i + 1}\n${formatTime(row.start, format === "vtt")} --> ${formatTime(row.end, format === "vtt")}\n${row.text}\n`).join("\n")}`;
 }

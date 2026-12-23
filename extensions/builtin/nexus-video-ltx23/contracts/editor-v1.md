@@ -11,6 +11,12 @@ type AudioClip = { id:string; asset_id:string; start_frame:number;
 
 Sound clips play at normal speed. Timeline start/count are integer project frames; source time is `source_start + local_frame / fps`. Sound clips use half-open intervals, unique IDs across video/audio and validated source bounds. Up to 32 sound clips may overlap. End positions remain within 60 minutes. Video owns project duration: sounds do not extend it, remain fixed when videos reorder, and are intersected/rebased for preview/export. Reordering or deleting video preserves the sound edits; sounds outside the current video are retained for further editing. Original-video mute and each sound mute affect both playback and export. Snapshots and asset-retention checks include sound references. No SQL schema migration is required.
 
+## Narration and document captions (2026-12-24)
+
+Schema v1 accepts optional `Document.captions: Cue[]` (default `[]`) and `Document.captions_hidden: boolean` (default `false`). These cues use timeline seconds, not source seconds, and stay in place when clips or sounds move. They must be ordered, must not overlap each other, end within 60 minutes and count toward the 10,000-cue limit. They may overlap clip captions: preview, burned video, SRT and VTT show both, ordered by start time. Export crops them at the video end; saved projects keep them. Hidden cues are kept but never rendered.
+
+Completing an upload named `*.zip` runs the ordinary ingest job on a [narration bundle](narration-bundle-v1.md). It produces one audio asset with optional `Asset.narration = { cues: {start:Rational;end:Rational;text:string}[]; passage_count:number; skipped_count:number }`. No SQL schema migration is required.
+
 Frozen 2026-10-15. Root owns contract changes and shared entrypoint wiring. Backend owns `rust/src/editor/` except `captions.rs`; UI owns `web/src/editor/`; ASR owns `rust/src/editor/captions.rs`, `caption-worker/`, and `backends/editor-captions/`. No inference-worker edits. All JSON fields use snake_case. Extension prefix is `/api/v1/extensions/nexus.video.ltx23/editor`.
 
 ## Time and project

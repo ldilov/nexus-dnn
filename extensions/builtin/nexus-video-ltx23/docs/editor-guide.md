@@ -31,6 +31,18 @@ The timeline has one video lane with each clip's original audio attached. **Mute
 
 Sounds play at normal speed and mix with unmuted original video audio in interactive playback, rendered previews and MP4 exports. Video defines the duration: sounds stay at fixed timeline positions when videos reorder; any portion outside the video is silent. Removing video retains the sounds for further editing. Up to 32 sound clips are supported. Save/recovery includes sound placement, cuts and mute state. Switching away from Edit pauses playback.
 
+## Add narration
+
+1. When a finished speech run is offered for video narration, Edit shows **Narration ready: …**. Choose **Import**. The offer stays after a page refresh until the import succeeds or you choose **Dismiss**.
+2. If you have a narration ZIP file, choose it under **Import narration bundle (.zip)** instead.
+3. The narration becomes one sound, placed after earlier narration or at the start. Its captions appear in their own lane. One **Undo** removes the sound and its captions.
+
+If some passages of the run did not finish, the completed ones are imported and Edit tells you how many were skipped. **Add narration with captions** in the library adds a prepared narration again.
+
+Long passages are split into captions of about two lines. The time is shared by text length, so a split inside a passage is an estimate. Edit text and times, delete captions, or clear **Show narration captions** in the **Narration captions** panel: select the narration sound, or open a clip's **Captions** tab. These captions use timeline time and do not follow the sound if you move or trim it.
+
+The video sets the duration. If you see **Narration is … s longer than the video**, add video or trim the narration; the export stops where the video ends.
+
 ## Keyboard editing
 
 Open **Shortcuts** in the toolbar for the command reference. Click the preview, timeline background or ruler, or reach them with Tab, to focus a keyboard surface. Timeline clip buttons also accept editing commands; Space and Enter keep their native clip-selection behavior.
@@ -76,7 +88,7 @@ After an automatic job completes, choose **Review transcript** in **Media jobs**
 
 ## Save and recover
 
-Edits autosave after a short pause; **Save** saves immediately. Check for **Saved · r…** before leaving. A local browser draft is retained for recovery when storage is available; it is separate from the saved server revision.
+Edits autosave after a short pause; **Save** saves immediately. Check for **Saved · r…** before leaving. A local browser draft is retained for recovery when storage is available; it is separate from the saved server revision. After a refresh, the same project opens with its unsaved edits, and server jobs reappear in **Media jobs**. Each browser tab keeps its own draft. The selection, playhead and undo history start fresh. If a refresh interrupts an upload, import the same source again to continue it.
 
 **New** and **Open project…** let you switch projects. If changes remain, choose **Save and open**, **Discard local changes and open**, or **Keep editing**. On a save error, use **Retry save**. A revision conflict preserves the local draft: **Save as copy** retains it as another project, while **Reload server revision** opens the guarded replacement flow.
 

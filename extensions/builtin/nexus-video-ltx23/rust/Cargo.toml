@@ -33,6 +33,7 @@ sha2 = "0.10"
 regex = "1"
 fs2 = "0.4"
 ttf-parser = "0.25"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 nexus-extension = { path = "../../../../crates/nexus-extension" }
 nexus-backend-runtimes = { path = "../../../../crates/nexus-backend-runtimes" }

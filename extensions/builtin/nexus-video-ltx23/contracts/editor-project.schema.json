@@ -89,6 +89,20 @@
             "$ref": "#/$defs/EditorAudioClip"
           },
           "description": "Fixed project-frame sounds; mixed and cropped to video duration."
+        },
+        "captions": {
+          "type": "array",
+          "maxItems": 10000,
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/EditorCue"
+          },
+          "description": "Captions in timeline seconds; ordered, cropped to the video at export."
+        },
+        "captions_hidden": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keeps document captions without rendering them."
         }
       }
     },

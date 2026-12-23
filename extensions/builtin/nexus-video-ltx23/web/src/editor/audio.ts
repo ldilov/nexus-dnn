@@ -2,7 +2,7 @@ import { totalFrames, uid } from "./model";
 import { add, compare, div, floor, mul, rational } from "./time";
 import type { Asset, AudioClip, EditorDocument, Rational } from "./types";
 
-function ensureRoom(doc: EditorDocument) {
+export function ensureRoom(doc: EditorDocument) {
   if ((doc.audio_clips?.length ?? 0) >= 32)
     throw new Error("A project can contain up to 32 sounds.");
 }
@@ -14,7 +14,7 @@ function ensureId(doc: EditorDocument, id: string, replacedId?: string) {
   )
     throw new Error("Each video and sound needs a unique clip ID.");
 }
-function ensureWindow(doc: EditorDocument, clip: AudioClip) {
+export function ensureWindow(doc: EditorDocument, clip: AudioClip) {
   if (
     !Number.isSafeInteger(clip.start_frame) ||
     clip.start_frame < 0 ||
@@ -30,7 +30,7 @@ function ensureWindow(doc: EditorDocument, clip: AudioClip) {
   if (compare(div(rational(clip.start_frame + clip.frame_count), fps), rational(3600)) > 0)
     throw new Error("A sound must end within the 60-minute project limit.");
 }
-function ensureSource(asset: Asset) {
+export function ensureSource(asset: Asset) {
   if (asset.status !== "ready")
     throw new Error("Wait for media preparation before adding or trimming this sound.");
   if (!asset.has_audio) throw new Error("This source has no audio stream.");

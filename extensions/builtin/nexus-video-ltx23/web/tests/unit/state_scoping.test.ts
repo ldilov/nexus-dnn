@@ -79,6 +79,56 @@ describe("drafts per deployment", () => {
   });
 });
 
+describe("moving data saved before scoping", () => {
+  const oldDraft = JSON.stringify({ prompt: "old draft" });
+
+  it("gives it to the first deployment that opens and to no later one", () => {
+    const store = memoryStorage();
+    store.setItem(STORAGE_KEY, oldDraft);
+    expect(loadStudioState(store, "dep-a").prompt).toBe("old draft");
+    expect(loadStudioState(store, "dep-b")).toEqual(DEFAULT_STUDIO_STATE);
+    expect(loadStudioState(store, "dep-a").prompt).toBe("old draft");
+  });
+
+  it("leaves the standalone view its own copy", () => {
+    const store = memoryStorage();
+    store.setItem(STORAGE_KEY, oldDraft);
+    loadStudioState(store, "dep-a");
+    saveStudioState({ ...DEFAULT_STUDIO_STATE, prompt: "deployment edit" }, store, "dep-a");
+    expect(loadStudioState(store).prompt).toBe("old draft");
+  });
+
+  it("does not hand a draft written in the standalone view to a new deployment", () => {
+    const store = memoryStorage();
+    loadStudioState(store);
+    saveStudioState({ ...DEFAULT_STUDIO_STATE, prompt: "standalone" }, store);
+    expect(loadStudioState(store, "dep-new")).toEqual(DEFAULT_STUDIO_STATE);
+  });
+
+  it("does not migrate again for a deployment that already has its own data", () => {
+    const store = memoryStorage();
+    store.setItem(STORAGE_KEY, oldDraft);
+    saveStudioState({ ...DEFAULT_STUDIO_STATE, prompt: "mine" }, store, "dep-a");
+    expect(loadStudioState(store, "dep-a").prompt).toBe("mine");
+    expect(loadStudioState(store, "dep-new")).toEqual(DEFAULT_STUDIO_STATE);
+  });
+
+  it("applies to recent renders too", () => {
+    const store = memoryStorage();
+    saveRecentRuns([recent("old", "2026-12-24T01:00:00Z")], store);
+    expect(loadRecentRuns(store, "dep-a").map((r) => r.id)).toEqual(["old"]);
+    expect(loadRecentRuns(store, "dep-b")).toEqual([]);
+    expect(loadRecentRuns(store).map((r) => r.id)).toEqual(["old"]);
+  });
+
+  it("retries later when the copy could not be stored", () => {
+    const store = memoryStorage(oldDraft.length);
+    store.setItem(STORAGE_KEY, oldDraft);
+    expect(loadStudioState(store, "dep-a").prompt).toBe("old draft");
+    expect(loadStudioState(store, "dep-a").prompt).toBe("old draft");
+  });
+});
+
 describe("active run per deployment", () => {
   it("does not show one deployment's run in another", () => {
     const store = memoryStorage();

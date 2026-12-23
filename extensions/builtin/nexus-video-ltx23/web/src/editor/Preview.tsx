@@ -3,9 +3,10 @@ import { AudioPlayback } from "./AudioPlayback";
 import { Action, Numeric } from "./controls";
 import * as s from "./editor.css";
 import { atFrame, clipEnd, evaluate, sourceAt, totalFrames } from "./model";
+import { captionsAt } from "./narration";
 import { exportSubtitles } from "./subtitles";
 import type { EditorCommand } from "./shortcuts";
-import { compare, floor, frameLabel, mul, number, rational } from "./time";
+import { floor, frameLabel, mul, number, rational } from "./time";
 import type { Asset, EditorDocument } from "./types";
 
 export function Preview({
@@ -55,6 +56,7 @@ export function Preview({
     }
     const captionDoc = {
       ...doc,
+      captions: [],
       clips: [
         {
           ...clip,
@@ -173,12 +175,7 @@ export function Preview({
     left = (stageWidth - width) * (width > stageWidth ? values("x") : 0.5);
     top = (height - videoHeight) * (videoHeight > height ? values("y") : 0.5);
   }
-  const captions =
-    clip && source
-      ? clip.captions.filter(
-          (cue) => compare(source, cue.start) >= 0 && compare(source, cue.end) < 0,
-        )
-      : [];
+  const captions = captionsAt(doc, frame);
   return (
     <div className={s.previewColumn}>
       <section
@@ -251,7 +248,7 @@ export function Preview({
                   : { top: "50%", transform: "translateY(-50%)" }),
             }}
           >
-            {captions.map((cue) => cue.text).join("\n")}
+            {captions.join("\n")}
           </div>
         )}
       </section>

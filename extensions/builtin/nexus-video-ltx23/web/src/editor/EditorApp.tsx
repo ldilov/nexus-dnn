@@ -4,6 +4,8 @@ import { AudioEditor } from "./AudioEditor";
 import { Captions } from "./Captions";
 import { ClipInspector, Finishing } from "./Inspector";
 import { Jobs } from "./Jobs";
+import { NarrationCaptions } from "./NarrationCaptions";
+import { NarrationFile, NarrationReady } from "./NarrationImport";
 import { Preview } from "./Preview";
 import { ShortcutHelp } from "./ShortcutHelp";
 import { Timeline } from "./Timeline";
@@ -12,10 +14,13 @@ import { Action, Field, Icon, Numeric } from "./controls";
 import { addAudioClip, duplicateAudioClip, removeAudioClip, splitAudioClip } from "./audio";
 import * as s from "./editor.css";
 import { addClip, atFrame, duplicateClip, splitClip, totalFrames } from "./model";
+import { narrationOverrunNotice } from "./narration";
 import { openProject } from "./session";
+import { parseBoolean, useSessionState } from "./session_state";
 import { type EditorCommand, commandAvailability, resolveShortcut } from "./shortcuts";
 import { compare, decimal, number, rational, secondsLabel } from "./time";
 import type { Asset, EditorDocument, Project } from "./types";
+import { useMediaImports } from "./useMediaImports";
 import { useProject } from "./useProject";
 
 export type EditorAppProps = {
@@ -27,6 +32,12 @@ export type EditorAppProps = {
   active?: boolean;
 };
 
+/** Commits a field that saves on blur before the page goes away. */
+function commitFocusedField(workspace: HTMLElement | null) {
+  const root = workspace?.getRootNode() as Document | ShadowRoot | undefined;
+  const focused = root?.activeElement;
+  if (focused instanceof HTMLElement && workspace?.contains(focused)) focused.blur();
+}
 export function EditorApp(props: EditorAppProps) {
   return <EditorWorkspace key={props.deploymentId ?? "unassigned"} {...props} />;
 }
@@ -49,12 +60,13 @@ function EditorWorkspace({
   const [selectedId, setSelectedId] = useState<string | null>(doc.clips[0]?.id ?? null);
   const [tab, setTab] = useState<"clip" | "finishing" | "captions">("clip");
   const [error, setError] = useState<string | null>(null);
-  const [upload, setUpload] = useState<{ name: string; percent: number } | null>(null);
-  const uploadController = useRef<AbortController | null>(null);
   const [working, setWorking] = useState(false);
-  const [burnCaptions, setBurnCaptions] = useState(true);
+  const [burnCaptions, setBurnCaptions] = useSessionState(
+    `ltx-editor-burn-captions:${scope}`,
+    true,
+    parseBoolean,
+  );
   const [runId, setRunId] = useState("");
-  const [pendingAsset, setPendingAsset] = useState<string | null>(null);
   const [openRequest, setOpenRequest] = useState<string | null>(null);
   const workspace = useRef<HTMLDivElement>(null);
   const openSequence = useRef(0);
@@ -109,17 +121,6 @@ function EditorWorkspace({
     )
       setSelectedId(doc.clips[0]?.id ?? doc.audio_clips?.[0]?.id ?? null);
   }, [doc.clips, doc.audio_clips, selectedId]);
-  useEffect(() => {
-    const dirty = editor.state !== "saved";
-    const guard = (event: BeforeUnloadEvent) => {
-      if (dirty) {
-        event.preventDefault();
-        event.returnValue = "";
-      }
-    };
-    window.addEventListener("beforeunload", guard);
-    return () => window.removeEventListener("beforeunload", guard);
-  }, [editor.state]);
   const add = useCallback(
     (asset: Asset) => {
       const next = addClip(doc, asset);
@@ -130,6 +131,35 @@ function EditorWorkspace({
     },
     [doc, edit, seek, count],
   );
+  const imports = useMediaImports({
+    api,
+    scope,
+    active,
+    document: doc,
+    sources,
+    maxSourceBytes: capabilities.data?.limits.max_source_bytes,
+    refresh: () => Promise.all([assets.mutate(), jobs.mutate()]),
+    addVideo: add,
+    applyNarration: (next) => {
+      edit(() => next);
+      setSelectedId(next.audio_clips?.at(-1)?.id ?? null);
+      setPlaying(false);
+    },
+    fail,
+  });
+  const { upload } = imports;
+  useEffect(() => {
+    const hasUnfinishedWork = editor.state !== "saved" || upload !== null;
+    const guard = (event: BeforeUnloadEvent) => {
+      commitFocusedField(workspace.current);
+      if (hasUnfinishedWork) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, [editor.state, upload]);
   const importRun = useCallback(
     async (id: string) => {
       setWorking(true);
@@ -137,7 +167,7 @@ function EditorWorkspace({
       try {
         const asset = await api.importRun(id);
         await assets.mutate();
-        setPendingAsset(asset.id);
+        imports.placeWhenReady(asset.id);
         setRetryImport(null);
       } catch (failure) {
         fail(failure);
@@ -146,7 +176,7 @@ function EditorWorkspace({
         setWorking(false);
       }
     },
-    [api, assets.mutate, fail],
+    [api, assets.mutate, fail, imports.placeWhenReady],
   );
   function addSound(asset: Asset) {
     try {
@@ -163,40 +193,6 @@ function EditorWorkspace({
     consumedImport.current = importRunId;
     void importRun(importRunId).finally(() => onImportedRun?.());
   }, [importRunId, importRun, onImportedRun]);
-  useEffect(() => {
-    if (!pendingAsset) return;
-    const asset = sources.find((value) => value.id === pendingAsset);
-    if (asset?.status === "ready") {
-      setPendingAsset(null);
-      add(asset);
-    } else if (asset?.status === "failed") {
-      setPendingAsset(null);
-      fail(new Error(asset.error ?? "Generated source preparation failed."));
-    }
-  }, [pendingAsset, sources, add, fail]);
-  async function uploadFiles(files: FileList) {
-    const controller = new AbortController();
-    uploadController.current = controller;
-    try {
-      for (const file of Array.from(files)) {
-        if (capabilities.data && file.size > capabilities.data.limits.max_source_bytes)
-          throw new Error("This source exceeds the server's upload limit.");
-        setUpload({ name: file.name, percent: 0 });
-        await api.upload(
-          file,
-          (percent) => setUpload({ name: file.name, percent }),
-          controller.signal,
-        );
-        await assets.mutate();
-        await jobs.mutate();
-      }
-    } catch (failure) {
-      if (!controller.signal.aborted) fail(failure);
-    } finally {
-      setUpload(null);
-      uploadController.current = null;
-    }
-  }
   async function open(id: string, saveFirst = false) {
     const request = ++openSequence.current;
     try {
@@ -363,6 +359,10 @@ function EditorWorkspace({
       .reduce((sum, clip) => sum + clip.frame_count, 0);
     seek(start + Math.max(0, Math.min(selected.frame_count - 1, next)));
   };
+  const overrun = narrationOverrunNotice(doc, sources);
+  const canImport = !upload && !!capabilities.data?.media.ready;
+  const showsNarrationCaptions =
+    !!doc.captions?.length && (!selected || !!selectedSound || tab === "captions");
   const apiError = assets.error ?? projects.error ?? jobs.error ?? capabilities.error;
   return (
     <div
@@ -580,6 +580,26 @@ function EditorWorkspace({
           </div>
         </div>
       )}
+      {imports.handoff && (
+        <NarrationReady
+          handoff={imports.handoff}
+          preparing={imports.isPreparingNarration}
+          disabled={!canImport || openRequest !== null}
+          onImport={imports.importHandoff}
+          onDismiss={imports.dismissHandoff}
+        />
+      )}
+      {imports.message && (
+        <output className={s.notice}>
+          <div className={s.row}>
+            <span>{imports.message}</span>
+            <Action title="Dismiss message" icon="close" onClick={imports.dismissMessage} />
+          </div>
+        </output>
+      )}
+      {overrun && (
+        <output className={s.notice}>{overrun}. The export stops where the video ends.</output>
+      )}
       <main className={s.layout}>
         <aside className={`${s.card} ${s.stack}`} aria-label="Source library">
           <div>
@@ -592,13 +612,20 @@ function EditorWorkspace({
               type="file"
               accept="video/mp4,video/quicktime,video/webm,audio/mpeg,audio/wav,audio/mp4,audio/flac,audio/ogg,.mp4,.mov,.webm,.mp3,.wav,.m4a,.flac,.ogg"
               multiple
-              disabled={!!upload || !capabilities.data?.media.ready}
+              disabled={!canImport}
               onChange={(event) => {
-                if (event.target.files?.length) void uploadFiles(event.target.files);
+                if (event.target.files?.length) void imports.uploadFiles(event.target.files);
                 event.target.value = "";
               }}
             />
           </Field>
+          <NarrationFile disabled={!canImport} onFile={imports.importNarrationFile} />
+          {imports.interrupted && (
+            <output className={s.small}>
+              The upload of {imports.interrupted} was interrupted. Import the same source again to
+              continue it.
+            </output>
+          )}
           {upload && (
             <div className={s.stack}>
               <span className={s.small}>
@@ -610,7 +637,7 @@ function EditorWorkspace({
                 value={upload.percent}
                 max={100}
               />
-              <Action onClick={() => uploadController.current?.abort()}>Pause upload</Action>
+              <Action onClick={() => imports.pauseUpload()}>Pause upload</Action>
             </div>
           )}
           <p className={s.small}>
@@ -662,6 +689,15 @@ function EditorWorkspace({
                   }}
                 >
                   Add to timeline
+                </Action>
+              )}
+              {asset.narration && (
+                <Action
+                  icon="subtitles"
+                  disabled={asset.status !== "ready" || (doc.audio_clips?.length ?? 0) >= 32}
+                  onClick={() => imports.addNarration(asset)}
+                >
+                  Add narration with captions
                 </Action>
               )}
               {asset.has_audio && (
@@ -810,6 +846,9 @@ function EditorWorkspace({
                 />
               )}
             </div>
+          )}
+          {showsNarrationCaptions && (
+            <NarrationCaptions document={doc} edit={edit} seek={seek} fail={fail} />
           )}
         </aside>
         <Timeline

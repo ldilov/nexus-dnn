@@ -1,10 +1,13 @@
+import { type EditorApi, EditorError } from "./api";
 import type { EditorDocument, Project } from "./types";
+
+export const CONFLICT_STATUS = 409;
 
 export type Draft = { title: string; document: EditorDocument };
 export type DraftSnapshot = { epoch: number; draft: Draft };
-export type Recovery = { project: Project | null; draft: Draft };
-export const encodeRecovery = (project: Project | null, draft: Draft): string =>
-  JSON.stringify({ project, draft });
+export type Recovery = { project: Project | null; draft: Draft; dirty: boolean };
+export const encodeRecovery = (project: Project | null, draft: Draft, dirty = true): string =>
+  JSON.stringify({ project, draft, dirty });
 export function decodeRecovery(text: string | null): Recovery | null {
   if (!text) return null;
   try {
@@ -16,9 +19,52 @@ export function decodeRecovery(text: string | null): Recovery | null {
       !record.draft.document.canvas
     )
       return null;
-    return record;
+    return {
+      project: record.project ?? null,
+      draft: record.draft,
+      dirty: record.dirty !== false,
+    };
   } catch {
     return null;
+  }
+}
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, entry: unknown) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return entry;
+    const sorted = Object.entries(entry).sort(([a], [b]) => a.localeCompare(b));
+    return Object.fromEntries(sorted);
+  });
+}
+function withDefaults(document: EditorDocument): EditorDocument {
+  return {
+    ...document,
+    clips: document.clips.map((clip) => ({ ...clip, muted: clip.muted ?? false })),
+    audio_clips: document.audio_clips ?? [],
+    captions: document.captions ?? [],
+    captions_hidden: document.captions_hidden ?? false,
+  };
+}
+export function hasSameContent(a: Draft, b: Draft): boolean {
+  if (a.title !== b.title) return false;
+  return canonicalJson(withDefaults(a.document)) === canonicalJson(withDefaults(b.document));
+}
+/**
+ * Saves a draft. A conflict whose server copy already equals the draft is a
+ * save that finished without its reply arriving, for example on a refresh.
+ */
+export async function saveDraft(
+  api: Pick<EditorApi, "create" | "save" | "project">,
+  project: Project | null,
+  draft: Draft,
+): Promise<Project> {
+  if (!project) return api.create(draft.title, draft.document);
+  try {
+    return await api.save(project, draft.title, draft.document);
+  } catch (failure) {
+    if (!(failure instanceof EditorError) || failure.status !== CONFLICT_STATUS) throw failure;
+    const latest = await api.project(project.id).catch(() => null);
+    if (latest && hasSameContent(draft, latest)) return latest;
+    throw failure;
   }
 }
 export async function copyProject(

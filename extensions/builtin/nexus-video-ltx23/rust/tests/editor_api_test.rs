@@ -1269,3 +1269,257 @@ async fn sound_from_late_video_audio_preserves_offset_and_trimmed_silence() {
     assert!(window_power(&samples, 0.4, 0.7, 880.0) > 0.05);
     assert!(window_power(&samples, 1.5, 1.8, 880.0) < 0.002);
 }
+
+fn narration_zip(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    use std::io::Write;
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (name, bytes) in entries {
+        writer.start_file(*name, options).unwrap();
+        writer.write_all(bytes).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+async fn tone(path: &std::path::Path, frequency: u32, seconds: &str) -> Vec<u8> {
+    let filter = format!("sine=frequency={frequency}:sample_rate=24000:duration={seconds}");
+    fixture(path, &["-f", "lavfi", "-i", &filter]).await;
+    tokio::fs::read(path).await.unwrap()
+}
+async fn ffmpeg_missing() -> bool {
+    tokio::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .await
+        .is_err()
+}
+#[tokio::test]
+async fn narration_bundle_becomes_one_ordered_track_with_decoded_cue_times() {
+    if ffmpeg_missing().await {
+        eprintln!("SKIP narration proof: ffmpeg missing");
+        return;
+    }
+    let (app, dir) = app().await;
+    let first = tone(&dir.path().join("first.wav"), 440, "0.5").await;
+    let third = tone(&dir.path().join("third.flac"), 880, "0.75").await;
+    let manifest = json!({"run_id":"r","partial":true,"entries":[
+        {"global_index":3,"status":"completed","text":"Third.","filename":"third.flac","duration_ms":9000},
+        {"global_index":1,"status":"completed","text":"First.","filename":"first.wav","duration_ms":10},
+        {"global_index":2,"status":"failed","text":"Second.","filename":"second.wav","duration_ms":null}
+    ]});
+    let bundle = narration_zip(&[
+        ("audio/third.flac", third),
+        ("audio/first.wav", first),
+        ("../../escape.txt", b"never written".to_vec()),
+        ("manifest.json", manifest.to_string().into_bytes()),
+    ]);
+    let complete = upload_bytes(&app, "Scene one.zip", bundle).await;
+    let job = wait_job(&app, complete["job_id"].as_str().unwrap()).await;
+    assert_eq!(job["status"], "completed", "{job}");
+    let id = complete["asset_id"].as_str().unwrap();
+    let (_, asset) = call(&app, "GET", &format!("/editor/assets/{id}"), Value::Null).await;
+    assert_eq!(asset["name"], "Scene one");
+    assert_eq!(asset["kind"], "audio");
+    assert_eq!(asset["duration"], json!({"n":"3","d":"2"}));
+    assert_eq!(
+        asset["narration"],
+        json!({"passage_count":2,"skipped_count":1,"cues":[
+            {"start":{"n":"0","d":"1"},"end":{"n":"1","d":"2"},"text":"First."},
+            {"start":{"n":"3","d":"4"},"end":{"n":"3","d":"2"},"text":"Third."}
+        ]})
+    );
+    let asset_dir = dir.path().join(format!("editor/assets/{id}"));
+    let samples = audio_samples(&asset_dir.join("source")).await;
+    assert_eq!(samples.len(), 72_000);
+    assert!(window_power(&samples, 0.05, 0.45, 440.0) > 0.08);
+    assert!(samples[24_000..36_000].iter().all(|sample| *sample == 0.0));
+    assert!(window_power(&samples, 0.8, 1.45, 880.0) > 0.08);
+    let mut stored = std::fs::read_dir(&asset_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect::<Vec<_>>();
+    stored.sort();
+    assert_eq!(stored, ["proxy.m4a", "source"]);
+    assert!(!dir.path().join("escape.txt").exists());
+    assert!(!dir.path().join("editor/escape.txt").exists());
+}
+#[tokio::test]
+async fn unusable_narration_bundles_fail_clearly_and_leave_no_media() {
+    let (app, dir) = app().await;
+    let listed = |status: &str, filename: &str| {
+        json!({"entries":[{"global_index":1,"status":status,"text":"x","filename":filename}]})
+            .to_string()
+            .into_bytes()
+    };
+    let zeros = vec![0; 8 * 1024 * 1024];
+    for (bundle, expected) in [
+        (
+            narration_zip(&[("audio/a.wav", vec![1])]),
+            "no manifest.json",
+        ),
+        (
+            narration_zip(&[("manifest.json", b"{".to_vec())]),
+            "not valid",
+        ),
+        (
+            narration_zip(&[("manifest.json", listed("failed", "a.wav"))]),
+            "no completed passages",
+        ),
+        (
+            narration_zip(&[("manifest.json", listed("completed", "../a.wav"))]),
+            "unsafe file name",
+        ),
+        (
+            narration_zip(&[
+                ("manifest.json", listed("completed", "a.wav")),
+                ("audio/a.wav", zeros),
+            ]),
+            "safe limit",
+        ),
+        (
+            narration_zip(&[
+                ("manifest.json", listed("completed", "a.wav")),
+                ("audio/a.wav", b"not audio".to_vec()),
+            ]),
+            "passage 1 could not be decoded",
+        ),
+    ] {
+        if expected.contains("decoded") && ffmpeg_missing().await {
+            continue;
+        }
+        let complete = upload_bytes(&app, "bad.zip", bundle).await;
+        let job = wait_job(&app, complete["job_id"].as_str().unwrap()).await;
+        assert_eq!(job["status"], "failed", "{job}");
+        let error = job["error"].as_str().unwrap();
+        assert!(error.contains(expected), "{expected}: {error}");
+        let asset_id = complete["asset_id"].as_str().unwrap();
+        assert!(!dir
+            .path()
+            .join(format!("editor/assets/{asset_id}"))
+            .exists());
+        let upload_id = complete["id"].as_str().unwrap();
+        let aborted = call(
+            &app,
+            "DELETE",
+            &format!("/editor/uploads/{upload_id}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(aborted.0, StatusCode::NO_CONTENT);
+    }
+}
+async fn output_text(app: &Router, job_id: &str, output: &str) -> String {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/editor/jobs/{job_id}/outputs/{output}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+async fn brightest_pixel_per_frame(path: &std::path::Path, frame_bytes: usize) -> Vec<u8> {
+    let decoded = tokio::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(path)
+        .args(["-an", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"])
+        .output()
+        .await
+        .unwrap();
+    assert!(decoded.status.success());
+    decoded
+        .stdout
+        .chunks_exact(frame_bytes)
+        .map(|frame| *frame.iter().max().unwrap())
+        .collect()
+}
+#[tokio::test]
+async fn document_captions_burn_in_and_reach_sidecars_within_the_video() {
+    if ffmpeg_missing().await {
+        eprintln!("SKIP document caption proof: ffmpeg missing");
+        return;
+    }
+    let (app, dir) = app().await;
+    let video = dir.path().join("black.mp4");
+    fixture(
+        &video,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=160x90:r=24:d=2",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+    )
+    .await;
+    let bytes = tokio::fs::read(&video).await.unwrap();
+    let complete = upload_bytes(&app, "black.mp4", bytes).await;
+    let job = wait_job(&app, complete["job_id"].as_str().unwrap()).await;
+    assert_eq!(job["status"], "completed", "{job}");
+    let mut doc = document();
+    doc["canvas"]["width"] = json!(160);
+    doc["canvas"]["height"] = json!(90);
+    doc["caption_style"]["size"] = json!(16);
+    doc["clips"] = json!([{"id":"video","asset_id":complete["asset_id"],"source_start":{"n":"0","d":"1"},"frame_count":48,"speed":{"n":"1","d":"1"},"fit":"fit"}]);
+    doc["captions"] = json!([
+        {"id":"a","start":{"n":"1","d":"2"},"end":{"n":"1","d":"1"},"text":"NARRATED"},
+        {"id":"b","start":{"n":"3","d":"2"},"end":{"n":"9","d":"1"},"text":"LONGER"}
+    ]);
+    for hidden in [false, true] {
+        doc["captions_hidden"] = json!(hidden);
+        let (status, project) = call(
+            &app,
+            "POST",
+            "/editor/projects",
+            json!({"title":"Narrated","deployment_id":null,"document":doc}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{project}");
+        assert_eq!(project["document"]["captions"], doc["captions"]);
+        let (_, queued) = call(
+            &app,
+            "POST",
+            &format!("/editor/projects/{}/jobs", project["id"].as_str().unwrap()),
+            json!({"revision":1,"kind":"export","idempotency_key":"narrated","burn_captions":true}),
+        )
+        .await;
+        let job_id = queued["id"].as_str().unwrap();
+        let job = wait_job(&app, job_id).await;
+        assert_eq!(job["status"], "completed", "{job}");
+        let output = dir.path().join(format!("editor/jobs/{job_id}/output.mp4"));
+        let brightness = brightest_pixel_per_frame(&output, 160 * 90).await;
+        assert_eq!(brightness.len(), 48);
+        for (frame, brightest) in brightness.iter().enumerate() {
+            let captioned = !hidden && ((12..24).contains(&frame) || frame >= 36);
+            assert_eq!(*brightest > 150, captioned, "frame {frame}: {brightest}");
+        }
+        let srt = output_text(&app, job_id, "srt").await;
+        let vtt = output_text(&app, job_id, "vtt").await;
+        assert_eq!(
+            srt.contains("00:00:01,500 --> 00:00:02,000\nLONGER"),
+            !hidden
+        );
+        assert_eq!(
+            vtt.contains("00:00:00.500 --> 00:00:01.000\nNARRATED"),
+            !hidden
+        );
+    }
+}
+#[tokio::test]
+async fn projects_saved_before_document_captions_still_load() {
+    let (service, pool, _dir) = service().await;
+    let payload = json!({"id":"old","title":"Old","deployment_id":null,"revision":4,"document":document(),"created_at":"then","updated_at":"then"});
+    sqlx::query("INSERT INTO ext_nexus_video_ltx23__editor_projects(id,scope,revision,payload,updated_at) VALUES('old',NULL,4,?,'then')")
+        .bind(payload.to_string()).execute(&pool).await.unwrap();
+    let app = router(service);
+    let (status, project) = call(&app, "GET", "/editor/projects/old", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{project}");
+    assert_eq!(project["document"]["schema_version"], 1);
+    assert_eq!(project["document"]["captions"], json!([]));
+    assert_eq!(project["document"]["captions_hidden"], false);
+}

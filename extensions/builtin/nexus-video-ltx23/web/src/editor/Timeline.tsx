@@ -7,6 +7,8 @@ import type { EditorCommand } from "./shortcuts";
 import { div, floor, frameLabel, max, mul, sub } from "./time";
 import type { Asset, EditorDocument } from "./types";
 
+const HIDDEN_LANE_OPACITY = 0.4;
+
 export function Timeline({
   document: doc,
   assets,
@@ -230,6 +232,33 @@ export function Timeline({
                 }),
               )}
             </div>
+            {!!doc.captions?.length && (
+              <div
+                className={s.captionLane}
+                aria-label="Narration caption lane"
+                style={{ opacity: doc.captions_hidden ? HIDDEN_LANE_OPACITY : 1 }}
+              >
+                {doc.captions
+                  .map((cue) => ({ cue, start: floor(mul(cue.start, doc.canvas.fps)) }))
+                  .filter(({ start }) => start < count)
+                  .map(({ cue, start }) => {
+                    const left = toPixel(start);
+                    const stop = toPixel(floor(mul(cue.end, doc.canvas.fps)));
+                    return (
+                      <button
+                        type="button"
+                        key={cue.id}
+                        className={s.cueBlock}
+                        style={{ left, width: Math.max(8, stop - left) }}
+                        title={cue.text}
+                        onClick={() => seek(start)}
+                      >
+                        {cue.text}
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
             {doc.audio_clips?.map((sound, index) => {
               const start = Math.min(sound.start_frame, Math.max(0, count - 1));
               const left = toPixel(start);
