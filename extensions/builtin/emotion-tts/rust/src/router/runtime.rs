@@ -363,6 +363,7 @@ async fn stop_impl(state: &RuntimeState) -> Result<Value> {
         if state.queue.cancel(id).await {
             cancelled.push(id.as_str().to_string());
         }
+        end_waiting_run(state, id).await;
     }
     for id in &snapshot.pending {
         if state.queue.cancel(id).await {

@@ -18,6 +18,7 @@ vi.mock("../../src/views/recipe/recipe.ui", () => ({
   ),
 }));
 
+import { SAVE_RETRY_MS } from "../../src/views/recipe/hooks/use_recipe_draft";
 import { RecipeView } from "../../src/views/recipe/recipe.view";
 
 vi.setConfig({ testTimeout: 15_000 });
@@ -306,6 +307,20 @@ describe("recipe drafts", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitForSave({ script: "Precious" });
     await waitFor(() => expect(storage.getItem(DRAFT_KEY)).toBeNull());
+  });
+
+  it("does not keep retrying a failed save after the page is left", async () => {
+    isSaveBroken = true;
+    const page = openPage();
+    await type("Left behind");
+    const timers = vi.spyOn(window, "setTimeout");
+    const before = rejectedSaves;
+    page.unmount();
+    await waitFor(() => expect(rejectedSaves).toBe(before + 1));
+    await act(async () => undefined);
+    const delays = timers.mock.calls.map(([, delay]) => delay);
+    timers.mockRestore();
+    expect(delays).not.toContain(SAVE_RETRY_MS);
   });
 
   it("does not overwrite a newer save from another tab until the user decides", async () => {

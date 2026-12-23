@@ -275,8 +275,13 @@ export async function fetchAuditLog(
   return (await resp.json()) as AuditLogResponse;
 }
 
+const OPERATION_ID_BYTES = 13;
+
 export function newOperationId(): string {
-  return crypto.randomUUID().replace(/-/g, "").slice(0, 26).toUpperCase();
+  // Not randomUUID: browsers hide it on plain HTTP addresses.
+  const bytes = crypto.getRandomValues(new Uint8Array(OPERATION_ID_BYTES));
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
+  return hex.join("").toUpperCase();
 }
 
 export interface ChainValidationError {

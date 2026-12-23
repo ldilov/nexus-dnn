@@ -114,8 +114,10 @@ impl LeaseProviderPool {
     pub async fn warm_counts(&self) -> (usize, usize) {
         let mut warming = 0;
         let mut warm = 0;
-        for provider in &self.all {
-            let Some(current) = provider.current_or_busy().await else {
+        let lookups = self.all.iter().map(|provider| provider.current_or_busy());
+        let workers = futures::future::join_all(lookups).await;
+        for (provider, current) in self.all.iter().zip(workers) {
+            let Some(current) = current else {
                 warming += 1;
                 continue;
             };

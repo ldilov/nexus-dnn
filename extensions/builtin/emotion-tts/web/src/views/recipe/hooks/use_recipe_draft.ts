@@ -81,6 +81,7 @@ export function useRecipeDraft(
   }
   const progress = progressRef.current;
   const statusRef = useRef<SaveStatus>("saved");
+  const isMountedRef = useRef(true);
   const applyRef = useRef(applySnapshot);
   applyRef.current = applySnapshot;
 
@@ -116,7 +117,9 @@ export function useRecipeDraft(
       report("saved");
     } catch {
       report("failed");
-      progress.timer = window.setTimeout(() => void save(), SAVE_RETRY_MS);
+      if (isMountedRef.current) {
+        progress.timer = window.setTimeout(() => void save(), SAVE_RETRY_MS);
+      }
       return;
     } finally {
       progress.saving = false;
@@ -219,6 +222,7 @@ export function useRecipeDraft(
         patchRecipe(deploymentId, payload, true).catch(() => undefined);
       }
     };
+    isMountedRef.current = true;
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("online", onOnline);
     window.addEventListener("pagehide", onPageHide);
@@ -226,6 +230,7 @@ export function useRecipeDraft(
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("pagehide", onPageHide);
+      isMountedRef.current = false;
       void save();
     };
   }, [deploymentId, progress, refreshIfClean, save]);
