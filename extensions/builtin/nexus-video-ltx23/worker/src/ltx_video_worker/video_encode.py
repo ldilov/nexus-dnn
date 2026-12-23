@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import tempfile
 import threading
@@ -18,6 +19,8 @@ _TIMEOUT_PER_FRAME_S = 2.0
 _TIMEOUT_SLACK_S = 60.0
 _FEEDER_JOIN_S = 10.0
 _STDERR_TAIL_CHARS = 1500
+_FFMPEG_TIMEOUT_S = 3600.0
+_FFPROBE_TIMEOUT_S = 60.0
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,40 @@ class EncodeSettings:
 
 INTERMEDIATE = EncodeSettings(crf=10, preset="fast")
 DELIVERED = EncodeSettings(crf=14, preset="medium")
+
+
+def _run_bounded(command: list[str], timeout: float, stdout: Any) -> None:
+    """Run a child off the worker's stdin; kill it and raise when it overruns."""
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=stdout)
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise TimeoutError(f"{command[0]} did not finish within {timeout:.0f}s") from None
+    if process.returncode:
+        raise RuntimeError(f"{command[0]} exited {process.returncode}")
+
+
+def run_ffmpeg(stream: Any, timeout: float = _FFMPEG_TIMEOUT_S) -> None:
+    """Run an ffmpeg-python output stream with a bounded wait."""
+    program, *arguments = stream.compile()
+    _run_bounded([program, "-nostdin", "-y", *arguments], timeout, subprocess.DEVNULL)
+
+
+def probe_video(path: Path) -> dict[str, Any] | None:
+    """The first video stream's ffprobe entry, or None when there is none."""
+    command = [
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-show_streams", "-of", "json", str(path),
+    ]
+    with tempfile.TemporaryFile() as stdout:
+        _run_bounded(command, _FFPROBE_TIMEOUT_S, stdout)
+        stdout.seek(0)
+        streams = json.loads(stdout.read()).get("streams", [])
+    if not streams:
+        return None
+    return streams[0]
 
 
 class _FrameFeeder(threading.Thread):

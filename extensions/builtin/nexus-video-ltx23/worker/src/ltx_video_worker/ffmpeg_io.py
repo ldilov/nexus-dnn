@@ -26,7 +26,10 @@ def write_placeholder_mp4(
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         import ffmpeg
-        (
+
+        from .video_encode import run_ffmpeg
+
+        run_ffmpeg(
             ffmpeg.input(
                 f"color=c=black:s={width}x{height}:r=24:d={duration_s}",
                 f="lavfi",
@@ -39,9 +42,6 @@ def write_placeholder_mp4(
                 tune="zerolatency",
                 loglevel="error",
             )
-            .overwrite_output()
-            .global_args("-nostdin")
-            .run()
         )
     except Exception:
         # Fallback: write a sentinel file. Real MP4 generation requires
@@ -79,17 +79,17 @@ def stitch_segments(segment_paths: list[Path], out_path: Path) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         import ffmpeg
+
+        from .video_encode import run_ffmpeg
+
         # concat demuxer
         concat_list = out_path.with_suffix(".concat.txt")
         concat_list.write_text(
             "\n".join(f"file '{p.resolve()}'" for p in segment_paths)
         )
-        (
+        run_ffmpeg(
             ffmpeg.input(str(concat_list), format="concat", safe=0)
             .output(str(out_path), c="copy", loglevel="error")
-            .overwrite_output()
-            .global_args("-nostdin")
-            .run()
         )
         with contextlib.suppress(Exception):
             concat_list.unlink()
@@ -103,12 +103,12 @@ def trim_to_duration(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         import ffmpeg
-        (
+
+        from .video_encode import run_ffmpeg
+
+        run_ffmpeg(
             ffmpeg.input(str(in_path), ss=0, t=duration_s)
             .output(str(out_path), c="copy", loglevel="error")
-            .overwrite_output()
-            .global_args("-nostdin")
-            .run()
         )
     except Exception:
         if in_path.exists():

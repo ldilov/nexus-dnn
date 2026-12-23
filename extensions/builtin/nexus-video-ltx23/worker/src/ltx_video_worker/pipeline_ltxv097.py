@@ -52,6 +52,7 @@ from .io_safety import ensure_dict, sanitize_run_id, sanitize_workdir
 from .planning_validate import validate_plan
 from .rpc import ErrorCodes, Methods, Notifications
 from .seam import apply_seam, seam_params
+from .video_encode import DELIVERED, encode_frames
 from .vram import evict_models, memory_stats
 
 # Lazy torch handle, populated on first pipeline load (mirrors the
@@ -1924,30 +1925,9 @@ def _cover_crop(img: Any, width: int, height: int) -> Any:
 
 
 def _write_frames_as_mp4(frames: Any, path: Path, base_fps: int) -> None:
-    import tempfile
-
-    import ffmpeg  # type: ignore
-
+    """Encode PIL frames as H.264 MP4 at delivered quality."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="ltxv097-seg-") as tmp:
-        tmp_dir = Path(tmp)
-        for i, frame in enumerate(frames):
-            frame.save(tmp_dir / f"frame_{i:05d}.png")
-        (
-            ffmpeg.input(
-                str(tmp_dir / "frame_%05d.png"), framerate=base_fps
-            )
-            .output(
-                str(path),
-                vcodec="libx264",
-                pix_fmt="yuv420p",
-                movflags="+faststart",
-                loglevel="error",
-            )
-            .overwrite_output()
-            .global_args("-nostdin")
-            .run()
-        )
+    encode_frames(frames, path, base_fps, DELIVERED)
 
 
 def _save_last_frame(frames: Any, path: Path) -> None:

@@ -7,8 +7,9 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from .video_encode import DELIVERED, EncodeSettings
+from .video_encode import DELIVERED, EncodeSettings, probe_video, run_ffmpeg
 
+_MINTERPOLATE_TIMEOUT_S = 7200.0
 _RIFE_BIN_ENV = "NEXUS_VIDEO_LTX23_RIFE_BIN"
 _RIFE_AUTOSTAGE_ENV = "NEXUS_VIDEO_LTX23_RIFE_AUTOSTAGE"
 _RIFE_URL_ENV = "NEXUS_VIDEO_LTX23_RIFE_URL"
@@ -179,23 +180,15 @@ def _interpolate_via_rife_binary(
     try:
         import ffmpeg  # type: ignore
 
-        probe = ffmpeg.probe(str(src))
-        has_video = any(
-            s.get("codec_type") == "video" for s in probe.get("streams", [])
-        )
-        if not has_video:
+        if probe_video(src) is None:
             return False
         with tempfile.TemporaryDirectory() as td:
             indir = Path(td) / "in"
             outdir = Path(td) / "out"
             indir.mkdir()
             outdir.mkdir()
-            (
-                ffmpeg.input(str(src))
-                .output(str(indir / "%08d.png"), loglevel="error")
-                .overwrite_output()
-                .global_args("-nostdin")
-                .run()
+            run_ffmpeg(
+                ffmpeg.input(str(src)).output(str(indir / "%08d.png"), loglevel="error")
             )
             n_in = len(list(indir.glob("*.png")))
             if n_in < 2:
@@ -224,16 +217,13 @@ def _interpolate_via_rife_binary(
             if len(list(outdir.glob("*.png"))) < 2:
                 return False
             dst.parent.mkdir(parents=True, exist_ok=True)
-            (
+            run_ffmpeg(
                 ffmpeg.input(str(outdir / "%08d.png"), framerate=target_fps)
                 .output(
                     str(dst),
                     **settings.ffmpeg_kwargs(),
                     loglevel="error",
                 )
-                .overwrite_output()
-                .global_args("-nostdin")
-                .run()
             )
         return dst.is_file()
     except Exception:  # noqa: BLE001
@@ -247,7 +237,7 @@ def _interpolate_via_ffmpeg(
         import ffmpeg  # type: ignore
 
         dst.parent.mkdir(parents=True, exist_ok=True)
-        (
+        run_ffmpeg(
             ffmpeg.input(str(src))
             .filter(
                 "minterpolate",
@@ -261,10 +251,8 @@ def _interpolate_via_ffmpeg(
                 str(dst),
                 **settings.ffmpeg_kwargs(),
                 loglevel="error",
-            )
-            .overwrite_output()
-            .global_args("-nostdin")
-            .run()
+            ),
+            timeout=_MINTERPOLATE_TIMEOUT_S,
         )
         return dst.is_file()
     except Exception:  # noqa: BLE001

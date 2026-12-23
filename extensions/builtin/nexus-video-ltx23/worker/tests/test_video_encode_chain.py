@@ -17,6 +17,7 @@ from PIL import Image
 from ltx_video_worker import esrgan_upscale as eu
 from ltx_video_worker import fps_interp as fi
 from ltx_video_worker import ltx25_post as post
+from ltx_video_worker import pipeline_diffusers, pipeline_ltxv097
 from ltx_video_worker import pipeline_ltx2 as p2
 from ltx_video_worker import video_encode as ve
 
@@ -306,3 +307,103 @@ def test_a_bad_frame_raises_instead_of_writing_a_short_clip(tmp_path: Path) -> N
 def test_timeout_scales_with_the_frame_count() -> None:
     assert ve._timeout_for(10) == 120.0
     assert ve._timeout_for(1000) == 2060.0
+
+
+OLD_WRITERS = [pipeline_diffusers._write_frames_as_mp4, pipeline_ltxv097._write_frames_as_mp4]
+
+
+@pytest.mark.parametrize("write", OLD_WRITERS)
+def test_older_profiles_write_delivered_quality(tmp_path: Path, write) -> None:
+    out = tmp_path / "segment" / "raw.mp4"
+    write(_frames(), out, base_fps=FPS)
+    assert _crf(out) == ve.DELIVERED.crf
+    _assert_shape(out, COUNT, (WIDTH, HEIGHT), FPS)
+
+
+@pytest.mark.parametrize("write", OLD_WRITERS)
+def test_older_profiles_report_a_stalled_ffmpeg(tmp_path: Path, monkeypatch, write) -> None:
+    _use_fake_ffmpeg(monkeypatch, "import time; time.sleep(20)")
+    monkeypatch.setattr(ve, "_timeout_for", lambda count: 1.0)
+    with pytest.raises(TimeoutError):
+        write(_frames(), tmp_path / "o.mp4", base_fps=FPS)
+
+
+STALL_S = 20
+SHORT_WAIT_S = 0.5
+
+
+def _stall(monkeypatch: pytest.MonkeyPatch, program: str, output_suffix: str) -> list:
+    """Replace matching child processes with a sleeper whose bounded waits are cut short."""
+    real_popen = subprocess.Popen
+    stalled: list = []
+
+    def popen(command, *args, **kwargs):
+        matches = Path(command[0]).stem == program and str(command[-1]).endswith(output_suffix)
+        if not matches:
+            return real_popen(command, *args, **kwargs)
+        sleeper = [sys.executable, "-c", f"import time; time.sleep({STALL_S})"]
+        process = real_popen(sleeper, *args, **kwargs)
+        real_wait = process.wait
+
+        def wait(timeout=None):
+            if timeout is not None:
+                timeout = min(timeout, SHORT_WAIT_S)
+            return real_wait(timeout)
+
+        process.wait = wait
+        stalled.append((process, kwargs.get("stdin")))
+        return process
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    return stalled
+
+
+def _run_rife(src: Path, dst: Path) -> bool:
+    return fi._interpolate_via_rife_binary(src, dst, FPS, FPS * 2)
+
+
+def _run_minterpolate(src: Path, dst: Path) -> bool:
+    return fi._interpolate_via_ffmpeg(src, dst, FPS * 2)
+
+
+def _run_esrgan(src: Path, dst: Path) -> bool:
+    return eu.try_upscale(src, dst, 256, 192)
+
+
+@pytest.mark.parametrize(
+    "stage, program, output_suffix",
+    [
+        (_run_rife, "ffprobe", ".mp4"),
+        (_run_rife, "ffmpeg", ".png"),
+        (_run_rife, "ffmpeg", ".mp4"),
+        (_run_minterpolate, "ffmpeg", ".mp4"),
+        (_run_esrgan, "ffprobe", ".mp4"),
+        (_run_esrgan, "ffmpeg", ".png"),
+        (_run_esrgan, "ffmpeg", ".mp4"),
+    ],
+)
+def test_a_stalled_child_is_killed_and_the_stage_reports_failure(
+    tmp_path: Path, monkeypatch, stage, program: str, output_suffix: str
+) -> None:
+    raw = _raw(tmp_path / "raw.mp4")
+    _fake_binary(monkeypatch, tmp_path)
+    stalled = _stall(monkeypatch, program, output_suffix)
+    started = time.monotonic()
+    assert stage(raw, tmp_path / "out.mp4") is False
+    assert time.monotonic() - started < STALL_S / 2
+    assert len(stalled) == 1
+    process, stdin = stalled[0]
+    assert process.returncode not in (None, 0)
+    assert stdin is subprocess.DEVNULL
+
+
+def test_a_stalled_rife_encode_falls_back_and_the_render_still_delivers(
+    tmp_path: Path, monkeypatch
+) -> None:
+    raw = _raw(tmp_path / "raw.mp4")
+    _fake_binary(monkeypatch, tmp_path)
+    stalled = _stall(monkeypatch, "ffmpeg", "rife.mp4")
+    result = post.apply_post(raw, tmp_path / "final.mp4", base_fps=FPS, output_fps=FPS * 2)
+    assert len(stalled) == 2
+    assert result.fallbacks == ("rife:unavailable",)
+    _assert_shape(result.path, COUNT, (WIDTH, HEIGHT), FPS)

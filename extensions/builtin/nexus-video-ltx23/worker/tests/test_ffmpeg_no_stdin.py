@@ -12,7 +12,7 @@ from ltx_video_worker import ffmpeg_io
 from ltx_video_worker import fps_interp as fi
 
 PKG = Path(fi.__file__).parent
-_PROBE = {"streams": [{"codec_type": "video", "r_frame_rate": "24/1"}]}
+_VIDEO_STREAM = {"codec_type": "video", "r_frame_rate": "24/1"}
 _VALUE_FLAGS = ("-i", "-m", "-n", "-s", "-t", "-f")
 
 
@@ -78,11 +78,10 @@ def _external_calls(rec: _Recorder):
 
 @pytest.fixture
 def rec(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
-    import ffmpeg
-
     r = _Recorder()
     monkeypatch.setattr(subprocess, "Popen", r.factory())
-    monkeypatch.setattr(ffmpeg, "probe", lambda *a, **k: _PROBE)
+    for module in (eu, fi):
+        monkeypatch.setattr(module, "probe_video", lambda path: _VIDEO_STREAM)
     return r
 
 
@@ -135,22 +134,18 @@ def test_ffmpeg_io_helpers_have_nostdin(rec: _Recorder, tmp_path: Path):
 
 
 def _chains_ending_in_run(src: str):
-    for m in re.finditer(r"\.(run|run_async)\(", src):
+    for m in re.finditer(r"(?<!subprocess)\.(run|run_async)\(", src):
         start = src.rfind("ffmpeg.input(", 0, m.start())
         if start != -1:
             yield src[start : m.end()], src.count("\n", 0, m.start()) + 1
 
 
-def test_every_ffmpeg_python_run_chain_passes_nostdin():
+def test_ffmpeg_python_chains_only_run_through_the_bounded_runner():
     offenders: list[str] = []
-    seen = 0
     for path in sorted(PKG.rglob("*.py")):
-        for chain, line in _chains_ending_in_run(path.read_text(encoding="utf-8")):
-            seen += 1
-            if '"-nostdin"' not in chain:
-                offenders.append(f"{path.name}:{line}")
-    assert seen >= 10
-    assert not offenders, f"ffmpeg-python chains missing -nostdin: {offenders}"
+        for _chain, line in _chains_ending_in_run(path.read_text(encoding="utf-8")):
+            offenders.append(f"{path.name}:{line}")
+    assert not offenders, f"use run_ffmpeg instead of .run(): {offenders}"
 
 
 def test_every_external_subprocess_call_sets_stdin():

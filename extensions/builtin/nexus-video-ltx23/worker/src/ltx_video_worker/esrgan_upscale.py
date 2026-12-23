@@ -7,7 +7,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from .video_encode import DELIVERED, EncodeSettings
+from .video_encode import DELIVERED, EncodeSettings, probe_video, run_ffmpeg
 
 # Real-ESRGAN spatial super-resolution via the upstream
 # xinntao/Real-ESRGAN-ncnn-vulkan prebuilt binary (BSD/MIT, models
@@ -187,11 +187,7 @@ def try_upscale(
     try:
         import ffmpeg  # type: ignore
 
-        probe = ffmpeg.probe(str(src))
-        vstream = next(
-            (s for s in probe.get("streams", []) if s.get("codec_type") == "video"),
-            None,
-        )
+        vstream = probe_video(src)
         if vstream is None:
             return False
         num, den = (vstream.get("r_frame_rate") or "0/1").split("/")
@@ -204,12 +200,8 @@ def try_upscale(
             outdir = Path(td) / "out"
             indir.mkdir()
             outdir.mkdir()
-            (
-                ffmpeg.input(str(src))
-                .output(str(indir / "%08d.png"), loglevel="error")
-                .overwrite_output()
-                .global_args("-nostdin")
-                .run()
+            run_ffmpeg(
+                ffmpeg.input(str(src)).output(str(indir / "%08d.png"), loglevel="error")
             )
             if not any(indir.glob("*.png")):
                 return False
@@ -241,7 +233,7 @@ def try_upscale(
             if not any(outdir.glob("*.png")):
                 return False
             dst.parent.mkdir(parents=True, exist_ok=True)
-            (
+            run_ffmpeg(
                 ffmpeg.input(str(outdir / "%08d.png"), framerate=src_fps)
                 .filter("scale", target_w, target_h, flags="lanczos")
                 .output(
@@ -249,9 +241,6 @@ def try_upscale(
                     **settings.ffmpeg_kwargs(),
                     loglevel="error",
                 )
-                .overwrite_output()
-                .global_args("-nostdin")
-                .run()
             )
         return dst.is_file()
     except Exception:  # noqa: BLE001
