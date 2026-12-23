@@ -115,7 +115,11 @@ impl LeaseProviderPool {
         let mut warming = 0;
         let mut warm = 0;
         for provider in &self.all {
-            if let Some(client) = provider.current().await {
+            let Some(current) = provider.current_or_busy().await else {
+                warming += 1;
+                continue;
+            };
+            if let Some(client) = current {
                 match client.lease().state() {
                     crate::host_contract::LeaseState::Ready if provider.is_priming() => {
                         warming += 1;

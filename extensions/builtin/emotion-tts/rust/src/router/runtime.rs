@@ -67,9 +67,12 @@ async fn health_impl(state: &RuntimeState) -> Result<Value> {
     let workers_active = state.queue.current_max_in_flight();
     let (workers_warming, workers_warm) = state.pool.warm_counts().await;
     let gpu = state.provider.gpu_status().await;
-    let Some(client) = state.provider.current().await else {
+    let current = state.provider.current_or_busy().await;
+    let is_loading = current.is_none() || state.provider.is_priming();
+    let Some(client) = current.flatten() else {
+        let badge = if is_loading { "starting" } else { "stopped" };
         return Ok(json!({
-            "badge": "stopped",
+            "badge": badge,
             "modelLoaded": false,
             "uptimeSeconds": 0,
             "vramUsedMb": 0,
@@ -84,7 +87,7 @@ async fn health_impl(state: &RuntimeState) -> Result<Value> {
     };
     // The badge is derived from the lease state, which lives in the host and
     // survives a browser reload. The worker HEALTH rpc is best-effort: while
-    let badge = if state.provider.is_priming() {
+    let badge = if is_loading {
         "starting"
     } else {
         lease_state_to_badge(client.lease().state())
@@ -335,6 +338,19 @@ async fn stop(State(state): State<RuntimeState>) -> Response {
     }
 }
 
+/// A waiting run never reaches the dispatcher, so nothing else would end its row.
+async fn end_waiting_run(state: &RuntimeState, id: &crate::domain::RunId) {
+    let now = chrono::Utc::now().timestamp();
+    let ended = state
+        .repos
+        .runs
+        .update_status_guarded(id, "cancelled", Some(now), &["queued"])
+        .await;
+    if let Err(err) = ended {
+        tracing::warn!(run_id = %id.as_str(), error = %err, "could not end waiting run");
+    }
+}
+
 async fn stop_impl(state: &RuntimeState) -> Result<Value> {
     let snapshot = state.queue.snapshot().await;
     let mut cancelled: Vec<String> = Vec::new();
@@ -352,6 +368,7 @@ async fn stop_impl(state: &RuntimeState) -> Result<Value> {
         if state.queue.cancel(id).await {
             cancelled.push(id.as_str().to_string());
         }
+        end_waiting_run(state, id).await;
     }
 
     // Bump the start generation BEFORE releasing so any in-flight background

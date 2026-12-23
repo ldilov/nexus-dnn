@@ -686,3 +686,52 @@ async fn runtime_is_not_ready_until_the_first_synthesis_is_done() {
     assert!(warm);
     assert_eq!(badge(&router).await, "ready");
 }
+
+struct BlockedSpawnFactory {
+    proceed: Arc<tokio::sync::Semaphore>,
+}
+
+#[async_trait]
+impl LeaseFactory for BlockedSpawnFactory {
+    async fn acquire(&self) -> DomainResult<SharedLease> {
+        let _proceed = self.proceed.acquire().await.unwrap();
+        Ok(Arc::new(ReadyLease {
+            id: RuntimeLeaseId::new(),
+        }))
+    }
+}
+
+#[tokio::test]
+async fn health_answers_while_a_worker_is_still_being_started() {
+    let proceed = Arc::new(tokio::sync::Semaphore::new(0));
+    let factory = Arc::new(BlockedSpawnFactory {
+        proceed: proceed.clone(),
+    });
+    let provider = Arc::new(LeaseProvider::new(factory.clone()));
+    let pool = Arc::new(LeaseProviderPool::with_ceiling(
+        factory,
+        provider.clone(),
+        1,
+    ));
+    let router = build_router_with_families(
+        Repos::from_pool(fresh_pool().await),
+        Arc::new(RuntimeQueue::new()),
+        "0.0.0-test",
+        Some(provider),
+        Some(pool),
+        None,
+        Arc::new(RunChannelRegistry::new()),
+        Arc::new(FamilyRegistry::new(Vec::new())),
+        default_reconciler(),
+    );
+    post_start(&router, json!({})).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let answer = tokio::time::timeout(Duration::from_secs(3), badge(&router)).await;
+
+    assert_eq!(
+        answer.expect("health must not wait for the spawn"),
+        "starting"
+    );
+    proceed.add_permits(1);
+}

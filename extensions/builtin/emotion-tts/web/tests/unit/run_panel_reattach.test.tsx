@@ -30,6 +30,7 @@ const server = vi.hoisted(() => ({
   created: 0,
   cancelled: [] as string[],
   isDown: false,
+  answer: Promise.resolve(),
   createError: null as Error | null,
   cancelError: null as Error | null,
 }));
@@ -64,6 +65,7 @@ vi.mock("../../src/services/runs_client", async () => {
       Promise.all(bodies.map((body) => create(id, body))),
     listRuns: async () => {
       requireUp();
+      await server.answer;
       const listed = [...server.runs].map(([runId, run]) => ({ runId, ...(run as FakeRun) }));
       return { runs: listed };
     },
@@ -165,6 +167,7 @@ beforeEach(() => {
     created: 0,
     cancelled: [],
     isDown: false,
+    answer: Promise.resolve(),
     createError: null,
     cancelError: null,
   });
@@ -288,6 +291,27 @@ describe("RunPanel after a page reload", () => {
 });
 
 describe("RunPanel duplicate protection", () => {
+  it("does not cancel another tab's run because of an old cancel", async () => {
+    openPage();
+    const button = await screen.findByRole("button", { name: /^▶?Generate$/ });
+    let answer = (): void => {};
+    server.answer = new Promise((resolve) => {
+      answer = resolve;
+    });
+    await act(async () => button.click());
+    await clickCancel();
+    await act(async () => answer());
+    await waitFor(() => expect(isGenerateEnabled()).toBe(true));
+    expect(server.created).toBe(0);
+
+    runs.set("run-other", liveRun("running"));
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() => expect(streams.has("run-other")).toBe(true));
+    expect(server.cancelled).toEqual([]);
+  });
+
   it("attaches instead of starting a second run when another tab already started one", async () => {
     openPage();
     await waitFor(() => expect(isGenerateEnabled()).toBe(true));

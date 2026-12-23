@@ -167,12 +167,13 @@ export class RunTracker {
     if (this.disposed) {
       return;
     }
+    const isCancelled = this.takeCancelRequest();
     if (liveIds.length > 0) {
       this.callbacks.onAlreadyRunning();
       await this.attachExisting(liveIds, loadRunRecord(this.deploymentId));
       return;
     }
-    if (this.cancelRequested) {
+    if (isCancelled) {
       this.update({ phase: "idle" });
       return;
     }
@@ -225,6 +226,13 @@ export class RunTracker {
     }
   }
 
+  /** A cancel pressed while starting applies once, and only to runs started here. */
+  private takeCancelRequest(): boolean {
+    const isRequested = this.cancelRequested;
+    this.cancelRequested = false;
+    return isRequested;
+  }
+
   private async create(plan: RunPlan): Promise<void> {
     try {
       const created = await this.createAll(plan);
@@ -242,6 +250,7 @@ export class RunTracker {
       if (this.attached.size > 0) {
         this.update({ error });
       } else {
+        this.cancelRequested = false;
         this.update({ phase: "error", error });
       }
     }
@@ -262,6 +271,7 @@ export class RunTracker {
       const liveIds = await this.findLiveRuns();
       if (liveIds.length > 0 && !this.disposed) {
         await this.attachExisting(liveIds, null);
+        this.cancelIfRequested();
       }
     } catch {
       return;
@@ -287,7 +297,11 @@ export class RunTracker {
       this.attached.set(entry.runId, newAttachment());
       this.openStream(entry.runId);
     }
-    if (this.cancelRequested) {
+    this.cancelIfRequested();
+  }
+
+  private cancelIfRequested(): void {
+    if (this.takeCancelRequest()) {
       void this.cancel();
     }
   }
@@ -340,10 +354,6 @@ export class RunTracker {
     saveRunRecord(this.deploymentId, toRecord(session));
     for (const runId of this.attached.keys()) {
       this.openStream(runId);
-    }
-    if (this.cancelRequested) {
-      this.cancelRequested = false;
-      void this.cancel();
     }
   }
 
@@ -521,6 +531,7 @@ export class RunTracker {
   }
 
   private fail(title: string, err: unknown): void {
+    this.cancelRequested = false;
     this.update({ phase: "error", error: { title, message: messageOf(err) } });
   }
 

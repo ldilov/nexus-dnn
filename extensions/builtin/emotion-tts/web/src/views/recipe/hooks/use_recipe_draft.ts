@@ -14,6 +14,7 @@ import {
 } from "../lib/recipe_draft";
 
 export const SAVE_DEBOUNCE_MS = 600;
+export const SAVE_RETRY_MS = 15_000;
 const KEEPALIVE_BODY_LIMIT_BYTES = 60_000;
 
 export type SaveStatus = "saved" | "failed" | "conflict";
@@ -106,14 +107,16 @@ export function useRecipeDraft(
         report("conflict");
         return;
       }
+      // The reply can be lost after the server saved, so this revision counts as ours now.
+      progress.knownRevisions.add(revision);
       await patchRecipe(deploymentId, body, false);
       progress.savedRevision = revision;
       progress.baseRevision = revision;
-      progress.knownRevisions.add(revision);
       clearDraft(deploymentId, revision);
       report("saved");
     } catch {
       report("failed");
+      progress.timer = window.setTimeout(() => void save(), SAVE_RETRY_MS);
       return;
     } finally {
       progress.saving = false;

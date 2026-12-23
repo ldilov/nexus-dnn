@@ -298,6 +298,7 @@ pub struct LeaseProvider {
 
 /// Longer than any stalled first synthesis seen so far (10 minutes under GPU memory pressure).
 const PRIME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
+const STATUS_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 const UNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Marks a worker as warming up until dropped.
@@ -491,6 +492,15 @@ impl LeaseProvider {
         *self.cached_handshake.lock().await = Some(info);
     }
 
+    /// The live worker for status polling; outer `None` while a worker is being started.
+    /// Starting one can take minutes, and polling must not queue up behind it.
+    pub async fn current_or_busy(&self) -> Option<Option<BackendClient>> {
+        let slot = tokio::time::timeout(STATUS_WAIT, self.state.lock())
+            .await
+            .ok()?;
+        Some(slot.client.clone())
+    }
+
     pub async fn current(&self) -> Option<BackendClient> {
         self.state.lock().await.client.clone()
     }
@@ -523,7 +533,9 @@ impl LeaseProvider {
     }
 
     pub async fn gpu_status(&self) -> Option<GpuStatus> {
-        let is_warm = self.current().await.is_some();
+        let current = self.current_or_busy().await;
+        // A worker that is loading fills the card itself; that is not a shortage.
+        let is_warm = current.is_none_or(|client| client.is_some());
         self.factory.gpu_status(is_warm).await
     }
 
