@@ -9,6 +9,7 @@ pub struct RunProgress {
     pub current_step: Option<u32>,
     pub total_steps: Option<u32>,
     pub post_fallbacks: Vec<String>,
+    pub gpu_memory_low: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -47,6 +48,10 @@ impl RunProgressStore {
                     .is_none_or(|at| now.saturating_duration_since(at) <= max_age)
             });
         }
+    }
+
+    pub fn gpu_checked(&self, run_id: &str, is_low: bool) {
+        self.update(run_id, |p| p.gpu_memory_low = is_low);
     }
 
     pub fn segment_started(&self, run_id: &str) {

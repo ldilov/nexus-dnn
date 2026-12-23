@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use nexus_backend_runtimes::generic::gpu::{GpuGuard, GpuRoom};
 use nexus_backend_runtimes::generic::ids::RuntimeLeaseId;
 use nexus_backend_runtimes::generic::install_ctx::LaunchSpec;
 use nexus_backend_runtimes::generic::leases::stdio_lease::StdioLease;
@@ -21,6 +22,11 @@ use crate::errors::{ExtensionError, Result};
 #[async_trait]
 pub trait LeaseAcquirer: Send + Sync + 'static {
     async fn acquire_lease(&self, profile: &str) -> Result<Arc<dyn BackendRuntimeLease>>;
+
+    /// Free GPU memory for a render. `None` when the machine cannot tell.
+    async fn make_gpu_room(&self, _profile: &str) -> Option<GpuRoom> {
+        None
+    }
 }
 
 #[async_trait]
@@ -29,14 +35,28 @@ impl LeaseAcquirer for LtxLeaseFactory {
         let lease = self.acquire(profile).await?;
         Ok(lease)
     }
+
+    async fn make_gpu_room(&self, profile: &str) -> Option<GpuRoom> {
+        if profile == FAKE_PROFILE {
+            return None;
+        }
+        self.gpu
+            .as_ref()?
+            .make_room(crate::EXTENSION_ID, RENDER_NEEDS_MIB)
+            .await
+    }
 }
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
+const FAKE_PROFILE: &str = "fake";
+/// Renders peak near 14.5 GB; an idle desktop leaves about 13 GB free on the 16 GB target card.
+const RENDER_NEEDS_MIB: u64 = 12_000;
 
 #[derive(Clone)]
 pub struct LtxLeaseFactory {
     extension_dir: PathBuf,
     extension_data_dir: PathBuf,
+    gpu: Option<Arc<GpuGuard>>,
 }
 
 impl LtxLeaseFactory {
@@ -45,7 +65,14 @@ impl LtxLeaseFactory {
         Self {
             extension_dir,
             extension_data_dir,
+            gpu: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_gpu_guard(mut self, gpu: Option<Arc<GpuGuard>>) -> Self {
+        self.gpu = gpu;
+        self
     }
 
     pub async fn acquire(&self, profile: &str) -> Result<Arc<StdioLease>> {

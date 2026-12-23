@@ -321,3 +321,30 @@ async fn non_ltx25_retry_keeps_its_legacy_answers() {
     let (status, _) = retry(&failed, 1).await;
     assert_eq!(status, StatusCode::ACCEPTED);
 }
+
+#[tokio::test]
+async fn a_render_cut_off_by_a_restart_becomes_failed_and_can_be_resumed() {
+    let h = build_app().await;
+    seed(&h, LTX25, "rendering", ["completed", "rendering", "queued"]).await;
+
+    assert_eq!(h.repos.settle_interrupted().await.unwrap(), 1);
+    assert_eq!(h.repos.settle_interrupted().await.unwrap(), 0);
+
+    let run = h.repos.get_run(RUN).await.unwrap();
+    assert_eq!(run.status, "failed");
+    assert_eq!(run.error_code.as_deref(), Some("interrupted"));
+    assert!(run.completed_at.is_some());
+    let segments = h.repos.list_segments(RUN).await.unwrap();
+    let statuses: Vec<&str> = segments.iter().map(|s| s.status.as_str()).collect();
+    assert_eq!(statuses, ["completed", "failed", "queued"]);
+    assert!(h.repos.reopen_for_resume(RUN, 1).await.unwrap());
+}
+
+#[tokio::test]
+async fn finished_renders_are_untouched_at_startup() {
+    let h = build_app().await;
+    seed(&h, LTX25, "completed", ["completed"; 3]).await;
+
+    assert_eq!(h.repos.settle_interrupted().await.unwrap(), 0);
+    assert_eq!(h.repos.get_run(RUN).await.unwrap().status, "completed");
+}

@@ -823,6 +823,9 @@ components:
           type: array
           items: { type: string }
           description: Post-process fallbacks the worker reported on `ltx.video.done`.
+        gpu_memory_low:
+          type: boolean
+          description: GPU memory was short when the current attempt started.
         segments:
           type: array
           items: { $ref: '#/components/schemas/Ltx23SegmentSummary' }

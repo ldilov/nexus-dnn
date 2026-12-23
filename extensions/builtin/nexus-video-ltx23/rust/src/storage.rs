@@ -293,6 +293,34 @@ impl Repos {
         Ok(result.rows_affected())
     }
 
+    /// Fail every run a previous host process left unfinished, so it can be resumed.
+    /// Call once at startup, before any render starts. Returns the number of runs ended.
+    pub async fn settle_interrupted(&self) -> Result<u64> {
+        let now = Utc::now().to_rfc3339();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "UPDATE ext_nexus_video_ltx23__segments SET status = 'failed', \
+             error_code = 'interrupted', completed_at = ? \
+             WHERE status = 'rendering' AND run_id IN \
+             (SELECT id FROM ext_nexus_video_ltx23__runs \
+              WHERE status NOT IN ('completed', 'failed', 'cancelled'))",
+        )
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+        let settled = sqlx::query(
+            "UPDATE ext_nexus_video_ltx23__runs SET status = 'failed', \
+             error_code = 'interrupted', completed_at = ?, \
+             error_message = 'The app closed or restarted while this render was in progress.' \
+             WHERE status NOT IN ('completed', 'failed', 'cancelled')",
+        )
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(settled.rows_affected())
+    }
+
     /// Reopen a `failed`/`cancelled` run for a resume from `from_index`, atomically.
     ///
     /// Clears the error, terminal timestamps and restart counters, and requeues

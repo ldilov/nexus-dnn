@@ -556,6 +556,8 @@ struct RenderStateResponse {
     total_steps: Option<u32>,
     /// Post-process fallbacks reported by the worker's `ltx.video.done`.
     post_fallbacks: Vec<String>,
+    /// GPU memory was short when the current attempt started; it may run many times slower.
+    gpu_memory_low: bool,
 }
 
 #[derive(Serialize)]
@@ -687,6 +689,7 @@ async fn get_render(
         current_step: live.current_step,
         total_steps: live.total_steps,
         post_fallbacks: live.post_fallbacks,
+        gpu_memory_low: live.gpu_memory_low,
         segments: segments
             .into_iter()
             .map(|s| summarize_segment(&state.runs_dir, &run_id, s))

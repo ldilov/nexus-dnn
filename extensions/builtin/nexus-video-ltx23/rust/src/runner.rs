@@ -901,6 +901,24 @@ async fn run_chain_inner(
     }
 }
 
+/// Free GPU memory before the worker starts and note the outcome in the run's log.
+async fn make_gpu_room(cfg: &RunnerConfig, run_id: &str, profile: &str) {
+    let Some(room) = cfg.factory.make_gpu_room(short_profile(profile)).await else {
+        return;
+    };
+    cfg.progress.gpu_checked(run_id, room.is_low);
+    let level = if room.is_low { "warn" } else { "info" };
+    let fields = serde_json::json!({
+        "free_mib": room.memory.free_mib,
+        "total_mib": room.memory.total_mib,
+        "workers_unloaded": room.workers_unloaded,
+        "short": room.is_low,
+    });
+    cfg.journal
+        .record(&cfg.runs_dir, run_id, level, "GPU memory checked", fields)
+        .await;
+}
+
 /// One attempt at running the chain (from `segment_offset` to end).
 ///
 /// Acquires a fresh lease, sends `render.start`, drains notifications
@@ -923,6 +941,7 @@ async fn run_attempt(
     segment_offset: u32,
     cancel_notify: Arc<Notify>,
 ) -> Result<NotificationOutcome> {
+    make_gpu_room(cfg, run_id, profile).await;
     let lease = cfg.factory.acquire_lease(short_profile(profile)).await?;
     let mut notifications = lease.subscribe_notifications();
     let breach_latch = BreachLatch::default();
@@ -1238,6 +1257,7 @@ async fn retry_segment_via_lease(
         crate::errors::ExtensionError::Internal(format!("mkdir workdir {}: {e}", workdir.display()))
     })?;
 
+    make_gpu_room(cfg, run_id, profile).await;
     let lease = cfg.factory.acquire_lease(short_profile(profile)).await?;
     let target = i64::from(seg_idx);
 

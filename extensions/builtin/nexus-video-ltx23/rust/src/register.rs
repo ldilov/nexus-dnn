@@ -25,6 +25,7 @@ pub struct LtxProviderResources {
             dyn nexus_backend_runtimes::generic::host_model_registrar::HostModelRegistrar,
         >,
     >,
+    pub gpu_guard: Option<std::sync::Arc<nexus_backend_runtimes::generic::gpu::GpuGuard>>,
 }
 
 impl LtxProviderResources {
@@ -35,7 +36,17 @@ impl LtxProviderResources {
             host_data_dir: None,
             extension_dir: PathBuf::new(),
             host_model_registrar: None,
+            gpu_guard: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_gpu_guard(
+        mut self,
+        gpu_guard: std::sync::Arc<nexus_backend_runtimes::generic::gpu::GpuGuard>,
+    ) -> Self {
+        self.gpu_guard = Some(gpu_guard);
+        self
     }
 
     #[must_use]
@@ -103,6 +114,11 @@ impl LtxRouterProvider {
             })?;
 
         let repos = Repos::from_pool(self.resources.pool.clone());
+        match repos.settle_interrupted().await {
+            Ok(0) => {}
+            Ok(runs) => tracing::info!(runs, "ended renders interrupted by a host restart"),
+            Err(error) => tracing::warn!(%error, "could not end interrupted renders"),
+        }
 
         let extension_data_dir = self
             .resources
@@ -112,10 +128,10 @@ impl LtxRouterProvider {
             .join("extensions")
             .join(EXTENSION_ID);
 
-        let factory = std::sync::Arc::new(LtxLeaseFactory::new(
-            self.resources.extension_dir.clone(),
-            extension_data_dir,
-        ));
+        let factory = std::sync::Arc::new(
+            LtxLeaseFactory::new(self.resources.extension_dir.clone(), extension_data_dir)
+                .with_gpu_guard(self.resources.gpu_guard.clone()),
+        );
 
         // Item B: spawn the segment-status flusher alongside the
         // runner. The JoinHandle is intentionally detached — the

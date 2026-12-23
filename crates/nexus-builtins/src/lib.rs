@@ -59,6 +59,11 @@ pub fn build_registry(ctx: BuiltinContext) -> SharedRegistry {
         nexus_local_llm_chat_history::InferenceCancelRegistry::new(),
     ));
 
+    let gpu_guard = Arc::new(nexus_backend_runtimes::generic::gpu::GpuGuard::new(
+        ctx.lease_manager.clone(),
+        Arc::new(nexus_backend_runtimes::generic::gpu::NvidiaSmiProbe),
+    ));
+
     let providers: Vec<Arc<dyn ExtensionRouterProvider>> = vec![
         Arc::new(nexus_local_llm_chat_history::LocalLlmRouterProvider::new(
             nexus_local_llm_chat_history::LocalLlmProviderResources::from_host_base_url(
@@ -81,6 +86,7 @@ pub fn build_registry(ctx: BuiltinContext) -> SharedRegistry {
                     ctx.artifact_store.clone(),
                 ),
             ));
+            res = res.with_gpu_guard(gpu_guard.clone());
             res
         })),
         Arc::new(nexus_video_ltx23_extension::LtxRouterProvider::new({
@@ -93,6 +99,7 @@ pub fn build_registry(ctx: BuiltinContext) -> SharedRegistry {
             if let Some(registrar) = ctx.host_model_registrar.clone() {
                 res = res.with_host_model_registrar(registrar);
             }
+            res = res.with_gpu_guard(gpu_guard.clone());
             res
         })),
         Arc::new(svi2_pro_extension::Svi2RouterProvider::new({
