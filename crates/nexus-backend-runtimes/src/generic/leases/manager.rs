@@ -24,7 +24,7 @@ use tokio::sync::Mutex;
 use super::error::LeaseError;
 use super::stdio_lease::StdioLease;
 use super::trait_def::BackendRuntimeLease;
-use crate::generic::enums::{LeaseState, OwnerKind};
+use crate::generic::enums::OwnerKind;
 use crate::generic::ids::{RuntimeInstallId, RuntimeLeaseId};
 
 /// Caller-supplied metadata at register time. Carries enough context for
@@ -38,8 +38,6 @@ pub struct RegisterMeta {
     /// `false` opts the lease out of idle reaping entirely (e.g.
     /// long-running operator-pinned leases). Default `true`.
     pub idle_reapable: bool,
-    /// `true` lets the GPU guard ask this worker to unload while it is not working.
-    pub yields_memory: bool,
 }
 
 impl RegisterMeta {
@@ -50,14 +48,7 @@ impl RegisterMeta {
             owner_kind,
             owner_ref,
             idle_reapable: true,
-            yields_memory: false,
         }
-    }
-
-    #[must_use]
-    pub fn with_yields_memory(mut self, yields_memory: bool) -> Self {
-        self.yields_memory = yields_memory;
-        self
     }
 
     pub fn with_idle_reapable(mut self, idle_reapable: bool) -> Self {
@@ -72,7 +63,6 @@ struct Entry {
     owner_kind: OwnerKind,
     owner_ref: String,
     idle_reapable: bool,
-    yields_memory: bool,
     last_activity_at: Instant,
     /// Counter not bool — multiple concurrent callers may bump activity
     /// (e.g. broker + diagnostics health probe). Reaper requires
@@ -130,7 +120,6 @@ impl LeaseManager {
             owner_kind: meta.owner_kind,
             owner_ref: meta.owner_ref,
             idle_reapable: meta.idle_reapable,
-            yields_memory: meta.yields_memory,
             last_activity_at: Instant::now(),
             in_flight_count: 0,
         };
@@ -366,23 +355,6 @@ impl LeaseManager {
             .await
             .values()
             .map(|e| e.lease.clone())
-            .collect()
-    }
-
-    /// Workers of other owners that agreed to unload on request. Forgets dead workers on the way.
-    pub async fn yielding_handles(&self, requester: &str) -> Vec<Arc<StdioLease>> {
-        let mut entries = self.entries.lock().await;
-        entries.retain(|_, entry| {
-            let is_dead = matches!(
-                entry.lease.state(),
-                LeaseState::Failed | LeaseState::Released
-            );
-            !(entry.yields_memory && is_dead)
-        });
-        entries
-            .values()
-            .filter(|entry| entry.yields_memory && entry.owner_ref != requester)
-            .map(|entry| entry.lease.clone())
             .collect()
     }
 

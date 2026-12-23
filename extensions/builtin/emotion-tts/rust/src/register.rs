@@ -262,6 +262,9 @@ impl EmotionTtsRouterProvider {
             provider.clone(),
             crate::dispatcher::worker_ceiling(),
         ));
+        if let Some(gpu_guard) = &self.resources.gpu_guard {
+            gpu_guard.register(EXTENSION_ID, pool.clone());
+        }
         drop(crate::dispatcher::spawn_dispatcher_pooled(
             queue.clone(),
             repos.clone(),

@@ -15,6 +15,7 @@ pub mod methods {
     pub const MODEL_LOAD: &str = "model.load";
     pub const MODEL_UNLOAD: &str = "model.unload";
     pub const MODEL_PRIME: &str = "model.prime";
+    pub const RELEASE_MEMORY: &str = "runtime.release_memory";
     pub const SYNTHESIZE: &str = "synthesize";
     pub const SYNTHESIZE_BATCH: &str = "synthesize.batch";
     pub const VOICE_PROBE: &str = "voice.probe";

@@ -233,11 +233,6 @@ impl BackendClient {
     }
 }
 
-/// Factory contract the host implements to mint new leases on demand.
-///
-/// Kept as a trait so the extension can test against a mock (see
-/// `rust/tests/fixtures/mock_backend.rs`) without importing the host's
-/// concrete `backend-runtime-installs` crate (Principle XIII).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GpuStatus {
@@ -246,6 +241,11 @@ pub struct GpuStatus {
     pub is_low: bool,
 }
 
+/// Factory contract the host implements to mint new leases on demand.
+///
+/// Kept as a trait so the extension can test against a mock (see
+/// `rust/tests/fixtures/mock_backend.rs`) without importing the host's
+/// concrete `backend-runtime-installs` crate (Principle XIII).
 #[async_trait]
 pub trait LeaseFactory: Send + Sync {
     async fn acquire(&self) -> Result<SharedLease>;
@@ -298,8 +298,10 @@ pub struct LeaseProvider {
 
 /// Longer than any stalled first synthesis seen so far (10 minutes under GPU memory pressure).
 const PRIME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
+const UNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-struct PrimingFlag<'a>(&'a std::sync::atomic::AtomicBool);
+/// Marks a worker as warming up until dropped.
+pub struct PrimingFlag<'a>(&'a std::sync::atomic::AtomicBool);
 
 impl<'a> PrimingFlag<'a> {
     fn raise(flag: &'a std::sync::atomic::AtomicBool) -> Self {
@@ -537,10 +539,37 @@ impl LeaseProvider {
         self.priming.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    #[must_use]
+    pub fn begin_priming(&self) -> PrimingFlag<'_> {
+        PrimingFlag::raise(&self.priming)
+    }
+
+    /// Drop the model from GPU memory but keep the worker; its next run loads it again.
+    /// Call only while no run can reach this worker: it refuses work until it is done.
+    pub async fn unload_model(&self) -> bool {
+        let Some(client) = self.current().await else {
+            return false;
+        };
+        let outcome = client
+            .call_with_timeout::<_, serde_json::Value>(
+                rpc::methods::RELEASE_MEMORY,
+                &serde_json::json!({}),
+                UNLOAD_TIMEOUT,
+            )
+            .await;
+        let Err(err) = outcome else {
+            return true;
+        };
+        tracing::warn!(target: "emotion_tts::dispatch", error = %err, "worker did not unload");
+        if matches!(err, EmotionTtsError::Timeout { .. }) {
+            return self.stop().await.is_ok();
+        }
+        false
+    }
+
     /// Run one throwaway synthesis so the first real request skips the cold path.
     /// A worker that cannot finish it is stopped, because it would refuse real work.
     pub async fn prime(&self, client: &BackendClient) -> Result<()> {
-        let _priming = PrimingFlag::raise(&self.priming);
         let outcome = client
             .call_with_timeout::<_, serde_json::Value>(
                 rpc::methods::MODEL_PRIME,

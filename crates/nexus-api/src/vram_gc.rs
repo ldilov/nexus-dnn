@@ -2,34 +2,38 @@
 //!
 //! `runtime.release_memory` is a generic worker JSON-RPC method (every
 //! nexus worker implements it). This module owns the fan-out that drives
-//! it across a set of lease handles — shared by the host-wide GC endpoint,
-//! the per-install stop drain and the GPU guard.
+//! it across a set of lease handles — shared by the host-wide GC endpoint
+//! (`handlers::host::gc`) and the per-install stop drain
+//! (`handlers::backend_runtimes::installs_stop`) so neither handler module
+//! depends on the other.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::join_all;
 
-use super::trait_def::BackendRuntimeLease;
+use nexus_backend_runtimes::generic::leases::BackendRuntimeLease;
 
 /// Generic protocol method every nexus worker implements. NOT an
 /// extension id — it is part of the worker JSON-RPC contract.
-pub const RELEASE_MEMORY: &str = "runtime.release_memory";
+pub(crate) const RELEASE_MEMORY: &str = "runtime.release_memory";
 
 /// Per-worker RPC budget. A worker mid-render may take a moment to drop
 /// its model; past this we move on rather than block the whole sweep.
-pub const RELEASE_MEMORY_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const RELEASE_MEMORY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Fan `runtime.release_memory` across every supplied lease handle
 /// concurrently, each under [`RELEASE_MEMORY_TIMEOUT`]. Returns the count
 /// of workers that acknowledged and the summed `freed_mb`. Errors and
 /// timeouts are logged at `warn` and excluded from both totals — they do
 /// not abort the sweep.
-pub async fn fan_out_release_memory(handles: Vec<Arc<dyn BackendRuntimeLease>>) -> (usize, i64) {
+pub(crate) async fn fan_out_release_memory(
+    handles: Vec<Arc<dyn BackendRuntimeLease>>,
+) -> (usize, i64) {
     fan_out_release_memory_with_timeout(handles, RELEASE_MEMORY_TIMEOUT).await
 }
 
-pub(crate) async fn fan_out_release_memory_with_timeout(
+async fn fan_out_release_memory_with_timeout(
     handles: Vec<Arc<dyn BackendRuntimeLease>>,
     per_worker_timeout: Duration,
 ) -> (usize, i64) {
@@ -77,10 +81,10 @@ pub(crate) async fn fan_out_release_memory_with_timeout(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generic::enums::LeaseState;
-    use crate::generic::ids::RuntimeLeaseId;
-    use crate::generic::leases::{LeaseError, LeaseNotification};
     use async_trait::async_trait;
+    use nexus_backend_runtimes::generic::enums::LeaseState;
+    use nexus_backend_runtimes::generic::ids::RuntimeLeaseId;
+    use nexus_backend_runtimes::generic::leases::{LeaseError, LeaseNotification};
     use std::sync::Mutex;
     use tokio::sync::broadcast;
 

@@ -304,11 +304,7 @@ impl ExtLeaseFactory for EmotionTtsLeaseFactory {
             }
         }
 
-        if let Some(gpu) = &self.gpu {
-            gpu.offer(crate::register::EXTENSION_ID, inner.clone())
-                .await;
-        }
-        Ok(Arc::new(EmotionTtsLeaseAdapter::new(inner, self.gpu.clone())) as SharedLease)
+        Ok(Arc::new(EmotionTtsLeaseAdapter::new(inner)) as SharedLease)
     }
 
     async fn make_gpu_room(&self) {
@@ -374,15 +370,13 @@ struct EmotionTtsLeaseAdapter {
     // Extension-side lease id minted at adapter construction. The host's
     // RuntimeLeaseId is a UUID; the extension's is a ULID-shaped newtype
     ext_id: RuntimeLeaseId,
-    gpu: Option<Arc<GpuGuard>>,
 }
 
 impl EmotionTtsLeaseAdapter {
-    fn new(inner: Arc<StdioLease>, gpu: Option<Arc<GpuGuard>>) -> Self {
+    fn new(inner: Arc<StdioLease>) -> Self {
         Self {
             inner,
             ext_id: RuntimeLeaseId::new(),
-            gpu,
         }
     }
 }
@@ -439,9 +433,6 @@ impl ExtLease for EmotionTtsLeaseAdapter {
     }
 
     async fn release(&self) -> Result<(), ExtLeaseError> {
-        if let Some(gpu) = &self.gpu {
-            gpu.withdraw(&self.inner.id()).await;
-        }
         self.inner.release().await.map_err(map_error_host_to_ext)
     }
 }

@@ -3,23 +3,17 @@
 //! Before loading, a worker asks for room. When the card is short, idle workers that agreed to it
 //! unload their models. A worker that is still short is told so; nothing is ever blocked.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use tokio::process::Command;
-use tokio::sync::Mutex;
-
-use super::enums::OwnerKind;
-use super::ids::{RuntimeInstallId, RuntimeLeaseId};
-use super::leases::manager::RegisterMeta;
-use super::leases::release_memory::fan_out_release_memory_with_timeout;
-use super::leases::{BackendRuntimeLease, LeaseManager, StdioLease};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const READING_MAX_AGE: Duration = Duration::from_secs(10);
-/// Unloading several gigabytes takes longer than the host-wide sweep allows for.
-const UNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const UNLOAD_WAIT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GpuMemory {
@@ -40,20 +34,31 @@ pub trait GpuProbe: Send + Sync {
     async fn read(&self) -> Option<GpuMemory>;
 }
 
+/// A group of workers whose owner can unload the ones that are not working.
+///
+/// The owner must keep an unloading worker away from new work until it is done.
+#[async_trait]
+pub trait IdleGpuWorkers: Send + Sync {
+    /// Returns how many workers were unloaded.
+    async fn unload_idle(&self) -> usize;
+}
+
 /// Reads the first GPU through `nvidia-smi`.
 pub struct NvidiaSmiProbe;
 
 #[async_trait]
 impl GpuProbe for NvidiaSmiProbe {
     async fn read(&self) -> Option<GpuMemory> {
-        let command = Command::new("nvidia-smi")
+        let mut command = Command::new("nvidia-smi");
+        command
             .args([
                 "--query-gpu=memory.free,memory.total",
                 "--format=csv,noheader,nounits",
             ])
-            .kill_on_drop(true)
-            .output();
-        let output = tokio::time::timeout(PROBE_TIMEOUT, command)
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
+        let output = tokio::time::timeout(PROBE_TIMEOUT, command.output())
             .await
             .ok()?
             .ok()?;
@@ -74,38 +79,76 @@ fn parse_memory(csv: &str) -> Option<GpuMemory> {
     })
 }
 
+struct Reading {
+    taken_at: Instant,
+    memory: Option<GpuMemory>,
+}
+
+struct WorkerGroup {
+    owner: String,
+    workers: Arc<dyn IdleGpuWorkers>,
+}
+
 pub struct GpuGuard {
-    leases: Arc<LeaseManager>,
     probe: Arc<dyn GpuProbe>,
-    last_reading: Mutex<Option<(Instant, Option<GpuMemory>)>>,
+    last_reading: Mutex<Option<Reading>>,
+    groups: Mutex<Vec<WorkerGroup>>,
 }
 
 impl GpuGuard {
     #[must_use]
-    pub fn new(leases: Arc<LeaseManager>, probe: Arc<dyn GpuProbe>) -> Self {
+    pub fn new(probe: Arc<dyn GpuProbe>) -> Self {
         Self {
-            leases,
             probe,
             last_reading: Mutex::new(None),
+            groups: Mutex::new(Vec::new()),
         }
     }
 
-    /// A reading at most a few seconds old, cheap enough for status polling.
+    pub fn register(&self, owner: &str, workers: Arc<dyn IdleGpuWorkers>) {
+        let group = WorkerGroup {
+            owner: owner.to_owned(),
+            workers,
+        };
+        self.groups
+            .lock()
+            .expect("gpu groups mutex poisoned")
+            .push(group);
+    }
+
+    /// A reading at most a few seconds old, for status polling.
+    /// While one caller refreshes it, the others get the previous reading instead of waiting.
     pub async fn memory(&self) -> Option<GpuMemory> {
-        let mut last_reading = self.last_reading.lock().await;
-        if let Some((read_at, memory)) = *last_reading {
-            if read_at.elapsed() < READING_MAX_AGE {
-                return memory;
-            }
+        if let Some(memory) = self.recent_or_claim_refresh() {
+            return memory;
         }
-        let memory = self.probe.read().await;
-        *last_reading = Some((Instant::now(), memory));
-        memory
+        self.fresh_memory().await
+    }
+
+    fn recent_or_claim_refresh(&self) -> Option<Option<GpuMemory>> {
+        let mut last_reading = self
+            .last_reading
+            .lock()
+            .expect("gpu reading mutex poisoned");
+        let reading = last_reading.as_mut()?;
+        if reading.taken_at.elapsed() < READING_MAX_AGE {
+            return Some(reading.memory);
+        }
+        reading.taken_at = Instant::now();
+        None
     }
 
     async fn fresh_memory(&self) -> Option<GpuMemory> {
-        *self.last_reading.lock().await = None;
-        self.memory().await
+        let memory = self.probe.read().await;
+        let reading = Reading {
+            taken_at: Instant::now(),
+            memory,
+        };
+        *self
+            .last_reading
+            .lock()
+            .expect("gpu reading mutex poisoned") = Some(reading);
+        memory
     }
 
     /// Check for `needed_mib` free, unloading other owners' idle workers only when short.
@@ -128,29 +171,36 @@ impl GpuGuard {
         Some(room)
     }
 
-    /// Workers refuse this call while they are working, so only idle ones unload.
     async fn unload_idle_workers(&self, requester: &str) -> usize {
-        let handles = self
-            .leases
-            .yielding_handles(requester)
-            .await
-            .into_iter()
-            .map(|lease| lease as Arc<dyn BackendRuntimeLease>)
+        let others: Vec<Arc<dyn IdleGpuWorkers>> = self
+            .groups
+            .lock()
+            .expect("gpu groups mutex poisoned")
+            .iter()
+            .filter(|group| group.owner != requester)
+            .map(|group| group.workers.clone())
             .collect();
-        let (unloaded, _) = fan_out_release_memory_with_timeout(handles, UNLOAD_TIMEOUT).await;
+        let mut unloaded = 0;
+        for workers in others {
+            unloaded += unload_group(workers).await;
+        }
         unloaded
     }
+}
 
-    /// Offer `lease` for unloading while it is idle. The owner keeps its lifecycle.
-    pub async fn offer(&self, owner: &str, lease: Arc<StdioLease>) {
-        let meta = RegisterMeta::new(RuntimeInstallId::new(), OwnerKind::Run, owner.to_owned())
-            .with_idle_reapable(false)
-            .with_yields_memory(true);
-        self.leases.register_with_meta(lease, meta).await;
-    }
-
-    pub async fn withdraw(&self, lease_id: &RuntimeLeaseId) {
-        self.leases.deregister(lease_id).await;
+/// Runs on its own task: giving up waiting must not abandon a half-finished unload.
+async fn unload_group(workers: Arc<dyn IdleGpuWorkers>) -> usize {
+    let unloading = tokio::spawn(async move { workers.unload_idle().await });
+    match tokio::time::timeout(UNLOAD_WAIT, unloading).await {
+        Ok(Ok(unloaded)) => unloaded,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "unloading idle GPU workers failed");
+            0
+        }
+        Err(_) => {
+            tracing::warn!("idle GPU workers are still unloading; continuing without waiting");
+            0
+        }
     }
 }
 
@@ -210,7 +260,7 @@ mod tests {
             free_mib,
             reads: AtomicUsize::new(0),
         });
-        let guard = GpuGuard::new(Arc::new(LeaseManager::new()), probe.clone());
+        let guard = GpuGuard::new(probe.clone());
         (guard, probe)
     }
 
@@ -258,5 +308,52 @@ mod tests {
         assert_eq!(probe.reads.load(Ordering::SeqCst), 1);
         let room = guard.make_room("video", 5_000).await.unwrap();
         assert_eq!(room.memory.free_mib, 2_000);
+    }
+
+    struct CountingWorkers {
+        idle: usize,
+        calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl IdleGpuWorkers for CountingWorkers {
+        async fn unload_idle(&self) -> usize {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.idle
+        }
+    }
+
+    fn workers(idle: usize) -> Arc<CountingWorkers> {
+        Arc::new(CountingWorkers {
+            idle,
+            calls: AtomicUsize::new(0),
+        })
+    }
+
+    #[tokio::test]
+    async fn a_short_card_unloads_other_owners_only() {
+        let (guard, _) = guard(vec![Some(7_000), Some(13_000)]);
+        let speech = workers(1);
+        let own = workers(1);
+        guard.register("speech", speech.clone());
+        guard.register("video", own.clone());
+
+        let room = guard.make_room("video", 12_000).await.unwrap();
+
+        assert_eq!(room.workers_unloaded, 1);
+        assert_eq!(room.memory.free_mib, 13_000);
+        assert!(!room.is_low);
+        assert_eq!(own.calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_free_card_leaves_idle_workers_loaded() {
+        let (guard, _) = guard(vec![Some(13_000)]);
+        let speech = workers(1);
+        guard.register("speech", speech.clone());
+
+        guard.make_room("video", 12_000).await.unwrap();
+
+        assert_eq!(speech.calls.load(Ordering::SeqCst), 0);
     }
 }

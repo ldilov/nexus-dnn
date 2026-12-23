@@ -60,7 +60,6 @@ pub fn build_registry(ctx: BuiltinContext) -> SharedRegistry {
     ));
 
     let gpu_guard = Arc::new(nexus_backend_runtimes::generic::gpu::GpuGuard::new(
-        ctx.lease_manager.clone(),
         Arc::new(nexus_backend_runtimes::generic::gpu::NvidiaSmiProbe),
     ));
 

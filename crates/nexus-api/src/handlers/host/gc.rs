@@ -1,6 +1,6 @@
 //! `POST /api/host/gc/free-all` — host-wide VRAM reclaim.
 //!
-//! Thin HTTP handler over [`fan_out_release_memory`]: fans
+//! Thin HTTP handler over [`crate::vram_gc::fan_out_release_memory`]: fans
 //! the generic `runtime.release_memory` JSON-RPC method across every live
 //! lease handle, regardless of which extension owns it. Each worker
 //! unloads its model and runs `gc + torch.cuda.empty_cache`. Per-worker
@@ -17,7 +17,7 @@ use nexus_backend_runtimes::generic::leases::BackendRuntimeLease;
 
 use crate::AppState;
 use crate::envelope::ApiResponse;
-use nexus_backend_runtimes::generic::leases::release_memory::fan_out_release_memory;
+use crate::vram_gc::fan_out_release_memory;
 
 #[derive(Debug, Serialize)]
 pub struct FreeAllResponse {

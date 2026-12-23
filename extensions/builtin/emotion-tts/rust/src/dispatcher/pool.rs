@@ -230,6 +230,22 @@ impl LeaseProviderPool {
     }
 }
 
+#[async_trait::async_trait]
+impl nexus_backend_runtimes::generic::gpu::IdleGpuWorkers for LeaseProviderPool {
+    async fn unload_idle(&self) -> usize {
+        let mut unloaded = 0;
+        for provider in &self.all {
+            let Some(_reserved) = self.reserve(provider) else {
+                continue;
+            };
+            if provider.unload_model().await {
+                unloaded += 1;
+            }
+        }
+        unloaded
+    }
+}
+
 /// Holds an unused worker for the idle sweep; returns it to its old place, idle clock untouched.
 struct IdleReservation {
     provider: Arc<LeaseProvider>,
@@ -445,6 +461,95 @@ mod tests {
         assert!(Arc::ptr_eq(&first.provider(), &pool.primary()));
         let second = pool.acquire().await;
         assert!(Arc::ptr_eq(&second.provider(), &pool.providers()[1]));
+    }
+
+    #[tokio::test]
+    async fn unloading_skips_a_running_worker_and_makes_new_runs_wait() {
+        use nexus_backend_runtimes::generic::gpu::IdleGpuWorkers;
+
+        let calls = Arc::new(StdMutex::new(Vec::new()));
+        let finish = Arc::new(Semaphore::new(0));
+        let factory = Arc::new(SlowUnloadFactory {
+            calls: calls.clone(),
+            finish: finish.clone(),
+        });
+        let primary = Arc::new(LeaseProvider::new(factory.clone()));
+        let pool = Arc::new(LeaseProviderPool::with_ceiling(factory, primary, 1));
+
+        let running = pool.acquire().await;
+        running.provider().spawn_if_needed().await.unwrap();
+        assert_eq!(pool.unload_idle().await, 0);
+        drop(running);
+
+        let unloading = tokio::spawn({
+            let pool = pool.clone();
+            async move { pool.unload_idle().await }
+        });
+        while !calls
+            .lock()
+            .unwrap()
+            .contains(&"runtime.release_memory".to_owned())
+        {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            pool.try_acquire().is_none(),
+            "a run must not reach an unloading worker"
+        );
+
+        finish.add_permits(1);
+        assert_eq!(unloading.await.unwrap(), 1);
+        assert!(pool.try_acquire().is_some());
+    }
+
+    struct SlowUnloadLease {
+        id: RuntimeLeaseId,
+        calls: Arc<StdMutex<Vec<String>>>,
+        finish: Arc<Semaphore>,
+    }
+
+    #[async_trait]
+    impl BackendRuntimeLease for SlowUnloadLease {
+        fn id(&self) -> RuntimeLeaseId {
+            self.id.clone()
+        }
+        fn state(&self) -> LeaseState {
+            LeaseState::Ready
+        }
+        async fn send_rpc(
+            &self,
+            method: &str,
+            _params: serde_json::Value,
+        ) -> std::result::Result<serde_json::Value, LeaseError> {
+            self.calls.lock().unwrap().push(method.to_owned());
+            if method == "runtime.release_memory" {
+                let _finished = self.finish.acquire().await.unwrap();
+            }
+            Ok(serde_json::json!({}))
+        }
+        async fn subscribe_notifications(&self) -> NotificationStream {
+            use futures::stream::StreamExt;
+            futures::stream::iter(Vec::<NotificationEnvelope>::new()).boxed()
+        }
+        async fn release(&self) -> std::result::Result<(), LeaseError> {
+            Ok(())
+        }
+    }
+
+    struct SlowUnloadFactory {
+        calls: Arc<StdMutex<Vec<String>>>,
+        finish: Arc<Semaphore>,
+    }
+
+    #[async_trait]
+    impl LeaseFactory for SlowUnloadFactory {
+        async fn acquire(&self) -> Result<crate::host_contract::SharedLease> {
+            Ok(Arc::new(SlowUnloadLease {
+                id: RuntimeLeaseId::new(),
+                calls: self.calls.clone(),
+                finish: self.finish.clone(),
+            }))
+        }
     }
 
     #[tokio::test]

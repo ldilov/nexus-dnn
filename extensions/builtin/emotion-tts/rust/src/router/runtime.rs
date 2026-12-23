@@ -225,6 +225,7 @@ async fn start(State(state): State<RuntimeState>, body: Option<Json<StartRequest
                     );
                     return;
                 }
+                let _priming = provider.begin_priming();
                 let client = match spawn_selected(&provider, family.as_deref()).await {
                     Ok(client) => client,
                     Err(err) => {
