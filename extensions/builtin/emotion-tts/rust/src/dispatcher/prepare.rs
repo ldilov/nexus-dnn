@@ -982,6 +982,54 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn stored_story_run_is_split_by_the_story_parser() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        for migration in crate::MIGRATIONS {
+            sqlx::raw_sql(migration.sql).execute(&pool).await.unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO ext_emotion_tts__deployments \
+             (deployment_id, host_extension_instance_ref, display_name, created_at, updated_at) \
+             VALUES ('dep_test', 'host:test', 'Story', 0, 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let repos = Repos::from_pool(pool);
+        let run = RunRow {
+            kind: "batch".into(),
+            parser_mode: "story".into(),
+            script_snapshot: "Once upon a time. @bob Hello there @alice Hi".into(),
+            ..fake_run_row()
+        };
+        repos.runs.insert(&run).await.unwrap();
+        let cfg = PrepareConfig {
+            default_voice_asset_id: Some(crate::domain::VoiceAssetId::new()),
+            ..cfg_with_resolver_returning_path("/abs/voice.wav")
+        };
+
+        let prepared = prepare(&repos, &run.run_id, &cfg, "0.0.0").await.unwrap();
+
+        let lines: Vec<(&str, &str)> = prepared
+            .utterances
+            .iter()
+            .map(|u| (u.character_display.as_str(), u.text.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                ("Narrator", "Once upon a time."),
+                ("bob", "Hello there"),
+                ("alice", "Hi"),
+            ]
+        );
+    }
+
     fn empty_generation() -> (
         serde_json::Map<String, serde_json::Value>,
         BTreeMap<String, String>,

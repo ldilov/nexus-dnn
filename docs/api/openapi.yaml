@@ -1840,7 +1840,7 @@ components:
       required: [script]
       properties:
         script: { type: string }
-        parserMode: { type: string, enum: [dialogue, raw_text, advanced_tagged], default: dialogue }
+        parserMode: { type: string, enum: [dialogue, raw_text, advanced_tagged, story], default: dialogue }
         outputFormat: { type: string, enum: [wav, mp3, flac] }
         speedFactor: { type: number, minimum: 0.5, maximum: 2.0, default: 1.0 }
         speedMode: { type: string, default: preserve_pitch }

@@ -180,6 +180,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "run_prebuilt_segments",
         sql: include_str!("../../storage/migrations/025_run_prebuilt_segments.sql"),
     },
+    Migration {
+        version: 26,
+        name: "run_story_parser_mode",
+        sql: include_str!("../../storage/migrations/026_run_story_parser_mode.sql"),
+    },
 ];
 
 pub const EXTENSION_VERSION: &str = env!("CARGO_PKG_VERSION");

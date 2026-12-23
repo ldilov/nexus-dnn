@@ -24,6 +24,7 @@ fields:
   - dialogue
   - raw_text
   - advanced_tagged
+  - story
   default: dialogue
   bind: run.parser_mode
 - id: output_format

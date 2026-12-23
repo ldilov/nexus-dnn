@@ -153,6 +153,62 @@ async fn post_run_returns_202_with_preflight_payload() {
 }
 
 #[tokio::test]
+async fn post_run_in_story_mode_returns_202_and_uses_the_story_parser() {
+    let (router, repos) = router_with_repos().await;
+    let dep = seed_deployment(&repos).await;
+    seed_mapping(&repos, &dep, "Narrator").await;
+    seed_mapping(&repos, &dep, "bob").await;
+    seed_mapping(&repos, &dep, "alice").await;
+
+    let script = "Once upon a time. @bob /happy Hello there @alice Hi";
+    let body = json!({
+        "script": script,
+        "outputFormat": "mp3",
+        "parserMode": "story",
+    });
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/deployments/{}/runs", dep.as_str()))
+        .header("content-type", "application/json")
+        .body(Body::from(serde_json::to_vec(&body).unwrap()))
+        .unwrap();
+
+    let resp = router.oneshot(req).await.unwrap();
+    let (status, body) = parse_body(resp).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(
+        body["preflight"]["predictedFilenames"],
+        json!([
+            "001_Narrator_001.mp3",
+            "002_bob_001.mp3",
+            "003_alice_001.mp3"
+        ])
+    );
+
+    let run_id = RunId::try_from(body["runId"].as_str().unwrap()).unwrap();
+    let stored = repos.runs.get(&run_id).await.unwrap().unwrap();
+    assert_eq!(stored.parser_mode, "story");
+    assert_eq!(stored.script_snapshot, script);
+}
+
+#[tokio::test]
+async fn post_run_rejects_unknown_parser_mode() {
+    let (router, repos) = router_with_repos().await;
+    let dep = seed_deployment(&repos).await;
+    seed_mapping(&repos, &dep, "Bob").await;
+    let body = json!({ "script": "[Bob] hi", "outputFormat": "mp3", "parserMode": "screenplay" });
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/deployments/{}/runs", dep.as_str()))
+        .header("content-type", "application/json")
+        .body(Body::from(serde_json::to_vec(&body).unwrap()))
+        .unwrap();
+    let resp = router.oneshot(req).await.unwrap();
+    let (status, _) = parse_body(resp).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn preflight_surfaces_parser_warnings() {
     let (router, repos) = router_with_repos().await;
     let dep = seed_deployment(&repos).await;

@@ -195,6 +195,27 @@ async fn resume_of_cancelled_run_creates_new_run_with_original_run_id() {
 }
 
 #[tokio::test]
+async fn resume_of_cancelled_story_run_keeps_story_mode() {
+    let (router, repos, dep) = setup().await;
+    let template_id = insert_run(&repos, &dep, "cancelled", "batch").await;
+    let template = repos.runs.get(&template_id).await.unwrap().unwrap();
+    let story = RunRow {
+        run_id: RunId::new(),
+        script_snapshot: "@bob Hello @alice Hi".into(),
+        parser_mode: "story".into(),
+        ..template
+    };
+    repos.runs.insert(&story).await.unwrap();
+
+    let (status, body) = post_resume(&router, dep.as_str(), story.run_id.as_str()).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let resumed_id = RunId::try_from(body["runId"].as_str().unwrap()).unwrap();
+    let resumed = repos.runs.get(&resumed_id).await.unwrap().unwrap();
+    assert_eq!(resumed.parser_mode, "story");
+    assert_eq!(resumed.script_snapshot, story.script_snapshot);
+}
+
+#[tokio::test]
 async fn resume_chains_original_run_id_through_multiple_resumes() {
     let (router, repos, dep) = setup().await;
     let first = insert_run(&repos, &dep, "cancelled", "batch").await;

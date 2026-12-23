@@ -495,6 +495,7 @@ async fn create_run_impl(
         "dialogue" => ParserMode::Dialogue,
         "raw_text" => ParserMode::RawText,
         "advanced_tagged" => ParserMode::AdvancedTagged,
+        "story" => ParserMode::Story,
         other => {
             return Err(EmotionTtsError::validation(format!(
                 "unsupported parser_mode {other:?}"
