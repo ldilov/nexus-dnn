@@ -69,6 +69,19 @@ impl Repos {
     }
 }
 
+/// Best effort: a failure here must not keep the extension from starting.
+pub async fn settle_interrupted_runs(repos: &Repos) {
+    match repos
+        .runs
+        .settle_interrupted(chrono::Utc::now().timestamp())
+        .await
+    {
+        Ok(0) => {}
+        Ok(runs) => tracing::info!(runs, "ended runs interrupted by a host restart"),
+        Err(err) => tracing::warn!(error = %err, "could not end interrupted runs"),
+    }
+}
+
 pub async fn build_repos(pool: Arc<dyn HostStoragePool>) -> crate::domain::Result<Repos> {
     let sqlite = pool
         .acquire()

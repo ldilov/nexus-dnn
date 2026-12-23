@@ -18,6 +18,7 @@ pub mod manager;
 pub mod matchmaker;
 pub mod notifications;
 pub mod progress_log;
+pub mod release_memory;
 pub mod repo;
 pub mod sqlite;
 pub mod stdio_lease;

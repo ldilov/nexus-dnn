@@ -45,8 +45,7 @@ pub fn worker_ceiling() -> usize {
 /// Spawn a background task that releases idle leases after
 /// `EMOTIONTTS_LEASE_IDLE_SECS` seconds of inactivity (default 600).
 ///
-/// The watcher ticks every 30 s and stops any pool provider whose
-/// [`LeaseProvider::idle_for`] reports elapsed time ≥ the configured budget.
+/// The watcher ticks every 30 s; see [`LeaseProviderPool::release_idle`].
 /// Releasing frees a worker's VRAM while the user is away; the next
 /// `spawn_if_needed` call re-acquires at the cost of a cold-boot.
 pub fn spawn_idle_watcher_pooled(pool: Arc<LeaseProviderPool>) -> JoinHandle<()> {
@@ -59,25 +58,7 @@ pub fn spawn_idle_watcher_pooled(pool: Arc<LeaseProviderPool>) -> JoinHandle<()>
         let mut tick = tokio::time::interval(Duration::from_secs(30));
         loop {
             tick.tick().await;
-            for provider in pool.providers() {
-                if let Some(elapsed) = provider.idle_for().await {
-                    if elapsed >= idle {
-                        if let Err(err) = provider.stop().await {
-                            tracing::warn!(
-                                target: "emotion_tts::dispatch",
-                                error = %err,
-                                "lease idle release failed"
-                            );
-                        } else {
-                            tracing::info!(
-                                target: "emotion_tts::dispatch",
-                                idle_secs = elapsed.as_secs(),
-                                "released idle lease"
-                            );
-                        }
-                    }
-                }
-            }
+            pool.release_idle(idle).await;
         }
     })
 }

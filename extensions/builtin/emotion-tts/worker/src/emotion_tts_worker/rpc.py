@@ -44,6 +44,7 @@ class Methods:
     SETTINGS_APPLY = "settings.apply"
     MODEL_LOAD = "model.load"
     MODEL_UNLOAD = "model.unload"
+    MODEL_PRIME = "model.prime"
     SYNTHESIZE = "synthesize"
     SYNTHESIZE_BATCH = "synthesize.batch"
     VOICE_PROBE = "voice.probe"

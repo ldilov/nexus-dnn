@@ -119,6 +119,15 @@ def register_phase4_handlers(
         except ModelLoadFailedError as exc:
             raise _RpcErrorProxy(exc.rpc_error()) from exc
 
+    async def prime_model(_: Any) -> dict[str, Any]:
+        if adapter is None:
+            raise ModelLoadFailedError("adapter is not configured")
+        started = time.monotonic()
+        await asyncio.to_thread(adapter.prime)
+        seconds = round(time.monotonic() - started, 2)
+        worker.logger.info("model.primed", seconds=seconds)
+        return {"primed": True, "seconds": seconds}
+
     async def unload_model(_: Any) -> dict[str, Any]:
         freed_mb = await asyncio.to_thread(adapter.unload) if adapter is not None else 0
         return handle_unload_model(vram_freed_mb=freed_mb)
@@ -221,6 +230,7 @@ def register_phase4_handlers(
     worker.register(Methods.MODEL_LOAD, load_model)
     worker.register("model.ensure", ensure_model)
     worker.register(Methods.MODEL_UNLOAD, unload_model)
+    worker.register(Methods.MODEL_PRIME, prime_model)
     worker.register(RELEASE_MEMORY, release_memory, replace=True)
     worker.register(Methods.CANCEL, cancel)
     worker.register("voice.preprocess", voice_preprocess)

@@ -16,6 +16,7 @@ import hashlib
 import importlib
 import math
 import re
+import tempfile
 import threading
 import time
 import uuid
@@ -43,6 +44,24 @@ DEFAULT_GENERATION = {
     "length_penalty": 0.0,
     "max_mel_tokens": 3000,
 }
+
+
+PRIME_TEXT = "Ready."
+PRIME_BEAMS = 5
+PRIME_MEL_TOKENS = 40
+TONE_SAMPLE_RATE = 22_050
+TONE_SECONDS = 3
+TONE_HZ = 180.0
+TONE_LEVEL = 0.2
+
+
+def _write_tone(path: Path) -> None:
+    import numpy as np
+    import soundfile as sf
+
+    seconds = np.arange(TONE_SAMPLE_RATE * TONE_SECONDS) / TONE_SAMPLE_RATE
+    wave = TONE_LEVEL * np.sin(2 * np.pi * TONE_HZ * seconds)
+    sf.write(str(path), wave.astype(np.float32), TONE_SAMPLE_RATE)
 
 
 def _nvcc_supports_kernel_arch() -> bool:
@@ -336,6 +355,36 @@ class IndexTtsAdapter:
             _ckpt(f"emitted on_stage(loading_s2mel) — ensure_model done "
                   f"(total {_time.monotonic() - t0:.1f}s, "
                   f"ctor share {_time.monotonic() - t_ctor:.1f}s)")
+
+    def prime(self) -> None:
+        """Run one short throwaway synthesis so first-use imports and GPU setup are done.
+
+        The voice is a generated tone: switching to a real voice later costs well under a second.
+        """
+        import torch
+
+        self.ensure_model()
+        with tempfile.TemporaryDirectory(prefix="emotiontts-prime-") as folder:
+            voice = Path(folder) / "tone.wav"
+            _write_tone(voice)
+            segment = SynthesisSegment(
+                segment_id="prime",
+                global_index=0,
+                text=PRIME_TEXT,
+                speaker_audio_abs=str(voice),
+                output_target_abs=str(Path(folder) / "unused.wav"),
+                emotion_mode="none",
+                generation={"num_beams": PRIME_BEAMS, "max_mel_tokens": PRIME_MEL_TOKENS},
+            )
+            with torch.no_grad(), warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                self._infer_phrase(
+                    bounded=True,
+                    spk_audio_prompt=str(voice),
+                    text=PRIME_TEXT,
+                    output_path=None,
+                    **self._build_infer_kwargs(segment),
+                )
 
     def _ensure_qwen(self, on_stage: Callable[[str], None] | None = None) -> None:
         if self._qwen_ready:

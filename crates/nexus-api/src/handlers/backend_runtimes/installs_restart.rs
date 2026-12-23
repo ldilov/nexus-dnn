@@ -137,6 +137,7 @@ pub async fn restart(
                 owner_kind: acquire_opts.owner_kind,
                 owner_ref: acquire_opts.owner_ref,
                 idle_reapable: acquire_opts.idle_reapable,
+                yields_memory: false,
             },
         )
         .await;

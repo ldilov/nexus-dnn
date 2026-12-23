@@ -238,6 +238,14 @@ impl BackendClient {
 /// Kept as a trait so the extension can test against a mock (see
 /// `rust/tests/fixtures/mock_backend.rs`) without importing the host's
 /// concrete `backend-runtime-installs` crate (Principle XIII).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuStatus {
+    pub free_mib: u64,
+    pub total_mib: u64,
+    pub is_low: bool,
+}
+
 #[async_trait]
 pub trait LeaseFactory: Send + Sync {
     async fn acquire(&self) -> Result<SharedLease>;
@@ -263,6 +271,14 @@ pub trait LeaseFactory: Send + Sync {
         }
         Ok(lease)
     }
+
+    /// Free GPU memory before a live worker loads its model again.
+    async fn make_gpu_room(&self) {}
+
+    /// Card-wide memory, judged against what a loaded or a cold worker needs.
+    async fn gpu_status(&self, _is_warm: bool) -> Option<GpuStatus> {
+        None
+    }
 }
 
 /// Lazy lease holder implementing the Q1 lifecycle: acquire once on first
@@ -276,13 +292,32 @@ pub struct LeaseProvider {
     /// real `worker_version` + `model_family_id` for the cache key
     /// without paying for a cold-start handshake on every cache check.
     cached_handshake: Arc<Mutex<Option<HandshakeInfo>>>,
+    last_activity: std::sync::Mutex<Option<std::time::Instant>>,
+    priming: std::sync::atomic::AtomicBool,
+}
+
+/// Longer than any stalled first synthesis seen so far (10 minutes under GPU memory pressure).
+const PRIME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
+
+struct PrimingFlag<'a>(&'a std::sync::atomic::AtomicBool);
+
+impl<'a> PrimingFlag<'a> {
+    fn raise(flag: &'a std::sync::atomic::AtomicBool) -> Self {
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        Self(flag)
+    }
+}
+
+impl Drop for PrimingFlag<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 struct LeaseSlot {
     quarantined: bool,
     client: Option<BackendClient>,
     model_family: Option<String>,
-    last_activity: Option<std::time::Instant>,
 }
 
 impl Default for LeaseSlot {
@@ -291,7 +326,6 @@ impl Default for LeaseSlot {
             quarantined: false,
             client: None,
             model_family: None,
-            last_activity: None,
         }
     }
 }
@@ -303,6 +337,8 @@ impl LeaseProvider {
             factory,
             state: Mutex::new(LeaseSlot::default()),
             cached_handshake: Arc::new(Mutex::new(None)),
+            last_activity: std::sync::Mutex::new(None),
+            priming: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -390,6 +426,7 @@ impl LeaseProvider {
             result = async {
                 let mut info = client.call::<_, HandshakeInfo>(rpc::methods::HANDSHAKE, &handshake_params).await?;
                 if info.model_present == Some(false) {
+                    self.factory.make_gpu_room().await;
                     client.call_with_timeout::<_, serde_json::Value>(rpc::methods::MODEL_LOAD, &serde_json::json!({}), std::time::Duration::from_secs(600)).await?;
                     info = client.call::<_, HandshakeInfo>(rpc::methods::HANDSHAKE, &handshake_params).await?;
                 }
@@ -433,7 +470,7 @@ impl LeaseProvider {
         }
         slot.client = Some(client.clone());
         slot.model_family = Some(family_id);
-        slot.last_activity = Some(std::time::Instant::now());
+        self.touch();
 
         Ok(client)
     }
@@ -470,15 +507,52 @@ impl LeaseProvider {
         self.spawn_if_needed().await
     }
 
-    /// Returns `Some(elapsed)` when a live lease exists, or `None` when no
-    /// lease has been acquired. The idle-release watcher uses this to decide
-    /// whether to call `stop()`.
+    /// Time since the worker was last handed out or returned; `None` without a lease.
+    /// Says nothing about work in progress: see `LeaseProviderPool::release_idle`.
     pub async fn idle_for(&self) -> Option<std::time::Duration> {
         let slot = self.state.lock().await;
         if slot.client.is_none() {
             return None;
         }
-        slot.last_activity.map(|t| t.elapsed())
+        self.last_activity
+            .lock()
+            .expect("activity mutex poisoned")
+            .map(|at| at.elapsed())
+    }
+
+    pub async fn gpu_status(&self) -> Option<GpuStatus> {
+        let is_warm = self.current().await.is_some();
+        self.factory.gpu_status(is_warm).await
+    }
+
+    /// Restart the idle clock.
+    pub fn touch(&self) {
+        *self.last_activity.lock().expect("activity mutex poisoned") =
+            Some(std::time::Instant::now());
+    }
+
+    /// True while warmup runs its first synthesis, before the worker is really ready.
+    #[must_use]
+    pub fn is_priming(&self) -> bool {
+        self.priming.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Run one throwaway synthesis so the first real request skips the cold path.
+    /// A worker that cannot finish it is stopped, because it would refuse real work.
+    pub async fn prime(&self, client: &BackendClient) -> Result<()> {
+        let _priming = PrimingFlag::raise(&self.priming);
+        let outcome = client
+            .call_with_timeout::<_, serde_json::Value>(
+                rpc::methods::MODEL_PRIME,
+                &serde_json::json!({}),
+                PRIME_TIMEOUT,
+            )
+            .await;
+        if matches!(outcome, Err(EmotionTtsError::Timeout { .. })) {
+            self.stop().await?;
+        }
+        self.touch();
+        outcome.map(|_| ())
     }
 }
 

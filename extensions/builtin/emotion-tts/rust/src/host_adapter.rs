@@ -28,6 +28,7 @@ use crate::host_contract::{
 };
 
 use nexus_backend_runtimes::generic::enums::LeaseState as HostLeaseState;
+use nexus_backend_runtimes::generic::gpu::GpuGuard;
 use nexus_backend_runtimes::generic::ids::RuntimeLeaseId as HostLeaseId;
 use nexus_backend_runtimes::generic::install_ctx::LaunchSpec;
 use nexus_backend_runtimes::generic::leases::error::LeaseError as HostLeaseError;
@@ -43,7 +44,13 @@ pub struct EmotionTtsLeaseFactory {
     extension_data_dir: PathBuf,
     model_locator: Option<Arc<dyn ModelArtifactLocator>>,
     failed_cleanup: tokio::sync::Mutex<Vec<Arc<StdioLease>>>,
+    gpu: Option<Arc<GpuGuard>>,
 }
+
+/// Model weights plus a ten-beam synthesis, measured at 6 to 8 GB.
+const COLD_START_NEEDS_MIB: u64 = 7_000;
+/// Headroom a loaded worker still needs for one phrase.
+const WARM_RUN_NEEDS_MIB: u64 = 1_000;
 
 impl EmotionTtsLeaseFactory {
     pub fn new(
@@ -56,7 +63,14 @@ impl EmotionTtsLeaseFactory {
             extension_data_dir,
             model_locator,
             failed_cleanup: tokio::sync::Mutex::new(Vec::new()),
+            gpu: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_gpu_guard(mut self, gpu: Option<Arc<GpuGuard>>) -> Self {
+        self.gpu = gpu;
+        self
     }
 
     async fn release_failed_acquisition(&self, inner: &Arc<StdioLease>) -> ExtResult<()> {
@@ -156,6 +170,7 @@ impl ExtLeaseFactory for EmotionTtsLeaseFactory {
         if cancel.is_cancelled() {
             return Err(EmotionTtsError::Cancelled);
         }
+        self.make_gpu_room().await;
         let lease_id = HostLeaseId::new();
         let inner = StdioLease::spawn(launch, lease_id).await.map_err(|e| {
             EmotionTtsError::RuntimeUnavailable(format!("worker spawn failed: {e}"))
@@ -289,7 +304,32 @@ impl ExtLeaseFactory for EmotionTtsLeaseFactory {
             }
         }
 
-        Ok(Arc::new(EmotionTtsLeaseAdapter::new(inner)) as SharedLease)
+        if let Some(gpu) = &self.gpu {
+            gpu.offer(crate::register::EXTENSION_ID, inner.clone())
+                .await;
+        }
+        Ok(Arc::new(EmotionTtsLeaseAdapter::new(inner, self.gpu.clone())) as SharedLease)
+    }
+
+    async fn make_gpu_room(&self) {
+        if let Some(gpu) = &self.gpu {
+            gpu.make_room(crate::register::EXTENSION_ID, COLD_START_NEEDS_MIB)
+                .await;
+        }
+    }
+
+    async fn gpu_status(&self, is_warm: bool) -> Option<crate::backend_client::GpuStatus> {
+        let memory = self.gpu.as_ref()?.memory().await?;
+        let needed_mib = if is_warm {
+            WARM_RUN_NEEDS_MIB
+        } else {
+            COLD_START_NEEDS_MIB
+        };
+        Some(crate::backend_client::GpuStatus {
+            free_mib: memory.free_mib,
+            total_mib: memory.total_mib,
+            is_low: memory.free_mib < needed_mib,
+        })
     }
 }
 
@@ -334,13 +374,15 @@ struct EmotionTtsLeaseAdapter {
     // Extension-side lease id minted at adapter construction. The host's
     // RuntimeLeaseId is a UUID; the extension's is a ULID-shaped newtype
     ext_id: RuntimeLeaseId,
+    gpu: Option<Arc<GpuGuard>>,
 }
 
 impl EmotionTtsLeaseAdapter {
-    fn new(inner: Arc<StdioLease>) -> Self {
+    fn new(inner: Arc<StdioLease>, gpu: Option<Arc<GpuGuard>>) -> Self {
         Self {
             inner,
             ext_id: RuntimeLeaseId::new(),
+            gpu,
         }
     }
 }
@@ -397,6 +439,9 @@ impl ExtLease for EmotionTtsLeaseAdapter {
     }
 
     async fn release(&self) -> Result<(), ExtLeaseError> {
+        if let Some(gpu) = &self.gpu {
+            gpu.withdraw(&self.inner.id()).await;
+        }
         self.inner.release().await.map_err(map_error_host_to_ext)
     }
 }

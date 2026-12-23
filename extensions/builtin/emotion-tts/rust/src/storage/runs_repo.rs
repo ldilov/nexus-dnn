@@ -188,4 +188,31 @@ impl RunsRepo for SqliteRunsRepo {
         .map_err(to_err)?;
         Ok(())
     }
+
+    async fn settle_interrupted(&self, at: i64) -> RepoResult<u64> {
+        let mut tx = self.pool.begin().await.map_err(to_err)?;
+        sqlx::query(
+            "UPDATE ext_emotion_tts__utterances SET status = 'cancelled' \
+             WHERE status IN ('queued', 'running') AND run_id IN \
+             (SELECT run_id FROM ext_emotion_tts__runs WHERE status IN ('queued', 'running'))",
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(to_err)?;
+        let settled = sqlx::query(
+            "UPDATE ext_emotion_tts__runs SET \
+             status = CASE WHEN EXISTS (SELECT 1 FROM ext_emotion_tts__utterances u \
+               WHERE u.run_id = ext_emotion_tts__runs.run_id AND u.status = 'completed') \
+               THEN 'partial' ELSE 'failed' END, \
+             finished_at = ?, error_category = 'interrupted', \
+             error_detail = 'The app closed or restarted while this run was in progress.' \
+             WHERE status IN ('queued', 'running')",
+        )
+        .bind(at)
+        .execute(&mut *tx)
+        .await
+        .map_err(to_err)?;
+        tx.commit().await.map_err(to_err)?;
+        Ok(settled.rows_affected())
+    }
 }

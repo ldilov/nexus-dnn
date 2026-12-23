@@ -51,6 +51,7 @@ pub struct EmotionTtsProviderResources {
     /// users upload via the mapping editor). When `None`, the voice-assets
     /// router falls back to a 503 stub and the recipe page can't load.
     pub artifact_store: Option<Arc<dyn HostArtifactStore>>,
+    pub gpu_guard: Option<Arc<nexus_backend_runtimes::generic::gpu::GpuGuard>>,
 }
 
 impl EmotionTtsProviderResources {
@@ -61,7 +62,17 @@ impl EmotionTtsProviderResources {
             host_data_dir: None,
             model_locator: None,
             artifact_store: None,
+            gpu_guard: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_gpu_guard(
+        mut self,
+        gpu_guard: Arc<nexus_backend_runtimes::generic::gpu::GpuGuard>,
+    ) -> Self {
+        self.gpu_guard = Some(gpu_guard);
+        self
     }
 
     /// Builder-style: attach a host-side artifact store for voice uploads.
@@ -207,6 +218,7 @@ impl EmotionTtsRouterProvider {
         }
 
         let repos = Repos::from_pool(self.resources.pool.clone());
+        crate::storage::settle_interrupted_runs(&repos).await;
         let queue = Arc::new(RuntimeQueue::new());
         // Construct the real StdioLease-backed factory if the host wired in
         // both filesystem dirs; otherwise fall back to the stub that surfaces
@@ -216,11 +228,14 @@ impl EmotionTtsRouterProvider {
         ) {
             (Some(ext_dir), Some(host_data_dir)) => {
                 let factory_data_dir = host_data_dir.join("extensions").join(EXTENSION_ID);
-                Arc::new(EmotionTtsLeaseFactory::new(
-                    ext_dir,
-                    factory_data_dir,
-                    self.resources.model_locator.clone(),
-                ))
+                Arc::new(
+                    EmotionTtsLeaseFactory::new(
+                        ext_dir,
+                        factory_data_dir,
+                        self.resources.model_locator.clone(),
+                    )
+                    .with_gpu_guard(self.resources.gpu_guard.clone()),
+                )
             }
             _ => Arc::new(StubLeaseFactory),
         };

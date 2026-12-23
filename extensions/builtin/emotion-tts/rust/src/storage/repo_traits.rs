@@ -348,6 +348,9 @@ pub trait RunsRepo: Send + Sync {
     /// per-utterance edit handler so the run-detail UI can surface a
     /// "rebuild export" CTA. Idempotent.
     async fn set_export_zip_stale(&self, id: &RunId) -> RepoResult<()>;
+    /// End every run a previous host process left queued or running, with its lines.
+    /// Call once at startup, before the dispatcher starts. Returns the number of runs ended.
+    async fn settle_interrupted(&self, at: i64) -> RepoResult<u64>;
 }
 
 #[async_trait]

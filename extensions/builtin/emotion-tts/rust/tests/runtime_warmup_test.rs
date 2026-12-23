@@ -573,3 +573,116 @@ async fn warmup_awaits_model_load_per_warmed_worker() {
     .await;
     assert!(warm_ok, "the requested workers should report Ready");
 }
+
+/// Worker whose first synthesis blocks until the test lets it finish.
+struct SlowPrimeLease {
+    id: RuntimeLeaseId,
+    finish: Arc<tokio::sync::Semaphore>,
+    calls: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl BackendRuntimeLease for SlowPrimeLease {
+    fn id(&self) -> RuntimeLeaseId {
+        self.id.clone()
+    }
+    fn state(&self) -> LeaseState {
+        LeaseState::Ready
+    }
+    async fn send_rpc(
+        &self,
+        method: &str,
+        _params: serde_json::Value,
+    ) -> Result<serde_json::Value, LeaseError> {
+        self.calls.lock().unwrap().push(method.to_owned());
+        if method == "model.prime" {
+            let _finished = self.finish.acquire().await.unwrap();
+        }
+        Ok(serde_json::json!({}))
+    }
+    async fn subscribe_notifications(&self) -> NotificationStream {
+        futures::stream::iter(Vec::<NotificationEnvelope>::new()).boxed()
+    }
+    async fn release(&self) -> Result<(), LeaseError> {
+        Ok(())
+    }
+}
+
+struct SlowPrimeFactory {
+    finish: Arc<tokio::sync::Semaphore>,
+    calls: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl LeaseFactory for SlowPrimeFactory {
+    async fn acquire(&self) -> DomainResult<SharedLease> {
+        Ok(Arc::new(SlowPrimeLease {
+            id: RuntimeLeaseId::new(),
+            finish: self.finish.clone(),
+            calls: self.calls.clone(),
+        }))
+    }
+}
+
+async fn badge(router: &axum::Router) -> String {
+    let request = Request::builder()
+        .uri("/runtime/health")
+        .body(Body::empty())
+        .unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    body["badge"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn runtime_is_not_ready_until_the_first_synthesis_is_done() {
+    let finish = Arc::new(tokio::sync::Semaphore::new(0));
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let factory = Arc::new(SlowPrimeFactory {
+        finish: finish.clone(),
+        calls: calls.clone(),
+    });
+    let provider = Arc::new(LeaseProvider::new(factory.clone()));
+    let pool = Arc::new(LeaseProviderPool::with_ceiling(
+        factory,
+        provider.clone(),
+        1,
+    ));
+    let router = build_router_with_families(
+        Repos::from_pool(fresh_pool().await),
+        Arc::new(RuntimeQueue::new()),
+        "0.0.0-test",
+        Some(provider),
+        Some(pool.clone()),
+        None,
+        Arc::new(RunChannelRegistry::new()),
+        Arc::new(FamilyRegistry::new(Vec::new())),
+        default_reconciler(),
+    );
+
+    post_start(&router, json!({})).await;
+    let priming = poll_until(|| {
+        let calls = calls.clone();
+        async move {
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|call| call == "model.prime")
+        }
+    })
+    .await;
+    assert!(priming, "warmup must run a first synthesis");
+    assert_eq!(badge(&router).await, "starting");
+    assert_eq!(pool.warm_counts().await, (1, 0));
+
+    finish.add_permits(1);
+    let warm = poll_until(|| {
+        let pool = pool.clone();
+        async move { pool.warm_counts().await == (0, 1) }
+    })
+    .await;
+    assert!(warm);
+    assert_eq!(badge(&router).await, "ready");
+}

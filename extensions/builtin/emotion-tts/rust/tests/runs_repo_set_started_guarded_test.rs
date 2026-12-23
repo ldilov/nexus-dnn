@@ -172,3 +172,57 @@ async fn set_started_guarded_returns_false_for_unknown_run() {
         .unwrap();
     assert!(!promoted, "missing row must report no-op");
 }
+
+async fn insert_line(repos: &Repos, run: &RunId, index: i64, status: &str) {
+    sqlx::query(
+        "INSERT INTO ext_emotion_tts__utterances \
+         (utterance_id, run_id, global_index, character_display, character_sanitised, \
+          character_index, text, source_line_number, status) \
+         VALUES (?, ?, ?, 'Bob', 'Bob', 1, 'Hello', 1, ?)",
+    )
+    .bind(format!("{}-{index}", run.as_str()))
+    .bind(run.as_str())
+    .bind(index)
+    .bind(status)
+    .execute(&repos.pool)
+    .await
+    .unwrap();
+}
+
+async fn line_statuses(repos: &Repos, run: &RunId) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT status FROM ext_emotion_tts__utterances WHERE run_id = ? ORDER BY global_index",
+    )
+    .bind(run.as_str())
+    .fetch_all(&repos.pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn interrupted_runs_end_at_startup_and_finished_runs_stay_untouched() {
+    let (repos, dep) = setup().await;
+    let queued = insert_run(&repos, &dep, "queued").await;
+    let half_done = insert_run(&repos, &dep, "running").await;
+    insert_line(&repos, &half_done, 1, "completed").await;
+    insert_line(&repos, &half_done, 2, "running").await;
+    insert_line(&repos, &half_done, 3, "queued").await;
+    let done = insert_run(&repos, &dep, "completed").await;
+
+    assert_eq!(repos.runs.settle_interrupted(777).await.unwrap(), 2);
+    assert_eq!(repos.runs.settle_interrupted(888).await.unwrap(), 0);
+
+    let queued = repos.runs.get(&queued).await.unwrap().unwrap();
+    assert_eq!(queued.status, "failed");
+    assert_eq!(queued.finished_at, Some(777));
+    assert_eq!(queued.error_category.as_deref(), Some("interrupted"));
+    let half_done_row = repos.runs.get(&half_done).await.unwrap().unwrap();
+    assert_eq!(half_done_row.status, "partial");
+    assert_eq!(
+        line_statuses(&repos, &half_done).await,
+        ["completed", "cancelled", "cancelled"]
+    );
+    let done = repos.runs.get(&done).await.unwrap().unwrap();
+    assert_eq!(done.status, "completed");
+    assert_eq!(done.error_category, None);
+}

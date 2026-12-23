@@ -23,6 +23,21 @@ use crate::storage::Repos;
 #[path = "commit_tests.rs"]
 mod commit_tests;
 
+async fn log_gpu(lease_provider: &LeaseProvider, run_id: &str, moment: &str) {
+    let Some(gpu) = lease_provider.gpu_status().await else {
+        return;
+    };
+    tracing::info!(
+        target: "emotion_tts::dispatch",
+        run_id,
+        moment,
+        free_mib = gpu.free_mib,
+        total_mib = gpu.total_mib,
+        is_low = gpu.is_low,
+        "GPU memory around run"
+    );
+}
+
 pub(crate) async fn process_one(
     qrun: QueuedRun,
     repos: Repos,
@@ -48,6 +63,7 @@ pub(crate) async fn process_one(
         lifecycle = "dispatched",
         "run dispatched"
     );
+    log_gpu(&lease_provider, &run_id_str, "before").await;
 
     let result = dispatch_inner(
         &qrun,
@@ -60,6 +76,8 @@ pub(crate) async fn process_one(
         workers,
     )
     .await;
+
+    log_gpu(&lease_provider, &run_id_str, "after").await;
 
     let terminal_status = match result {
         Ok(status) => status,

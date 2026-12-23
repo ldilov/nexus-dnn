@@ -14,6 +14,7 @@ pub mod methods {
     pub const SETTINGS_APPLY: &str = "settings.apply";
     pub const MODEL_LOAD: &str = "model.load";
     pub const MODEL_UNLOAD: &str = "model.unload";
+    pub const MODEL_PRIME: &str = "model.prime";
     pub const SYNTHESIZE: &str = "synthesize";
     pub const SYNTHESIZE_BATCH: &str = "synthesize.batch";
     pub const VOICE_PROBE: &str = "voice.probe";

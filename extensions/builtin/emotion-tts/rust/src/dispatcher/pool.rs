@@ -117,6 +117,9 @@ impl LeaseProviderPool {
         for provider in &self.all {
             if let Some(client) = provider.current().await {
                 match client.lease().state() {
+                    crate::host_contract::LeaseState::Ready if provider.is_priming() => {
+                        warming += 1;
+                    }
                     crate::host_contract::LeaseState::Ready => warm += 1,
                     crate::host_contract::LeaseState::Starting => warming += 1,
                     _ => {}
@@ -166,6 +169,52 @@ impl LeaseProviderPool {
         Some(self.checkout(permit))
     }
 
+    /// Stop every worker that no run holds and that was last used `budget` or longer ago.
+    /// Each worker is reserved first, so a run can neither lose it nor start on it meanwhile.
+    pub async fn release_idle(&self, budget: std::time::Duration) -> usize {
+        let mut released = 0;
+        for provider in &self.all {
+            let Some(_reserved) = self.reserve(provider) else {
+                continue;
+            };
+            let Some(idle) = provider.idle_for().await.filter(|idle| *idle >= budget) else {
+                continue;
+            };
+            match provider.stop().await {
+                Ok(()) => {
+                    released += 1;
+                    tracing::info!(
+                        target: "emotion_tts::dispatch",
+                        idle_secs = idle.as_secs(),
+                        "released idle lease"
+                    );
+                }
+                Err(err) => tracing::warn!(
+                    target: "emotion_tts::dispatch",
+                    error = %err,
+                    "lease idle release failed"
+                ),
+            }
+        }
+        released
+    }
+
+    /// Take one specific worker out of circulation, or `None` when a run holds it.
+    fn reserve(&self, wanted: &Arc<LeaseProvider>) -> Option<IdleReservation> {
+        let permit = self.sem.clone().try_acquire_owned().ok()?;
+        let mut available = self.available.lock().expect("pool mutex poisoned");
+        let position = available
+            .iter()
+            .position(|provider| Arc::ptr_eq(provider, wanted))?;
+        let provider = available.remove(position);
+        Some(IdleReservation {
+            provider,
+            position,
+            available: self.available.clone(),
+            _permit: permit,
+        })
+    }
+
     fn checkout(&self, permit: OwnedSemaphorePermit) -> PooledProvider {
         let provider = self
             .available
@@ -181,7 +230,25 @@ impl LeaseProviderPool {
     }
 }
 
+/// Holds an unused worker for the idle sweep; returns it to its old place, idle clock untouched.
+struct IdleReservation {
+    provider: Arc<LeaseProvider>,
+    position: usize,
+    available: Arc<StdMutex<Vec<Arc<LeaseProvider>>>>,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Drop for IdleReservation {
+    fn drop(&mut self) {
+        if let Ok(mut available) = self.available.lock() {
+            let position = self.position.min(available.len());
+            available.insert(position, self.provider.clone());
+        }
+    }
+}
+
 /// RAII guard returning a borrowed provider to the pool on drop.
+/// The idle clock restarts then, so a long run is not followed by an instant release.
 pub struct PooledProvider {
     provider: Option<Arc<LeaseProvider>>,
     available: Arc<StdMutex<Vec<Arc<LeaseProvider>>>>,
@@ -201,6 +268,7 @@ impl PooledProvider {
 impl Drop for PooledProvider {
     fn drop(&mut self) {
         if let Some(p) = self.provider.take() {
+            p.touch();
             if let Ok(mut avail) = self.available.lock() {
                 avail.push(p);
             }
@@ -322,6 +390,61 @@ mod tests {
             Arc::ptr_eq(&again.provider(), &primary),
             "after runs finish, the next acquire must reuse the warm primary"
         );
+    }
+
+    fn counting_pool(ceiling: usize) -> (LeaseProviderPool, Arc<AtomicUsize>) {
+        let released = Arc::new(AtomicUsize::new(0));
+        let factory = Arc::new(CountingLeaseFactory {
+            released: released.clone(),
+        });
+        let primary = Arc::new(LeaseProvider::new(factory.clone()));
+        let pool = LeaseProviderPool::with_ceiling(factory, primary, ceiling);
+        (pool, released)
+    }
+
+    const NO_WAIT: std::time::Duration = std::time::Duration::ZERO;
+
+    #[tokio::test]
+    async fn idle_release_spares_a_worker_whose_run_is_still_going() {
+        let (pool, released) = counting_pool(1);
+        let running = pool.acquire().await;
+        running.provider().spawn_if_needed().await.unwrap();
+
+        assert_eq!(pool.release_idle(NO_WAIT).await, 0);
+        assert_eq!(released.load(Ordering::SeqCst), 0);
+
+        drop(running);
+        assert_eq!(pool.release_idle(NO_WAIT).await, 1);
+        assert_eq!(released.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn idle_clock_restarts_when_a_run_ends() {
+        let (pool, _) = counting_pool(1);
+        let running = pool.acquire().await;
+        let provider = running.provider();
+        provider.spawn_if_needed().await.unwrap();
+        let run_length = std::time::Duration::from_millis(60);
+        tokio::time::sleep(run_length).await;
+        drop(running);
+
+        assert!(provider.idle_for().await.unwrap() < run_length);
+        assert_eq!(pool.release_idle(run_length).await, 0);
+    }
+
+    #[tokio::test]
+    async fn idle_sweep_keeps_the_clock_and_the_hand_out_order() {
+        let (pool, _) = counting_pool(3);
+        let wait = std::time::Duration::from_millis(40);
+        pool.primary().spawn_if_needed().await.unwrap();
+        tokio::time::sleep(wait).await;
+
+        assert_eq!(pool.release_idle(wait * 100).await, 0);
+        assert!(pool.primary().idle_for().await.unwrap() >= wait);
+        let first = pool.acquire().await;
+        assert!(Arc::ptr_eq(&first.provider(), &pool.primary()));
+        let second = pool.acquire().await;
+        assert!(Arc::ptr_eq(&second.provider(), &pool.providers()[1]));
     }
 
     #[tokio::test]

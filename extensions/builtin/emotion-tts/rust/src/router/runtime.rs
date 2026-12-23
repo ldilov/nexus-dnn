@@ -66,6 +66,7 @@ async fn health_impl(state: &RuntimeState) -> Result<Value> {
     let workers_ceiling = crate::dispatcher::worker_ceiling();
     let workers_active = state.queue.current_max_in_flight();
     let (workers_warming, workers_warm) = state.pool.warm_counts().await;
+    let gpu = state.provider.gpu_status().await;
     let Some(client) = state.provider.current().await else {
         return Ok(json!({
             "badge": "stopped",
@@ -78,11 +79,16 @@ async fn health_impl(state: &RuntimeState) -> Result<Value> {
             "workersActive": workers_active,
             "workersWarm": workers_warm,
             "workersWarming": workers_warming,
+            "gpu": gpu,
         }));
     };
     // The badge is derived from the lease state, which lives in the host and
     // survives a browser reload. The worker HEALTH rpc is best-effort: while
-    let badge = lease_state_to_badge(client.lease().state());
+    let badge = if state.provider.is_priming() {
+        "starting"
+    } else {
+        lease_state_to_badge(client.lease().state())
+    };
     let resp: Value = client
         .call(methods::HEALTH, &json!({}))
         .await
@@ -98,6 +104,7 @@ async fn health_impl(state: &RuntimeState) -> Result<Value> {
         "workersActive": workers_active,
         "workersWarm": workers_warm,
         "workersWarming": workers_warming,
+        "gpu": gpu,
     }))
 }
 
@@ -242,7 +249,17 @@ async fn start(State(state): State<RuntimeState>, body: Option<Json<StartRequest
                     .call::<_, Value>(methods::MODEL_LOAD, &json!({}))
                     .await
                 {
-                    Ok(_) => loaded += 1,
+                    Ok(_) => {
+                        loaded += 1;
+                        if let Err(err) = provider.prime(&client).await {
+                            tracing::warn!(
+                                target: "emotion_tts::dispatch",
+                                provider = idx,
+                                error = %err,
+                                "runtime warmup: first synthesis failed; the first request will be slower"
+                            );
+                        }
+                    }
                     Err(err) => {
                         tracing::error!(
                             target: "emotion_tts::dispatch",

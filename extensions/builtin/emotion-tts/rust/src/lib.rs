@@ -191,6 +191,7 @@ pub async fn register(
     artifact_store: Option<Arc<dyn crate::host_contract::HostArtifactStore>>,
 ) -> crate::domain::Result<ExtensionHandle> {
     let repos = crate::storage::build_repos(pool).await?;
+    crate::storage::settle_interrupted_runs(&repos).await;
     let queue = Arc::new(RuntimeQueue::new());
     let provider = lease_factory
         .as_ref()
