@@ -308,6 +308,8 @@ export interface RenderRun {
   current_step?: number | null;
   total_steps?: number | null;
   post_fallbacks?: string[];
+  /** GPU memory was short when the current attempt started. */
+  gpu_memory_low?: boolean;
   /** Rung 7L observability: number of transparent VRAM-supervisor
    * restarts that have happened so far on this run. 0 for clean runs. */
   restart_count: number;
@@ -350,13 +352,28 @@ export interface RenderRunList {
   next_before: string | null;
 }
 
+const KEEPALIVE_MAX_BYTES = 60_000;
+
+/** Lets a small write finish when the page is refreshed or closed mid-request. */
+function survivesUnload(body: string): boolean {
+  return new TextEncoder().encode(body).length <= KEEPALIVE_MAX_BYTES;
+}
+
+function createRenderInit(body: string, idempotencyKey: string | undefined): RequestInit {
+  const init: RequestInit = { method: "POST", body, keepalive: survivesUnload(body) };
+  if (idempotencyKey === undefined) {
+    return init;
+  }
+  return { ...init, headers: { "Idempotency-Key": idempotencyKey } };
+}
+
 async function jsonRequest<T>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     ...init,
+    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
   if (!res.ok) {
     const body = await res.text();
@@ -385,25 +402,31 @@ export const ltxApi = {
       method: "POST",
       body: JSON.stringify(req),
     }),
-  createRender: (req: CreateRenderRequest, deploymentId?: string | null) =>
-    jsonRequest<{ id: string; status: string; runtime_profile: string }>(
+  createRender: (req: CreateRenderRequest, deploymentId?: string | null, idempotencyKey?: string) => {
+    const owned = deploymentId == null ? req : { ...req, deployment_id: deploymentId };
+    return jsonRequest<{ id: string; status: string; runtime_profile: string }>(
       "/renders",
-      {
-        method: "POST",
-        body: JSON.stringify(deploymentId == null ? req : { ...req, deployment_id: deploymentId }),
-      },
-    ),
+      createRenderInit(JSON.stringify(owned), idempotencyKey),
+    );
+  },
   getRender: (runId: string, signal?: AbortSignal) =>
     jsonRequest<RenderRun>(`/renders/${encodeURIComponent(runId)}`, signal ? { signal } : undefined),
-  listRenders: (limit: number, before?: string | null) =>
-    jsonRequest<RenderRunList>(
-      `/renders?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`,
-    ),
+  listRenders: (limit: number, before?: string | null, deploymentId?: string | null) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (before) {
+      query.set("before", before);
+    }
+    if (deploymentId) {
+      query.set("deployment_id", deploymentId);
+    }
+    return jsonRequest<RenderRunList>(`/renders?${query}`);
+  },
   cancel: (runId: string) =>
-    jsonRequest<void>(`/renders/${runId}/cancel`, { method: "POST" }),
+    jsonRequest<void>(`/renders/${runId}/cancel`, { method: "POST", keepalive: true }),
   retrySegment: (runId: string, segmentIndex: number) =>
     jsonRequest<void>(`/renders/${runId}/retry-segment`, {
       method: "POST",
+      keepalive: true,
       body: JSON.stringify({ segment_index: segmentIndex }),
     }),
   uploadInputImage: async (file: File): Promise<UploadedInputImage> => {

@@ -41,6 +41,7 @@ export function RunPanel(props: RunPanelProps): ReactElement {
       </div>
       {run ? (
         <ActiveRun
+          key={run.id}
           run={run}
           studioRun={studioRun}
           estimate={props.estimate}

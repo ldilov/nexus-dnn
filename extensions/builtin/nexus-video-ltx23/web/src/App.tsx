@@ -4,8 +4,10 @@ import {
   useId,
   useRef,
   useState,
+  type Dispatch,
   type FormEvent,
   type ReactElement,
+  type SetStateAction,
 } from "react";
 import useSWR from "swr";
 import {
@@ -19,12 +21,14 @@ import {
   type RenderPlan,
   type RenderRun,
   type RuntimeProfilePreference,
+  type RenderRunSummary,
   type RuntimeProfileSummary,
   type SceneSpec,
   type SchedulerChoice,
   type ModelQuant,
   type ModelOption,
   artifactUrl,
+  inputImageUrl,
   ltxApi,
   profileInstallApi,
   FOUNDRY_HREF,
@@ -34,9 +38,17 @@ import { EditorApp } from "./editor/EditorApp";
 import { WorkspaceErrorBoundary } from "./workspace_error_boundary";
 import { defaultGuidance, usesNegativePrompt } from "./request_capabilities";
 import { StudioApp } from "./studio/StudioApp";
+import { retryPoll } from "./studio/components/poll_retry";
+import { LEGACY_ACTIVE_RUN_KEY, loadActiveRunId, saveActiveRunId } from "./studio/components/run_model";
 import { StudioErrorBoundary } from "./studio/components/StudioErrorBoundary";
+import { isRejectedSubmit, submitRender } from "./studio/components/submit_guard";
+import { useRunRecovery } from "./studio/components/useRunRecovery";
 import { type AppView, ViewSwitch, loadView, saveView } from "./studio/components/ViewSwitch";
+import { isLtx25Profile } from "./studio/domain/build_request";
+import { loadLegacyDraft, saveLegacyDraft } from "./studio/domain/legacy_draft";
 import * as s from "./styles.css";
+
+const isLegacyRun = (row: RenderRunSummary): boolean => !isLtx25Profile(row.runtime_profile);
 
 const initialRequest: CreateRenderRequest = {
   prompt: "a slow cinematic dolly shot over a futuristic city at dusk",
@@ -69,7 +81,7 @@ export function App({ deploymentId = null, embedded = false, onViewChange }: {
       <ViewSwitch view={view} onChange={changeView} idPrefix={workspaceId} />
       <div role="tabpanel" id={`${workspaceId}-panel-studio`} aria-labelledby={`${workspaceId}-tab-studio`} hidden={view !== "studio"}>
         {visited.has("studio") ? (
-          <StudioErrorBoundary onOpenLegacy={() => changeView("legacy")}>
+          <StudioErrorBoundary deploymentId={deploymentId} onOpenLegacy={() => changeView("legacy")}>
             <StudioApp deploymentId={deploymentId} embedded={embedded} onEditRun={editRun} />
           </StudioErrorBoundary>
         ) : null}
@@ -82,18 +94,22 @@ export function App({ deploymentId = null, embedded = false, onViewChange }: {
         ) : null}
       </div>
       <div role="tabpanel" id={`${workspaceId}-panel-legacy`} aria-labelledby={`${workspaceId}-tab-legacy`} hidden={view !== "legacy"}>
-        {visited.has("legacy") ? <LegacyApp deploymentId={deploymentId} /> : null}
+        {visited.has("legacy") ? <LegacyApp deploymentId={deploymentId} active={view === "legacy"} /> : null}
       </div>
     </>
   );
 }
 
-function LegacyApp({ deploymentId }: { deploymentId: string | null }): ReactElement {
-  const [draft, setDraft] = useState<CreateRenderRequest>(initialRequest);
+function LegacyApp({ deploymentId, active }: { deploymentId: string | null; active: boolean }): ReactElement {
+  const [draft, setDraft] = useState<CreateRenderRequest>(() => loadLegacyDraft(initialRequest, deploymentId));
+  useEffect(() => {
+    saveLegacyDraft(draft, deploymentId);
+  }, [draft, deploymentId]);
   const [plan, setPlan] = useState<RenderPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const [planning, setPlanning] = useState(false);
-  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [activeRunId, setActiveRunId] = useState<string | null>(() => loadActiveRunId(deploymentId, LEGACY_ACTIVE_RUN_KEY));
+  useEffect(() => saveActiveRunId(activeRunId, deploymentId, LEGACY_ACTIVE_RUN_KEY), [activeRunId, deploymentId]);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -108,7 +124,7 @@ function LegacyApp({ deploymentId }: { deploymentId: string | null }): ReactElem
     { revalidateOnFocus: false },
   );
 
-  const { data: run, mutate: refetchRun } = useSWR<RenderRun | null>(
+  const { data: run, error: pollError, mutate: refetchRun } = useSWR<RenderRun | null>(
     activeRunId ? `ltx:renders:${activeRunId}` : null,
     () => (activeRunId ? ltxApi.getRender(activeRunId) : Promise.resolve(null)),
     {
@@ -129,8 +145,18 @@ function LegacyApp({ deploymentId }: { deploymentId: string | null }): ReactElem
         // segment-completion events bump us forward naturally.
         return 2000;
       },
+      onErrorRetry: retryPoll,
     },
   );
+  const { checking, settle, lookAgain } = useRunRecovery({
+    scope: deploymentId,
+    runId: activeRunId,
+    run: run ?? undefined,
+    pollError,
+    paused: submitting,
+    accepts: isLegacyRun,
+    watch: setActiveRunId,
+  });
 
   const handlePlan = useCallback(async () => {
     setPlanning(true);
@@ -150,15 +176,19 @@ function LegacyApp({ deploymentId }: { deploymentId: string | null }): ReactElem
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const result = await ltxApi.createRender(draft, deploymentId);
+      const result = await submitRender(draft, deploymentId);
+      settle();
       setActiveRunId(result.id);
       void refetchRun();
     } catch (e) {
       setSubmitError(e instanceof Error ? e.message : String(e));
+      if (!isRejectedSubmit(e)) {
+        lookAgain();
+      }
     } finally {
       setSubmitting(false);
     }
-  }, [draft, refetchRun, deploymentId]);
+  }, [draft, refetchRun, deploymentId, settle, lookAgain]);
 
   const handleCancel = useCallback(async () => {
     if (!activeRunId || cancelling) return;
@@ -208,6 +238,8 @@ function LegacyApp({ deploymentId }: { deploymentId: string | null }): ReactElem
           onSubmit={handleSubmit}
           planning={planning}
           submitting={submitting}
+          checking={checking}
+          active={active}
           plan={plan}
           planError={planError}
           submitError={submitError}
@@ -227,12 +259,14 @@ function LegacyApp({ deploymentId }: { deploymentId: string | null }): ReactElem
 
 interface FormPanelProps {
   draft: CreateRenderRequest;
-  onChange: (next: CreateRenderRequest) => void;
+  onChange: Dispatch<SetStateAction<CreateRenderRequest>>;
   profiles: RuntimeProfileSummary[];
   onPlan: () => void;
   onSubmit: () => void;
   planning: boolean;
   submitting: boolean;
+  checking: boolean;
+  active: boolean;
   plan: RenderPlan | null;
   planError: string | null;
   submitError: string | null;
@@ -246,6 +280,8 @@ function FormPanel({
   onSubmit,
   planning,
   submitting,
+  checking,
+  active,
   plan,
   planError,
   submitError,
@@ -254,17 +290,17 @@ function FormPanel({
     <K extends keyof CreateRenderRequest>(
       key: K,
       value: CreateRenderRequest[K],
-    ) => onChange({ ...draft, [key]: value }),
-    [draft, onChange],
+    ) => onChange((previous) => ({ ...previous, [key]: value })),
+    [onChange],
   );
 
   const handleFormSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      if (submitting || draft.prompt.trim().length === 0) return;
+      if (submitting || checking || draft.prompt.trim().length === 0) return;
       onSubmit();
     },
-    [submitting, draft.prompt, onSubmit],
+    [submitting, checking, draft.prompt, onSubmit],
   );
 
   return (
@@ -276,8 +312,9 @@ function FormPanel({
       </p>
 
       <div className={s.fieldRow}>
-        <InputImagePicker
+        <LegacyReferenceImage
           artifactId={draft.input_image_artifact_id}
+          active={active}
           onChange={(next) => update("input_image_artifact_id", next)}
         />
       </div>
@@ -472,7 +509,7 @@ function FormPanel({
         <button
           type="submit"
           className={s.button}
-          disabled={submitting || draft.prompt.trim().length === 0}
+          disabled={submitting || checking || draft.prompt.trim().length === 0}
           aria-busy={submitting}
         >
           {submitting ? "Submitting…" : "Generate video"}
@@ -488,6 +525,41 @@ function FormPanel({
 
       {plan ? <PlanBlock plan={plan} /> : null}
     </form>
+  );
+}
+
+interface LegacyReferenceImageProps {
+  artifactId: string | undefined;
+  active: boolean;
+  onChange: (next: string | undefined) => void;
+}
+
+/** Shows the host's copy of the image the next render uses; the picker listens for pastes only while visible. */
+function LegacyReferenceImage({ artifactId, active, onChange }: LegacyReferenceImageProps): ReactElement | null {
+  if (artifactId === undefined) {
+    return active ? <InputImagePicker artifactId={undefined} onChange={onChange} /> : null;
+  }
+  return (
+    <>
+      <span className={s.label}>Reference image</span>
+      <div className={s.dropzonePreview}>
+        <img
+          className={s.dropzoneThumb}
+          src={inputImageUrl(artifactId)}
+          alt="Reference frame to condition the first segment of the render."
+        />
+        <div className={s.meta}>artifact: {artifactId}</div>
+        <button
+          type="button"
+          className={s.dropzoneClearButton}
+          onClick={() => onChange(undefined)}
+          aria-label="Remove reference image"
+          title="Remove reference image"
+        >
+          ✕
+        </button>
+      </div>
+    </>
   );
 }
 

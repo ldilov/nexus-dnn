@@ -36,7 +36,7 @@ export function RunActions(props: RunActionsProps): ReactElement | null {
   const { run, studioRun, resumeIndex, notify, onToggleNotify, onFocusMonitor } = props;
   const terminal = isTerminal(run.status);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
-  const flow = useCancelFlow(studioRun.cancel, !terminal);
+  const flow = useCancelFlow(studioRun.cancel, !terminal, run.id);
 
   if (flow.state.phase !== "idle" && !terminal) {
     return (

@@ -8,6 +8,7 @@ export * from "./persist";
 export * from "./profile_d";
 export * from "./recommended";
 export * from "./reverse_request";
+export * from "./scoped_storage";
 export * from "./seed";
 export * from "./timeline";
 export * from "./types";

@@ -14,6 +14,7 @@ import {
   deliveredSpec,
   fallbackNotice,
   isTerminal,
+  memoryNotice,
   readFallbacks,
   readStep,
   remainingMs,
@@ -82,6 +83,7 @@ export function ActiveRun(props: ActiveRunProps): ReactElement {
   const left = remainingMs(run, now, estimate.segmentMs, estimate.finishingMs);
   const step = readStep(run);
   const notices = readFallbacks(run).map((code) => fallbackNotice(code, run));
+  const memory = memoryNotice(run);
   const spec = deliveredSpec(run, studioRun.current?.output);
   const artifact = run.status === "completed" && run.final_artifact_id ? run.final_artifact_id : null;
   const resumeIndex = resumeSegmentIndex(run);
@@ -130,6 +132,7 @@ export function ActiveRun(props: ActiveRunProps): ReactElement {
       <div className={css.progress} aria-hidden="true">
         <span className={css.progressFill} style={{ width: `${Math.max(2, percent)}%` }} />
       </div>
+      {memory ? <Banner tone="warn">{memory}</Banner> : null}
       <TimelineBar ranges={ranges} states={rangeStates(run, ranges)} />
       {run.error_code ? (
         <Banner tone="error">

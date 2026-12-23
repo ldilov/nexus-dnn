@@ -1,5 +1,6 @@
 import type { RenderRun, RenderRunSegment } from "../../api";
 import { rangesOfSegments } from "../domain/length";
+import { type StorageScope, browserStorage, readScoped, writeScoped } from "../domain/scoped_storage";
 
 export type SegmentTone = "idle" | "running" | "ok" | "failed";
 
@@ -8,7 +9,9 @@ const RESUMABLE = new Set(["failed", "cancelled"]);
 const FIRST_POLL_MS = 1000;
 const POLL_MS = 2000;
 const RUNNING = new Set(["rendering", "running", "in_progress", "post_processing"]);
-const ACTIVE_RUN_KEY = "nexus.ltx23.studio.activeRun";
+export const ACTIVE_RUN_KEY = "nexus.ltx23.studio.activeRun";
+export const LEGACY_ACTIVE_RUN_KEY = "nexus.ltx23.legacy.activeRun";
+const NO_ACTIVE_RUN = "";
 
 export function isTerminal(status: string): boolean {
   return TERMINAL.has(status);
@@ -145,6 +148,14 @@ export interface DeliveredSpec {
   fps: number;
 }
 
+const GPU_MEMORY_SHORT =
+  "GPU memory was short when this render started, so it may run many times slower. Close games and other apps that use the GPU.";
+
+export function memoryNotice(run: RenderRun): string | null {
+  if (!run.gpu_memory_low || isTerminal(run.status)) return null;
+  return GPU_MEMORY_SHORT;
+}
+
 /** What the file really is: the requested spec with the worker's post-processing fallbacks applied. */
 export function deliveredSpec(run: RenderRun, requested?: DeliveredSpec | null): DeliveredSpec {
   const fallbacks = readFallbacks(run);
@@ -179,19 +190,20 @@ export function runDurationMs(run: RenderRun): number | null {
   return Number.isFinite(start) && Number.isFinite(end) && end > start ? end - start : null;
 }
 
-export function loadActiveRunId(): string | null {
-  try {
-    return globalThis.localStorage?.getItem(ACTIVE_RUN_KEY) ?? null;
-  } catch {
-    return null;
-  }
+export function loadActiveRunId(
+  scope: StorageScope = null,
+  key = ACTIVE_RUN_KEY,
+  store: Storage | undefined = browserStorage(),
+): string | null {
+  return readScoped(key, scope, store) || null;
 }
 
-export function saveActiveRunId(id: string | null): void {
-  try {
-    if (id === null) globalThis.localStorage?.removeItem(ACTIVE_RUN_KEY);
-    else globalThis.localStorage?.setItem(ACTIVE_RUN_KEY, id);
-  } catch {
-    /* storage unavailable: the run is simply not re-attached after reload */
-  }
+/** A cleared run is stored as empty, so a deployment never falls back to the id saved before scoping. */
+export function saveActiveRunId(
+  id: string | null,
+  scope: StorageScope = null,
+  key = ACTIVE_RUN_KEY,
+  store: Storage | undefined = browserStorage(),
+): void {
+  writeScoped(key, scope, id ?? NO_ACTIVE_RUN, store);
 }

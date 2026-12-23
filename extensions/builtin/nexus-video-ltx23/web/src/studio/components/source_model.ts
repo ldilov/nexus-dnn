@@ -17,6 +17,11 @@ export function pasteTargetsTextField(event: ClipboardEvent): boolean {
   return target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA";
 }
 
+/** True while another workspace tab is showing, so a paste there is not meant for this card. */
+export function isInHiddenPanel(element: Pick<Element, "closest"> | null): boolean {
+  return element !== null && element.closest("[hidden]") !== null;
+}
+
 export function cropNote(crop: CoverCrop, frame: ResolvedFrame): string {
   const where = crop.axis === "sides" ? "the sides" : "the top and bottom";
   const shape = frame.aspect === "custom" ? "the custom shape" : frame.aspect;

@@ -4,7 +4,7 @@ import type { FrameDims } from "../domain";
 import * as s from "../studio.css";
 import { Banner, Icon, Section } from "./primitives";
 import * as css from "./source.css";
-import { pasteTargetsTextField, placeholderTitle, validate } from "./source_model";
+import { isInHiddenPanel, pasteTargetsTextField, placeholderTitle, validate } from "./source_model";
 import { type SourcePreview, makeThumbnail, readCachedPreview, writeCachedPreview } from "./source_image_cache";
 
 interface SourceImageCardProps {
@@ -70,8 +70,15 @@ export function SourceImageCard({ artifactId, onChange, onDims, onUploadingChang
   useEffect(() => () => { activeUpload.current += 1; }, []);
 
   useEffect(() => {
+    if (!uploading) return;
+    const warn = (event: BeforeUnloadEvent): void => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [uploading]);
+
+  useEffect(() => {
     const onPaste = (event: ClipboardEvent): void => {
-      if (uploadLock.current || pasteTargetsTextField(event)) return;
+      if (uploadLock.current || pasteTargetsTextField(event) || isInHiddenPanel(fileRef.current)) return;
       const item = [...(event.clipboardData?.items ?? [])].find(
         (i) => i.kind === "file" && i.type.startsWith("image/"),
       );
@@ -93,6 +100,9 @@ export function SourceImageCard({ artifactId, onChange, onDims, onUploadingChang
   };
 
   const shown = preview !== null && preview.artifactId === artifactId ? preview : null;
+  useEffect(() => {
+    if (shown) onDims?.({ width: shown.width, height: shown.height });
+  }, [shown, onDims]);
   const remoteHere = remote?.artifactId === artifactId ? remote : null;
   const remoteUrl = artifactId && !shown && !remoteHere?.failed ? inputImageUrl(artifactId) : null;
   const thumbUrl = shown?.dataUrl ?? remoteUrl;

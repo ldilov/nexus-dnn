@@ -1,5 +1,6 @@
 import type { RenderRun } from "../../api";
 import type { FrameDims } from "../domain";
+import { type StorageScope, browserStorage, readScoped, writeScoped } from "../domain/scoped_storage";
 import type { DeliveredSpec } from "./run_model";
 
 export const RECENT_RUNS_KEY = "nexus.ltx23.studio.recentRuns";
@@ -68,16 +69,22 @@ export function pushRecentRun(list: readonly RecentRun[], next: RecentRun, max =
   return merged.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, max);
 }
 
-/** Minimal entry for a run this browser did not start (e.g. re-attached from an older build). */
+function requestedOutput(run: RenderRun): DeliveredSpec {
+  const width = run.request?.advanced?.output_width ?? run.width;
+  const height = run.request?.advanced?.output_height ?? run.height;
+  return { width, height, fps: run.output_fps };
+}
+
+/** Entry for a run this browser did not start, or no longer remembers, from what the host recorded. */
 export function adoptRecentRun(run: RenderRun): RecentRun {
   return {
     id: run.id,
     createdAt: run.created_at,
-    prompt: "",
+    prompt: excerpt(run.request?.prompt ?? ""),
     seconds: run.planned_duration_seconds ?? run.requested_duration_seconds,
     frame: { width: run.width, height: run.height },
-    output: { width: run.width, height: run.height, fps: run.output_fps },
-    seed: null,
+    output: requestedOutput(run),
+    seed: run.request?.seed ?? null,
     thumb: null,
   };
 }
@@ -90,29 +97,26 @@ export function removeRecentRun(list: readonly RecentRun[], id: string): RecentR
   return list.filter((r) => r.id !== id);
 }
 
-function storage(): Storage | undefined {
-  try {
-    return globalThis.localStorage ?? undefined;
-  } catch {
-    return undefined;
-  }
+/** Entries other tabs stored since this tab last read them, added to this tab's own list. */
+export function mergeRecentRuns(mine: readonly RecentRun[], stored: readonly RecentRun[]): RecentRun[] {
+  return stored.filter((r) => !mine.some((m) => m.id === r.id)).reduce<RecentRun[]>((list, r) => pushRecentRun(list, r), [...mine]);
 }
 
-export function loadRecentRuns(store: Storage | undefined = storage()): RecentRun[] {
+export function loadRecentRuns(store: Storage | undefined = browserStorage(), scope: StorageScope = null): RecentRun[] {
   try {
-    const text = store?.getItem(RECENT_RUNS_KEY);
+    const text = readScoped(RECENT_RUNS_KEY, scope, store);
     return text ? sanitizeRecentRuns(JSON.parse(text)) : [];
   } catch {
     return [];
   }
 }
 
-export function saveRecentRuns(list: readonly RecentRun[], store: Storage | undefined = storage()): void {
-  try {
-    store?.setItem(RECENT_RUNS_KEY, JSON.stringify(list));
-  } catch {
-    return;
-  }
+export function saveRecentRuns(
+  list: readonly RecentRun[],
+  store: Storage | undefined = browserStorage(),
+  scope: StorageScope = null,
+): void {
+  writeScoped(RECENT_RUNS_KEY, scope, JSON.stringify(list), store);
 }
 
 /** The host answered 404: the run was pruned, so the entry can only be forgotten. */

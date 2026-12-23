@@ -1,26 +1,18 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { STORAGE_KEY } from "../domain";
+import { DEFAULT_STUDIO_STATE, saveStudioState } from "../domain";
 import * as s from "../studio.css";
 import * as css from "./boundary.css";
 import { Icon } from "./primitives";
 
 interface StudioErrorBoundaryProps {
   children: ReactNode;
+  deploymentId: string | null;
   onOpenLegacy: () => void;
 }
 
 interface StudioErrorBoundaryState {
   error: Error | null;
   resetFailed: boolean;
-}
-
-function clearStudioSettings(): boolean {
-  try {
-    globalThis.localStorage?.removeItem(STORAGE_KEY);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Keeps a studio render crash from blanking the extension; offers a settings reset and the legacy form. */
@@ -36,7 +28,7 @@ export class StudioErrorBoundary extends Component<StudioErrorBoundaryProps, Stu
   }
 
   private reset = (): void => {
-    if (clearStudioSettings()) this.setState({ error: null, resetFailed: false });
+    if (saveStudioState(DEFAULT_STUDIO_STATE, undefined, this.props.deploymentId)) this.setState({ error: null, resetFailed: false });
     else this.setState({ resetFailed: true });
   };
 

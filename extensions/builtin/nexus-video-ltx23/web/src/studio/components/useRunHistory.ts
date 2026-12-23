@@ -1,7 +1,9 @@
 import useSWR from "swr";
 import { type RenderRun, type RenderRunList, ltxApi } from "../../api";
+import type { StorageScope } from "../domain/scoped_storage";
 import { errorText } from "./format";
 import { HISTORY_LIMIT, type HistoryRow, type Lookup, localToRow, summaryToRow, withLiveRun } from "./history_model";
+import { retryPoll } from "./poll_retry";
 import { type RecentRun, isNotFoundError } from "./recent_runs";
 
 const LIST_REFRESH_MS = 15_000;
@@ -28,14 +30,18 @@ async function lookupAll(ids: readonly string[]): Promise<Record<string, Lookup>
 }
 
 /** Sidebar history: the C8 list endpoint; the browser's own recent list only while that route 404s. */
-export function useRunHistory(local: readonly RecentRun[], monitored: RenderRun | undefined): RunHistory {
+export function useRunHistory(
+  local: readonly RecentRun[],
+  monitored: RenderRun | undefined,
+  scope: StorageScope,
+): RunHistory {
   const token = monitored ? `${monitored.id}:${monitored.status}` : "";
-  const opts = { revalidateOnFocus: false, keepPreviousData: true, shouldRetryOnError: false };
-  const server = useSWR<RenderRunList>(`ltx:studio:history:${token}`, () => ltxApi.listRenders(HISTORY_LIMIT), {
+  const opts = { revalidateOnFocus: false, keepPreviousData: true, onErrorRetry: retryPoll };
+  const server = useSWR<RenderRunList>(`ltx:studio:history:${scope ?? ""}:${token}`, () => ltxApi.listRenders(HISTORY_LIMIT, null, scope), {
     ...opts,
     refreshInterval: LIST_REFRESH_MS,
   });
-  const fallback = server.error !== undefined;
+  const fallback = server.error !== undefined && server.data === undefined;
   const ids = fallback ? local.map((r) => r.id).filter((id) => id !== monitored?.id) : [];
   const lookups = useSWR(ids.length > 0 ? `ltx:studio:recent:${ids.join(",")}:${token}` : null, () => lookupAll(ids), {
     ...opts,

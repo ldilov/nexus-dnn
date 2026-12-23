@@ -1,4 +1,5 @@
-const CACHE_KEY = "nexus.ltx23.studio.source";
+import { SOURCE_PREVIEW_KEY as CACHE_KEY } from "../domain/scoped_storage";
+
 const THUMB_EDGE = 480;
 
 export interface SourcePreview {

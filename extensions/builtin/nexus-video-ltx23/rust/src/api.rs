@@ -77,6 +77,8 @@ pub struct ApiState {
     pub extension_version: &'static str,
     pub profile_install: ProfileInstallService,
     pub idempotency: IdempotencyCache,
+    /// Held from key lookup to key store, so two copies of one request cannot both start.
+    keyed_creates: Arc<AsyncMutex<()>>,
 }
 
 impl ApiState {
@@ -100,6 +102,7 @@ impl ApiState {
             extension_version,
             profile_install,
             idempotency: Arc::new(AsyncMutex::new(HashMap::new())),
+            keyed_creates: Arc::new(AsyncMutex::new(())),
         }
     }
 }
@@ -342,6 +345,10 @@ async fn create_render(
         .filter(|s| !s.is_empty());
 
     let request_hash = hash_create_render_request(&req);
+    let _one_at_a_time = match idempotency_key {
+        Some(_) => Some(state.keyed_creates.lock().await),
+        None => None,
+    };
 
     if let Some(ref key) = idempotency_key {
         if let Some(cached) = lookup_idempotent(&state.idempotency, key).await {
@@ -704,6 +711,7 @@ const MAX_HISTORY_LIMIT: u32 = 100;
 struct ListRendersQuery {
     limit: Option<u32>,
     before: Option<String>,
+    deployment_id: Option<String>,
 }
 
 async fn list_renders(
@@ -732,7 +740,12 @@ async fn list_renders(
     Ok(Json(
         state
             .repos
-            .list_run_summaries(limit, before.as_deref(), before_id.as_deref())
+            .list_run_summaries(
+                limit,
+                before.as_deref(),
+                before_id.as_deref(),
+                q.deployment_id.as_deref(),
+            )
             .await?,
     ))
 }

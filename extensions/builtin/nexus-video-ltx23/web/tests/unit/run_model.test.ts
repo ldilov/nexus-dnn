@@ -4,6 +4,7 @@ import {
   becameTerminal,
   composeAction,
   deliveredSpec,
+  memoryNotice,
   pollIntervalMs,
   remainingMs,
   resumeLabel,
@@ -168,5 +169,14 @@ describe("runDurationMs", () => {
     const r = { ...run("completed", []), started_at: "2026-09-28T00:00:00Z", completed_at: "2026-09-28T01:38:00Z" };
     expect(runDurationMs(r)).toBe(98 * 60_000);
     expect(runDurationMs(run("rendering", []))).toBeNull();
+  });
+});
+
+describe("memoryNotice", () => {
+  it("warns only while a render that started short of GPU memory is live", () => {
+    const run = { status: "rendering", gpu_memory_low: true } as RenderRun;
+    expect(memoryNotice(run)).toContain("GPU memory was short");
+    expect(memoryNotice({ ...run, status: "completed" })).toBeNull();
+    expect(memoryNotice({ ...run, gpu_memory_low: false })).toBeNull();
   });
 });

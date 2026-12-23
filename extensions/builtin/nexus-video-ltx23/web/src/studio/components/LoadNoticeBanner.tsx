@@ -3,7 +3,7 @@ import * as s from "../studio.css";
 import * as css from "./monitor.css";
 import { Banner, Icon } from "./primitives";
 import { excerpt } from "./recent_runs";
-import type { LoadNotice } from "./useRunSettingsLoader";
+import type { LoadNotice } from "./load_notice";
 
 interface LoadNoticeBannerProps {
   notice: LoadNotice;

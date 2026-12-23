@@ -860,3 +860,57 @@ async fn input_image_invalid_or_traversal_id_is_rejected() {
         assert!(status == StatusCode::BAD_REQUEST, "{uri} -> {status}");
     }
 }
+
+fn keyed_create(key: &str) -> Request<Body> {
+    let body = json!({
+        "prompt": "a fox walks",
+        "duration_seconds": 5.0
+    });
+    Request::builder()
+        .method("POST")
+        .uri("/renders")
+        .header("content-type", "application/json")
+        .header("idempotency-key", key)
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn simultaneous_copies_of_one_request_start_one_render() {
+    let (app, _tmp, repos) = build_app().await;
+    let (first, second) = tokio::join!(
+        app.clone().oneshot(keyed_create("same-click")),
+        app.clone().oneshot(keyed_create("same-click")),
+    );
+    assert_eq!(first.unwrap().status(), StatusCode::ACCEPTED);
+    assert_eq!(second.unwrap().status(), StatusCode::ACCEPTED);
+
+    let page = repos.list_run_summaries(10, None, None, None).await.unwrap();
+    assert_eq!(page.runs.len(), 1);
+}
+
+#[tokio::test]
+async fn history_lists_this_deployment_and_older_unassigned_renders_only() {
+    let (app, _tmp, repos) = build_app().await;
+    for (key, owner) in [("a", Some("dep_a")), ("b", Some("dep_b")), ("c", None)] {
+        let mut request = keyed_create(key);
+        let mut body = json!({
+            "prompt": key,
+            "duration_seconds": 5.0
+        });
+        if let Some(owner) = owner {
+            body["deployment_id"] = json!(owner);
+        }
+        *request.body_mut() = Body::from(body.to_string());
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+    }
+
+    let mine = repos
+        .list_run_summaries(10, None, None, Some("dep_a"))
+        .await
+        .unwrap();
+    assert_eq!(mine.runs.len(), 2);
+    let all = repos.list_run_summaries(10, None, None, None).await.unwrap();
+    assert_eq!(all.runs.len(), 3);
+}

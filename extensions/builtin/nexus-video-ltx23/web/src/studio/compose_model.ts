@@ -118,6 +118,14 @@ export function blockersFor(state: StudioState, readiness: ReadinessState, busy:
   return out;
 }
 
+/** "Match source" needs the image size; without it the render would silently fall back to 16:9. */
+export function sourceSizeBlocker(state: StudioState, source: FrameDims | null): string | null {
+  if (state.aspect !== "auto" || state.imageArtifactId === null || source !== null) {
+    return null;
+  }
+  return "Reading the source image size · if this stays, replace the image or choose an aspect";
+}
+
 /** Non-blocking caution shown at Generate when the runtime is up but not known to be healthy. */
 export function runtimeWarning(readiness: ReadinessState, statusMessage: string | undefined): string | null {
   if (readiness === "degraded") return `Runtime reports: ${statusMessage || "unhealthy"}. The render may fail.`;

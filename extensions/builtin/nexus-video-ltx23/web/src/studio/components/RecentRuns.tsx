@@ -15,15 +15,16 @@ import type { SavedRerunControl } from "./useSavedRerun";
 
 interface RecentRunsProps {
   studioRun: StudioRun;
+  deploymentId: string | null;
   onOpen: (row: HistoryRow) => void;
   savedRerun: SavedRerunControl;
   rerunBlocker: string | null;
 }
 
 /** Inspect recent renders, repeat saved settings, or cancel live ones in two steps. */
-export function RecentRuns({ studioRun, onOpen, savedRerun, rerunBlocker }: RecentRunsProps): ReactElement | null {
+export function RecentRuns({ studioRun, deploymentId, onOpen, savedRerun, rerunBlocker }: RecentRunsProps): ReactElement | null {
   const headingId = useId();
-  const history = useRunHistory(studioRun.recent, studioRun.run);
+  const history = useRunHistory(studioRun.recent, studioRun.run, deploymentId);
   const [shownIds, setShownIds] = useState<readonly string[]>([]);
   if (history.rows.length === 0 && !history.note && !savedRerun.error && !savedRerun.pendingId) return null;
   const now = Date.now();
@@ -105,7 +106,7 @@ function RowConfirm({ row, refresh, onClose }: RowConfirmProps): ReactElement | 
       return errorText(e);
     }
   }, [id, refresh]);
-  const flow = useCancelFlow(send, row.live);
+  const flow = useCancelFlow(send, row.live, id);
   const { open, state } = flow;
   useEffect(() => open(), [open]);
   useEffect(() => {

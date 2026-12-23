@@ -1,5 +1,6 @@
 import { DEFAULT_STUDIO_STATE } from "./profile_d";
 import { sanitizeState } from "./sanitize";
+import { SOURCE_PREVIEW_KEY, type StorageScope, browserStorage, readScoped, writeScoped } from "./scoped_storage";
 import type { StudioState } from "./types";
 
 export const STORAGE_KEY = "ltx25.studio.v1";
@@ -10,32 +11,30 @@ function isRecord(v: unknown): v is Rec {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-function mergeState(raw: Rec): StudioState {
-  return sanitizeState(raw);
-}
-
-function defaultStorage(): Storage | undefined {
-  return typeof localStorage === "undefined" ? undefined : localStorage;
-}
-
-export function loadStudioState(storage: Storage | undefined = defaultStorage()): StudioState {
+export function loadStudioState(
+  storage: Storage | undefined = browserStorage(),
+  scope: StorageScope = null,
+): StudioState {
   try {
-    const text = storage?.getItem(STORAGE_KEY);
+    const text = readScoped(STORAGE_KEY, scope, storage);
     if (!text) return DEFAULT_STUDIO_STATE;
     const parsed: unknown = JSON.parse(text);
-    return isRecord(parsed) ? mergeState(parsed) : DEFAULT_STUDIO_STATE;
+    return isRecord(parsed) ? sanitizeState(parsed) : DEFAULT_STUDIO_STATE;
   } catch {
     return DEFAULT_STUDIO_STATE;
   }
 }
 
+/** Saves the draft, dropping the rebuildable image preview when space runs out; false when not saved. */
 export function saveStudioState(
   s: StudioState,
-  storage: Storage | undefined = defaultStorage(),
-): void {
-  try {
-    storage?.setItem(STORAGE_KEY, JSON.stringify(s));
-  } catch {
-    return;
+  storage: Storage | undefined = browserStorage(),
+  scope: StorageScope = null,
+): boolean {
+  const text = JSON.stringify(s);
+  if (writeScoped(STORAGE_KEY, scope, text, storage)) {
+    return true;
   }
+  writeScoped(SOURCE_PREVIEW_KEY, null, null, storage);
+  return writeScoped(STORAGE_KEY, scope, text, storage);
 }

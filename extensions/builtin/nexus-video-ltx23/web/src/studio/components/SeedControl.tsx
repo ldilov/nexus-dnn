@@ -26,14 +26,20 @@ export function SeedControl({ value, onChange }: SeedControlProps): ReactElement
   const inputId = useId();
   const hintId = useId();
   const [draft, setDraft] = useState(String(value.seed));
-  useEffect(() => setDraft(String(value.seed)), [value.seed]);
+  useEffect(() => {
+    setDraft((text) => (parseSeed(text) === value.seed ? text : String(value.seed)));
+  }, [value.seed]);
   const parsed = parseSeed(draft);
   const invalid = parsed === null;
   const fresh = value.seedMode === "new";
-  const commit = (): void => {
-    if (parsed === null) setDraft(String(value.seed));
-    else if (parsed !== value.seed) onChange({ seed: parsed });
+  const edit = (text: string): void => {
+    setDraft(text);
+    const seed = parseSeed(text);
+    if (seed !== null && seed !== value.seed) {
+      onChange({ seed });
+    }
   };
+  const tidy = (): void => setDraft(String(value.seed));
 
   return (
     <div className={css.seedRow}>
@@ -52,10 +58,10 @@ export function SeedControl({ value, onChange }: SeedControlProps): ReactElement
             disabled={fresh}
             aria-invalid={invalid}
             aria-describedby={hintId}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={commit}
+            onChange={(e) => edit(e.target.value)}
+            onBlur={tidy}
             onKeyDown={(e) => {
-              if (e.key === "Enter") commit();
+              if (e.key === "Enter") tidy();
             }}
           />
           <button

@@ -16,6 +16,7 @@ import { RunPanel } from "./components/RunPanel";
 import { RunStatusStrip } from "./components/RunStatusStrip";
 import { SeedControl } from "./components/SeedControl";
 import { SourceImageCard } from "./components/SourceImageCard";
+import { Banner } from "./components/primitives";
 import { readCachedPreview } from "./components/source_image_cache";
 import { StudioHeader } from "./components/StudioHeader";
 import { useNow } from "./components/useNow";
@@ -23,7 +24,7 @@ import { useRunSignals } from "./components/useRunSignals";
 import { loadFailure, useRunSettingsLoader } from "./components/useRunSettingsLoader";
 import { useStudioRun } from "./components/useStudioRun";
 import { useSavedRerun } from "./components/useSavedRerun";
-import { blockersFor, composePlan, resumeOffer, runEstimate, runtimeWarning } from "./compose_model";
+import { blockersFor, composePlan, resumeOffer, runEstimate, runtimeWarning, sourceSizeBlocker } from "./compose_model";
 import {
   type FrameDims,
   type StudioState,
@@ -38,6 +39,8 @@ import * as s from "./studio.css";
 
 const CLOCK_TICK_MS = 30_000;
 const SOURCE_UPLOAD_BLOCKER = "Wait for the source image to finish uploading";
+const CHECKING_RUNS = "Checking for a render that is already running";
+const DRAFT_NOT_SAVED = "This browser is not storing the form, so a refresh would lose your changes.";
 const SAVED_RERUN_PENDING = "Starting a new render from saved settings…";
 
 function sourceImageUrl(artifactId: string | null): string | null {
@@ -57,7 +60,7 @@ export function StudioApp({ viewSwitch, deploymentId = null, embedded = false, o
   embedded?: boolean;
   onEditRun?: (runId: string) => void;
 }): ReactElement {
-  const [state, setState] = useState<StudioState>(() => loadStudioState());
+  const [state, setState] = useState<StudioState>(() => loadStudioState(undefined, deploymentId));
   const [sourceDims, setSourceDims] = useState<FrameDims | null>(() => cachedSourceDims(state.imageArtifactId));
   const readiness = useProfileReadiness();
   const studioRun = useStudioRun(deploymentId);
@@ -79,6 +82,7 @@ export function StudioApp({ viewSwitch, deploymentId = null, embedded = false, o
   }, []);
   const rerunBlocker = studioRun.busy || studioRun.resumingIndex !== null
     ? "Wait for the current render to finish"
+    : studioRun.checking ? CHECKING_RUNS
     : readiness.state === "missing" ? "Install the runtime to rerun"
       : readiness.state === "installing" ? "Runtime is installing" : null;
   const savedRerun = useSavedRerun({
@@ -88,13 +92,16 @@ export function StudioApp({ viewSwitch, deploymentId = null, embedded = false, o
     thumbForRun: (id) => studioRun.recent.find((run) => run.id === id)?.thumb ?? null,
   });
 
-  useEffect(() => saveStudioState(state), [state]);
+  const [draftSaved, setDraftSaved] = useState(true);
+  useEffect(() => setDraftSaved(saveStudioState(state, undefined, deploymentId)), [state, deploymentId]);
   const patch = useCallback((next: Partial<StudioState>) => setState((prev) => ({ ...prev, ...next })), []);
   const applyLoaded = useCallback((next: StudioState, dims: FrameDims | null) => {
+    const sameImage = next.imageArtifactId === state.imageArtifactId;
+    const known = sameImage ? sourceDims : cachedSourceDims(next.imageArtifactId);
     setState(next);
-    setSourceDims(dims);
-  }, []);
-  const loader = useRunSettingsLoader(studioRun.run, state, sourceDims, applyLoaded);
+    setSourceDims(dims ?? known);
+  }, [state.imageArtifactId, sourceDims]);
+  const loader = useRunSettingsLoader(studioRun.run, state, sourceDims, applyLoaded, deploymentId);
   const { attach } = studioRun;
   const { request: requestLoad } = loader;
   const openRun = useCallback((row: HistoryRow) => attach(row.id), [attach]);
@@ -106,15 +113,19 @@ export function StudioApp({ viewSwitch, deploymentId = null, embedded = false, o
   const compose = composePlan(state, sourceDims);
   const { frame, spec } = compose;
   const imageUrl = useMemo(() => sourceImageUrl(state.imageArtifactId), [state.imageArtifactId]);
+  const sizeBlocker = sourceSizeBlocker(state, sourceDims);
   const blockers = savedRerun.pendingId ? [SAVED_RERUN_PENDING] : [
     ...blockersFor(state, readiness.state, studioRun.busy),
     ...(sourceUploading ? [SOURCE_UPLOAD_BLOCKER] : []),
+    ...(studioRun.checking ? [CHECKING_RUNS] : []),
+    ...(sizeBlocker && !sourceUploading ? [sizeBlocker] : []),
     ...(sizeError ? [sizeError] : []),
   ];
   const savedRunOffer = resumeOffer(studioRun.run, studioRun.busy, readiness.state, studioRun.resumingIndex);
-  const offer = savedRunOffer && (sourceUploading || savedRerun.pendingId !== null)
-    ? { ...savedRunOffer, blocked: sourceUploading ? SOURCE_UPLOAD_BLOCKER : SAVED_RERUN_PENDING }
-    : savedRunOffer;
+  const offerBlocker = sourceUploading ? SOURCE_UPLOAD_BLOCKER
+    : savedRerun.pendingId !== null ? SAVED_RERUN_PENDING
+      : studioRun.checking ? CHECKING_RUNS : null;
+  const offer = savedRunOffer && offerBlocker ? { ...savedRunOffer, blocked: offerBlocker } : savedRunOffer;
   const estimate = studioRun.run
     ? runEstimate(studioRun.run, studioRun.current)
     : { segmentMs: compose.segmentMs, finishingMs: compose.finishingMs };
@@ -160,6 +171,7 @@ export function StudioApp({ viewSwitch, deploymentId = null, embedded = false, o
               undoDisabled={sourceUploading}
             />
           ) : null}
+          {draftSaved ? null : <Banner tone="warn">{DRAFT_NOT_SAVED}</Banner>}
           <SourceImageCard
             artifactId={state.imageArtifactId}
             onChange={(imageArtifactId, dims) => {
@@ -240,7 +252,7 @@ export function StudioApp({ viewSwitch, deploymentId = null, embedded = false, o
             rerunBlocker={rerunBlocker}
             onEditRun={onEditRun}
           />
-          <RecentRuns studioRun={studioRun} onOpen={openRun} savedRerun={savedRerun} rerunBlocker={rerunBlocker} />
+          <RecentRuns studioRun={studioRun} deploymentId={deploymentId} onOpen={openRun} savedRerun={savedRerun} rerunBlocker={rerunBlocker} />
         </div>
       </div>
     </div>

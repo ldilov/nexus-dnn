@@ -488,13 +488,15 @@ impl Repos {
         limit: u32,
         before: Option<&str>,
         before_id: Option<&str>,
+        deployment_id: Option<&str>,
     ) -> Result<RenderRunPage> {
         let rows = sqlx::query_as::<_, RunSummaryRaw>(
-            "SELECT r.id, r.status, r.runtime_profile, r.created_at, r.started_at,                     r.completed_at, r.cancelled_at, r.requested_duration_seconds, r.width,                     r.height, r.output_fps, r.segment_count,                     (SELECT COUNT(*) FROM ext_nexus_video_ltx23__segments s                       WHERE s.run_id = r.id AND s.status = 'completed') AS done,                     r.request_json, r.final_artifact_id, r.error_code              FROM ext_nexus_video_ltx23__runs r              WHERE (?1 IS NULL OR r.created_at < ?1 OR (r.created_at = ?1 AND r.id < ?2))              ORDER BY r.created_at DESC, r.id DESC LIMIT ?3",
+            "SELECT r.id, r.status, r.runtime_profile, r.created_at, r.started_at,                     r.completed_at, r.cancelled_at, r.requested_duration_seconds, r.width,                     r.height, r.output_fps, r.segment_count,                     (SELECT COUNT(*) FROM ext_nexus_video_ltx23__segments s                       WHERE s.run_id = r.id AND s.status = 'completed') AS done,                     r.request_json, r.final_artifact_id, r.error_code              FROM ext_nexus_video_ltx23__runs r              WHERE (?1 IS NULL OR r.created_at < ?1 OR (r.created_at = ?1 AND r.id < ?2))              AND (?4 IS NULL OR r.deployment_id = ?4 OR r.deployment_id IS NULL)              ORDER BY r.created_at DESC, r.id DESC LIMIT ?3",
         )
         .bind(before)
         .bind(before_id)
         .bind(i64::from(limit) + 1)
+        .bind(deployment_id)
         .fetch_all(&self.pool)
         .await?;
         let has_more = rows.len() > limit as usize;

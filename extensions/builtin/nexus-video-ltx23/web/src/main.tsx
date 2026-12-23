@@ -53,10 +53,12 @@ class Ltx23VideoAppElement extends HTMLElement {
 
   private paint(): void {
     if (!this.root) return;
+    const deploymentId = this.getAttribute("deployment-id");
     this.root.render(
       <StrictMode>
         <App
-          deploymentId={this.getAttribute("deployment-id")}
+          key={deploymentId ?? "global"}
+          deploymentId={deploymentId}
           embedded={this.getAttribute("layout-sizing") === "document"}
           onViewChange={(view) => this.setAttribute("data-view", view)}
         />

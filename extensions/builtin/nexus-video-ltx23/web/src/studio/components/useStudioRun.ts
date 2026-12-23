@@ -1,16 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
-import { type CreateRenderRequest, type RenderRun, ltxApi } from "../../api";
+import { type CreateRenderRequest, type RenderRun, type RenderRunSummary, ltxApi } from "../../api";
+import { isLtx25Profile } from "../domain/build_request";
 import { errorText } from "./format";
+import { retryPoll } from "./poll_retry";
 import { type RecentRun, adoptRecentRun, excerpt } from "./recent_runs";
 import { FINALIZE_EXPIRED, isFinalizeResume, isTerminal, loadActiveRunId, pollIntervalMs, saveActiveRunId, studioRunKey } from "./run_model";
+import { isRunGone, mayShowRun } from "./run_recovery";
 import { shrinkDataUrl } from "./source_image_cache";
+import { isRejectedSubmit, submitRender } from "./submit_guard";
 import { useRecentRuns } from "./useRecentRuns";
+import { useRunRecovery } from "./useRunRecovery";
 
 const RESUME_SETTLE_MS = 15_000;
 const RECENT_THUMB_EDGE = 96;
 
 export type SubmitMeta = Omit<RecentRun, "id" | "createdAt" | "thumb"> & { thumbSource: string | null };
+
+const isStudioRun = (row: RenderRunSummary): boolean => isLtx25Profile(row.runtime_profile);
 
 export interface StudioRun {
   runId: string | null;
@@ -21,6 +28,8 @@ export interface StudioRun {
   resumingIndex: number | null;
   error: string | null;
   busy: boolean;
+  /** The host has not yet said whether a render is already running. */
+  checking: boolean;
   refreshing: boolean;
   refresh: () => void;
   submit: (req: CreateRenderRequest, meta: SubmitMeta) => Promise<boolean>;
@@ -33,7 +42,7 @@ export interface StudioRun {
 
 /** Owns the monitored render: create, poll, cancel, resume, re-attach, plus the recent-renders memory. */
 export function useStudioRun(deploymentId: string | null = null): StudioRun {
-  const [runId, setRunId] = useState<string | null>(loadActiveRunId);
+  const [runId, setRunId] = useState<string | null>(() => loadActiveRunId(deploymentId));
   const [submitting, setSubmitting] = useState(false);
   const [resumingIndex, setResumingIndex] = useState<number | null>(null);
   const submitLock = useRef(false);
@@ -42,17 +51,39 @@ export function useStudioRun(deploymentId: string | null = null): StudioRun {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pollEpoch, setPollEpoch] = useState(0);
-  const recentRuns = useRecentRuns();
+  const recentRuns = useRecentRuns(deploymentId);
 
   const { data, error: pollError, mutate } = useSWR<RenderRun>(
     studioRunKey(runId, pollEpoch),
     () => ltxApi.getRender(runId ?? ""),
-    { refreshInterval: pollIntervalMs, revalidateOnFocus: false, keepPreviousData: true },
+    { refreshInterval: pollIntervalMs, refreshWhenHidden: true, onErrorRetry: retryPoll, keepPreviousData: true },
   );
 
   const run = data && data.id === runId ? data : undefined;
   const segmentCount = run?.segment_count;
-  useEffect(() => saveActiveRunId(runId), [runId]);
+  useEffect(() => saveActiveRunId(runId, deploymentId), [runId, deploymentId]);
+  const recovery = useRunRecovery({
+    scope: deploymentId,
+    runId,
+    run,
+    pollError,
+    paused: submitting,
+    accepts: isStudioRun,
+    watch: setRunId,
+  });
+  const { settle, lookAgain } = recovery;
+
+  const stoppedId = useRef<string | null>(null);
+  useEffect(() => {
+    if (!run) return;
+    if (isTerminal(run.status)) {
+      stoppedId.current = run.id;
+      return;
+    }
+    if (stoppedId.current !== run.id) return;
+    stoppedId.current = null;
+    setPollEpoch((epoch) => epoch + 1);
+  }, [run]);
 
   useEffect(() => {
     if (resumingIndex === null) return;
@@ -69,9 +100,12 @@ export function useStudioRun(deploymentId: string | null = null): StudioRun {
   }, [run, resumingIndex]);
 
   const { record, patch, list } = recentRuns;
+  const adoptedId = useRef<string | null>(null);
   useEffect(() => {
-    if (run && run.id === runId && !list.some((r) => r.id === run.id)) record(adoptRecentRun(run));
-  }, [run, runId, list, record]);
+    if (!run || adoptedId.current === run.id || !mayShowRun(run, deploymentId)) return;
+    adoptedId.current = run.id;
+    if (!list.some((r) => r.id === run.id)) record(adoptRecentRun(run));
+  }, [run, list, record, deploymentId]);
 
   const submit = useCallback(
     async (req: CreateRenderRequest, meta: SubmitMeta): Promise<boolean> => {
@@ -80,9 +114,10 @@ export function useStudioRun(deploymentId: string | null = null): StudioRun {
       setSubmitting(true);
       setError(null);
       try {
-        const created = await ltxApi.createRender(req, deploymentId);
+        const created = await submitRender(req, deploymentId);
         const { thumbSource, ...rest } = meta;
         record({ ...rest, prompt: excerpt(rest.prompt), id: created.id, createdAt: new Date().toISOString(), thumb: null });
+        settle();
         setRunId(created.id);
         if (thumbSource) {
           void shrinkDataUrl(thumbSource, RECENT_THUMB_EDGE).then((thumb) => thumb && patch(created.id, { thumb }));
@@ -90,13 +125,14 @@ export function useStudioRun(deploymentId: string | null = null): StudioRun {
         return true;
       } catch (e) {
         setError(`Could not start the render: ${errorText(e)}`);
+        if (!isRejectedSubmit(e)) lookAgain();
         return false;
       } finally {
         submitLock.current = false;
         setSubmitting(false);
       }
     },
-    [record, patch, deploymentId],
+    [record, patch, deploymentId, settle, lookAgain],
   );
 
   const cancel = useCallback(async (): Promise<string | null> => {
@@ -135,9 +171,10 @@ export function useStudioRun(deploymentId: string | null = null): StudioRun {
     resumeLock.current = false;
     setResumingIndex(null);
     setError(null);
+    settle();
     setRunId(id);
     setPollEpoch((epoch) => epoch + 1);
-  }, []);
+  }, [settle]);
 
   const dismiss = useCallback(() => {
     setRunId(null);
@@ -156,16 +193,20 @@ export function useStudioRun(deploymentId: string | null = null): StudioRun {
     });
   }, [runId, mutate]);
 
+  const remembered = list.find((r) => r.id === runId);
+  const current = remembered ?? (run ? adoptRecentRun(run) : null);
+  const waitingForRun = run === undefined ? !isRunGone(pollError) : !isTerminal(run.status);
   const pollText = pollError && !run ? `Could not load render ${runId}: ${errorText(pollError)}` : null;
   return {
     runId,
     run,
-    current: list.find((r) => r.id === runId) ?? null,
+    current,
     recent: list,
     submitting,
     resumingIndex,
     error: error ?? pollText,
-    busy: submitting || (runId !== null && (run === undefined ? !pollError : !isTerminal(run.status))),
+    busy: submitting || (runId !== null && waitingForRun),
+    checking: recovery.checking,
     refreshing,
     refresh,
     submit,

@@ -1,14 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import type { RenderRun } from "../../api";
 import { type FrameDims, type StudioState, isLtx25Profile, requestToStudioState } from "../domain";
-
-/** Outcome of loading a run's settings; `previous` makes the load undoable. */
-export interface LoadNotice {
-  runId: string;
-  prompt: string;
-  previous: { state: StudioState; dims: FrameDims | null } | null;
-  failure: string | null;
-}
+import type { StorageScope } from "../domain/scoped_storage";
+import { type LoadNotice, recallLoadNotice, rememberLoadNotice } from "./load_notice";
 
 export interface RunSettingsLoader {
   notice: LoadNotice | null;
@@ -32,9 +26,11 @@ export function useRunSettingsLoader(
   state: StudioState,
   dims: FrameDims | null,
   apply: (next: StudioState, dims: FrameDims | null) => void,
+  scope: StorageScope,
 ): RunSettingsLoader {
   const [pendingId, setPendingId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<LoadNotice | null>(null);
+  const [notice, setNotice] = useState<LoadNotice | null>(() => recallLoadNotice(scope));
+  useEffect(() => rememberLoadNotice(notice, scope), [notice, scope]);
 
   useEffect(() => {
     if (!pendingId || !run || run.id !== pendingId) return;
