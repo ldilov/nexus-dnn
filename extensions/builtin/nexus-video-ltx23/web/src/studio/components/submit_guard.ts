@@ -24,7 +24,10 @@ function readPending(scope: StorageScope, store: Storage | undefined): PendingSu
   try {
     const raw = JSON.parse(readOwn(PENDING_SUBMIT_KEY, scope, store) ?? "null") as Partial<PendingSubmit> | null;
     const valid = typeof raw?.key === "string" && typeof raw.body === "string" && typeof raw.at === "number";
-    return valid ? (raw as PendingSubmit) : null;
+    if (!valid) {
+      return null;
+    }
+    return raw as PendingSubmit;
   } catch {
     return null;
   }

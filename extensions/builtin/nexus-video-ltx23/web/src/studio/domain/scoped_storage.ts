@@ -26,11 +26,6 @@ export function readOwn(base: string, scope: StorageScope, store: Storage | unde
   }
 }
 
-/** The scope's own value, else the value saved before keys were scoped by deployment. */
-export function readScoped(base: string, scope: StorageScope, store: Storage | undefined = browserStorage()): string | null {
-  return readOwn(base, scope, store) ?? readOwn(base, null, store);
-}
-
 /** Stores `value`, or removes the key for null; false when the browser refused. */
 export function writeScoped(
   base: string,
@@ -51,4 +46,33 @@ export function writeScoped(
   } catch {
     return false;
   }
+}
+
+const CLAIMED_SUFFIX = "#claimed";
+
+/**
+ * The scope's own value. Data saved before keys were scoped is copied once, to the first deployment
+ * that opens; the standalone view keeps the original and never passes on what it writes later.
+ */
+export function readScoped(base: string, scope: StorageScope, store: Storage | undefined = browserStorage()): string | null {
+  const own = readOwn(base, scope, store);
+  const claimKey = `${base}${CLAIMED_SUFFIX}`;
+  if (readOwn(claimKey, null, store) !== null) {
+    return own;
+  }
+  if (scope === null) {
+    if (own === null) {
+      writeScoped(claimKey, null, "standalone", store);
+    }
+    return own;
+  }
+  if (own !== null) {
+    writeScoped(claimKey, null, scope, store);
+    return own;
+  }
+  const unscoped = readOwn(base, null, store);
+  if (unscoped !== null && writeScoped(base, scope, unscoped, store)) {
+    writeScoped(claimKey, null, scope, store);
+  }
+  return unscoped;
 }

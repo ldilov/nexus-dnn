@@ -29,14 +29,28 @@ export function isRunGone(e: unknown): boolean {
 
 /** What to do with a run id remembered from an earlier visit once the host has answered. */
 export function restoreVerdict(run: RenderRun | undefined, error: unknown, scope: StorageScope): RestoreVerdict {
-  if (run) {
-    return mayShowRun(run, scope) ? "keep" : "drop";
+  if (run && mayShowRun(run, scope)) {
+    return "keep";
   }
-  return isRunGone(error) ? "drop" : "wait";
+  if (run || isRunGone(error)) {
+    return "drop";
+  }
+  return "wait";
 }
 
 function isRecentAndLive(row: RenderRunSummary, now: number): boolean {
   return !isTerminal(row.status) && now - Date.parse(row.created_at) < DAY_MS;
+}
+
+async function runIfPresent(source: RunSource, id: string): Promise<RenderRun | null> {
+  try {
+    return await source.getRender(id);
+  } catch (e) {
+    if (isRunGone(e)) {
+      return null;
+    }
+    throw e;
+  }
 }
 
 /** Newest unfinished run this deployment started, whichever tab or browser started it. */
@@ -49,8 +63,8 @@ export async function findLiveRun(
   const page = await source.listRenders(SEARCH_LIMIT, null, scope);
   const candidates = page.runs.filter((row) => isRecentAndLive(row, now) && accepts(row));
   for (const row of candidates) {
-    const run = await source.getRender(row.id);
-    if (runOwner(run) === scope && !isTerminal(run.status)) {
+    const run = await runIfPresent(source, row.id);
+    if (run && runOwner(run) === scope && !isTerminal(run.status)) {
       return run;
     }
   }

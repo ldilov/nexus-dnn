@@ -14,7 +14,10 @@ function tabStorage(): Storage | undefined {
 export function recallCancel(runId: string, store: Storage | undefined = tabStorage()): CancelState {
   try {
     const since = Number(store?.getItem(`${STOPPING_KEY}@${runId}`) ?? Number.NaN);
-    return Number.isFinite(since) ? { phase: "stopping", since } : idleCancel;
+    if (!Number.isFinite(since)) {
+      return idleCancel;
+    }
+    return { phase: "stopping", since };
   } catch {
     return idleCancel;
   }

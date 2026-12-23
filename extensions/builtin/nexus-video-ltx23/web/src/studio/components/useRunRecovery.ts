@@ -1,12 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
 import { type RenderRun, type RenderRunSummary, ltxApi } from "../../api";
 import type { StorageScope } from "../domain/scoped_storage";
+import { POLL_RETRY_MS } from "./poll_retry";
 import { isTerminal } from "./run_model";
-import { findLiveRun, restoreVerdict } from "./run_recovery";
+import { findLiveRun, isRunGone, restoreVerdict } from "./run_recovery";
 import { endSubmit, submitMayBeLanding } from "./submit_guard";
 
 const SEARCH_MS = 15_000;
 const LANDING_SEARCH_MS = 1000;
+
+function nextSearchMs(landing: boolean, failed: boolean): number {
+  if (landing) {
+    return LANDING_SEARCH_MS;
+  }
+  if (failed) {
+    return POLL_RETRY_MS;
+  }
+  return SEARCH_MS;
+}
 
 interface RunRecoveryOptions {
   scope: StorageScope;
@@ -21,7 +32,7 @@ interface RunRecoveryOptions {
 }
 
 export interface RunRecovery {
-  /** True until the host has been asked once whether a render is already running. */
+  /** True until the host has answered whether a render is already running. */
   checking: boolean;
   lookAgain: () => void;
   settle: () => void;
@@ -65,8 +76,8 @@ export function useRunRecovery(options: RunRecoveryOptions): RunRecovery {
       let failed = false;
       try {
         found = await findLiveRun(ltxApi, scope, accepts, Date.now());
-      } catch {
-        failed = true;
+      } catch (e) {
+        failed = !isRunGone(e);
       }
       if (stopped) {
         return;
@@ -79,13 +90,11 @@ export function useRunRecovery(options: RunRecoveryOptions): RunRecovery {
         return;
       }
       const landing = submitMayBeLanding(scope, Date.now());
-      if (!landing) {
-        setAnswered(true);
-      }
       if (!landing && !failed) {
+        setAnswered(true);
         setLook(false);
       }
-      timer = window.setTimeout(() => void search(), landing ? LANDING_SEARCH_MS : SEARCH_MS);
+      timer = window.setTimeout(() => void search(), nextSearchMs(landing, failed));
     };
     void search();
     return () => {

@@ -53,6 +53,19 @@ function cachedSourceDims(artifactId: string | null): FrameDims | null {
   return preview ? { width: preview.width, height: preview.height } : null;
 }
 
+function resumeBlocker(uploading: boolean, rerunPending: boolean, checking: boolean): string | null {
+  if (uploading) {
+    return SOURCE_UPLOAD_BLOCKER;
+  }
+  if (rerunPending) {
+    return SAVED_RERUN_PENDING;
+  }
+  if (checking) {
+    return CHECKING_RUNS;
+  }
+  return null;
+}
+
 /** LTX-2.5 long image-to-video studio: compose on the left, monitor the chained render on the right. */
 export function StudioApp({ viewSwitch, deploymentId = null, embedded = false, onEditRun }: {
   viewSwitch?: ReactNode;
@@ -122,9 +135,7 @@ export function StudioApp({ viewSwitch, deploymentId = null, embedded = false, o
     ...(sizeError ? [sizeError] : []),
   ];
   const savedRunOffer = resumeOffer(studioRun.run, studioRun.busy, readiness.state, studioRun.resumingIndex);
-  const offerBlocker = sourceUploading ? SOURCE_UPLOAD_BLOCKER
-    : savedRerun.pendingId !== null ? SAVED_RERUN_PENDING
-      : studioRun.checking ? CHECKING_RUNS : null;
+  const offerBlocker = resumeBlocker(sourceUploading, savedRerun.pendingId !== null, studioRun.checking);
   const offer = savedRunOffer && offerBlocker ? { ...savedRunOffer, blocked: offerBlocker } : savedRunOffer;
   const estimate = studioRun.run
     ? runEstimate(studioRun.run, studioRun.current)
