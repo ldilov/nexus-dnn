@@ -7,7 +7,9 @@ import {
   type RuntimeHealth,
 } from "../../../services/runtime_client";
 import {
+  getChosenWorkers,
   getDesiredWarmup,
+  seedDesiredWorkers,
   setDesiredWarmup,
   setDesiredWorkers,
 } from "../../../services/worker_pref";
@@ -25,8 +27,7 @@ const HEALTH_POLL_MS = 4000;
 export function DeploymentHeader({ deployment }: Props): JSX.Element {
   const [health, setHealth] = useState<RuntimeHealth | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Desired worker count for the *next* start. Seeded from the active cap the
-  // first time health reports it, then user-owned.
+  // Worker count for the *next* start: the user's saved choice, else the active cap.
   const [workers, setWorkers] = useState(1);
   const seededWorkers = useState({ done: false })[0];
   // Preload-on-start preference, mirrored into worker_pref for the host bridge.
@@ -57,10 +58,11 @@ export function DeploymentHeader({ deployment }: Props): JSX.Element {
     const active = health?.workersActive;
     if (active != null && !seededWorkers.done) {
       seededWorkers.done = true;
-      setWorkers(active);
-      setDesiredWorkers(active);
+      seedDesiredWorkers(active);
+      const chosen = getChosenWorkers() ?? active;
+      setWorkers(Math.min(chosen, health?.workersCeiling ?? chosen));
     }
-  }, [health?.workersActive, seededWorkers]);
+  }, [health?.workersActive, health?.workersCeiling, seededWorkers]);
 
   const badge = health?.badge ?? "not_installed";
   const modelMissing = error?.includes("model_missing") ?? false;

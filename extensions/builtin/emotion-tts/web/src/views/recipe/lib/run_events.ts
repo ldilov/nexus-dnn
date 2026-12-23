@@ -34,15 +34,25 @@ export function subscribeRunState(
   return () => window.removeEventListener(RUN_STATE, handler);
 }
 
-/** Fired once a run reaches a SUCCESSFUL terminal state (completed or partial)
- * — never on failed/cancelled, so listeners can safely retire produced work. */
-export function dispatchRunCompleted(): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(RUN_COMPLETED));
+export interface RunCompletedDetail {
+  producedJobIds: readonly string[];
 }
 
-export function subscribeRunCompleted(listener: () => void): () => void {
+/** Fired once generation ends with at least some audio. Listeners may retire
+ * only the listed jobs; anything else failed or was cancelled. */
+export function dispatchRunCompleted(detail: RunCompletedDetail): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<RunCompletedDetail>(RUN_COMPLETED, { detail }));
+}
+
+export function subscribeRunCompleted(
+  listener: (detail: RunCompletedDetail) => void,
+): () => void {
   if (typeof window === "undefined") return () => undefined;
-  window.addEventListener(RUN_COMPLETED, listener);
-  return () => window.removeEventListener(RUN_COMPLETED, listener);
+  const handler = (event: Event): void => {
+    const detail = (event as CustomEvent<RunCompletedDetail>).detail;
+    if (detail) listener(detail);
+  };
+  window.addEventListener(RUN_COMPLETED, handler);
+  return () => window.removeEventListener(RUN_COMPLETED, handler);
 }

@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { installStorage } from "./helpers/memory_storage";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import type { RecipeUiProps } from "../../src/views/recipe/recipe.ui";
 import type { CreateRunRequest } from "../../src/services/types";
@@ -12,6 +13,7 @@ vi.mock("../../src/views/recipe/recipe.ui", () => ({
 
 import { RecipeView } from "../../src/views/recipe/recipe.view";
 
+beforeEach(() => { installStorage(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 async function setup(budget: number, policy?: string, temperature: unknown = 0.8): Promise<CreateRunRequest[]> {

@@ -13,6 +13,7 @@ import {
   deactivateMapping,
   exportMappings,
   importMappings,
+  listMappings,
   patchMapping,
 } from "../../services/mappings_client";
 import { ExtensionApiError } from "../../services/http";
@@ -211,7 +212,11 @@ export function MappingEditorView(): JSX.Element {
         setToast(
           `Imported ${result.created.length} • skipped ${result.skipped.length} • replaced ${result.replaced.length}.`,
         );
-        const resp = await listVoiceAssets(deployment.deploymentId);
+        const [mapped, resp] = await Promise.all([
+          listMappings(deployment.deploymentId),
+          listVoiceAssets(deployment.deploymentId),
+        ]);
+        setMappings(mapped.mappings);
         setVoiceAssets(resp.voiceAssets);
       } catch (err) {
         setError(extract(err));

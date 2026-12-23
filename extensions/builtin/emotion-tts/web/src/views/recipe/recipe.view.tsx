@@ -8,7 +8,6 @@ import {
 } from "../../services/audio_edit_client";
 import type { Deployment } from "../../services/deployments_client";
 import type { ModelFamily } from "../../services/engine_settings_client";
-import { apiFetch } from "../../services/http";
 import { isValidTemperature } from "../../services/generation_validation";
 import {
   createMapping,
@@ -24,10 +23,9 @@ import type {
   PrebuiltSegment,
   RunSummary,
 } from "../../services/types";
-import { listVoiceAssets, uploadVoiceAsset, type VoiceAsset } from "../../services/voice_assets_client";
+import { uploadVoiceAsset, type VoiceAsset } from "../../services/voice_assets_client";
 import { castListItem as castListItemClass } from "./recipe.css";
 import { VoiceLibrary } from "./components/voice_library/voice_library";
-import { listPresets, type VectorPreset } from "../../services/presets_client";
 import { AuditHistoryPanel, type AuditTargetOption } from "./components/audit_history_panel";
 import { CastRow, CastSection } from "./components/cast_row";
 import { DeploymentHeader } from "./components/deployment_header";
@@ -36,18 +34,17 @@ import { EmotionStudio } from "./components/emotion_studio";
 import { GenerationSettingsPanel } from "./components/generation_settings_panel";
 import { ModelFamilySettings } from "./components/model_family_settings";
 import { ParsedDialogue } from "./components/parsed_dialogue";
-import { PerformanceSliders, PERFORMANCE_DEFAULTS, type PerformanceSlidersValue } from "./components/performance_sliders";
+import { PerformanceSliders, type PerformanceSlidersValue } from "./components/performance_sliders";
 import { PreFlightBlock } from "./components/pre_flight_block";
 import { RecentRuns } from "./components/recent_runs";
 import { RecentGenerationsCard } from "./components/recent_generations_card";
 import { RunPanel } from "./components/run_panel";
 import { withStoryboardIntensity, type StoryboardJob } from "./components/run_panel_items";
-import type { RunProgress } from "./components/storyboard/storyboard_data";
+import type { Job, RunProgress } from "./components/storyboard/storyboard_data";
 import { ScriptSection } from "./components/script_section/script_section";
 import type { EditorMode } from "./components/editor_mode_toggle/editor_mode_toggle";
 import { buildDiagnostics } from "./lib/build_diagnostics";
 import {
-  newEmptyRow,
   serialiseRowsToScript,
   type PerCharacterRow,
 } from "./lib/serialise_rows";
@@ -63,6 +60,12 @@ import {
   IDENTITY_SLIDER_STATE,
   type DirectModSliderState,
 } from "./lib/slider_chain";
+import { useDraftNotices } from "./hooks/use_draft_notices";
+import { useRecentRuns } from "./hooks/use_recent_runs";
+import { useRecipeDraft } from "./hooks/use_recipe_draft";
+import { useRecipeLibrary } from "./hooks/use_recipe_library";
+import { loadRecipe, type RecipeSnapshot } from "./lib/recipe_draft";
+import { subscribeRunCompleted } from "./lib/run_events";
 import { RecipeUi } from "./recipe.ui";
 
 const notify = {
@@ -74,107 +77,51 @@ const notify = {
   },
 };
 
-const RECIPE_META_KEY = "__recipe";
-
-function safeParseGeneration(json: string): Record<string, unknown> {
-  try {
-    const v = JSON.parse(json) as unknown;
-    return typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
-function stripRecipeMeta(
-  overrides: Record<string, unknown>,
-): Record<string, unknown> {
-  // The namespaced `__recipe` blob is a sidecar for UI settings (quickMode,
-  // cachePolicy) and must not bleed into the generation-overrides payload
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(overrides)) {
-    if (key === RECIPE_META_KEY) continue;
-    out[key] = overrides[key];
-  }
-  return out;
-}
-
 interface LoaderData {
   deployment: Deployment;
   mappings: CharacterMapping[];
   runs: RunSummary[];
 }
 
+/** Keyed by deployment: editor state must never carry over to another one. */
 export function RecipeView(): JSX.Element {
-  const { deployment, mappings: initialMappings, runs } = useLoaderData() as LoaderData;
+  const data = useLoaderData() as LoaderData;
+  return <RecipeWorkspace key={data.deployment.deploymentId} {...data} />;
+}
+
+function RecipeWorkspace({
+  deployment,
+  mappings: initialMappings,
+  runs: initialRuns,
+}: LoaderData): JSX.Element {
+  const runs = useRecentRuns(deployment.deploymentId, initialRuns);
+  const [loadedRecipe] = useState(() => loadRecipe(deployment));
+  const initial = loadedRecipe.snapshot;
 
   const [mappings, setMappings] = useState<CharacterMapping[]>(initialMappings);
-  const [voiceAssets, setVoiceAssets] = useState<VoiceAsset[]>([]);
-  const [vectorPresets, setVectorPresets] = useState<VectorPreset[]>([]);
+  const { voiceAssets, setVoiceAssets, vectorPresets, setVectorPresets, isLoaded: isLibraryLoaded } =
+    useRecipeLibrary(deployment.deploymentId);
   const [activeCastCharacter, setActiveCastCharacter] = useState<string | null>(null);
   const [sliderState, setSliderState] = useState<DirectModSliderState>(IDENTITY_SLIDER_STATE);
 
-  const seededOverrides = useMemo(
-    () =>
-      deployment.defaultGenerationOverridesJson
-        ? safeParseGeneration(deployment.defaultGenerationOverridesJson)
-        : {},
-    [deployment.defaultGenerationOverridesJson],
-  );
-  const seededRecipeMeta = useMemo(() => {
-    const meta = seededOverrides[RECIPE_META_KEY];
-    return typeof meta === "object" && meta !== null
-      ? (meta as Record<string, unknown>)
-      : {};
-  }, [seededOverrides]);
-
-  const [script, setScript] = useState("");
-  const [outputFormat, setOutputFormat] = useState<OutputFormat>(
-    (deployment.defaultOutputFormat as OutputFormat) ?? "mp3",
-  );
-  const [speedFactor, setSpeedFactor] = useState<number>(deployment.defaultSpeedFactor ?? 1.0);
-  const [globalEmotion, setGlobalEmotion] = useState<GlobalEmotion>({
-    mode: "none",
-    emotionAlpha: 1.0,
-  });
-  const [generation, setGeneration] = useState<Record<string, unknown>>(() => ({
-    temperature: 0.8,
-    top_p: 0.8,
-    seed: 42,
-    num_beams: 10,
-    max_text_tokens_per_segment: 80,
-    lang: "EN",
-    ...stripRecipeMeta(seededOverrides),
-  }));
+  const [script, setScript] = useState(initial.script);
+  const [outputFormat, setOutputFormat] = useState<OutputFormat>(initial.outputFormat);
+  const [speedFactor, setSpeedFactor] = useState<number>(initial.speedFactor);
+  const [globalEmotion, setGlobalEmotion] = useState<GlobalEmotion>(initial.globalEmotion);
+  const [generation, setGeneration] = useState<Record<string, unknown>>(initial.generation);
   const [modelFamily, setModelFamily] = useState<ModelFamily | null>(null);
   const [modelSettingsBusy, setModelSettingsBusy] = useState(true);
-  const [cachePolicy, setCachePolicy] = useState<CachePolicy>(() => {
-    const v = seededRecipeMeta["cachePolicy"];
-    return v === "use_cache" || v === "force_regenerate" || v === "read_only_cache"
-      ? v
-      : "force_regenerate";
-  });
+  const [cachePolicy, setCachePolicy] = useState<CachePolicy>(initial.cachePolicy);
   // Mirror the deployment's default-voice id locally so `QuickVoicePicker`
   // updates propagate without a full loader refetch. `useLoaderData` only
   const [defaultVoiceAssetId, setDefaultVoiceAssetId] = useState<string | null>(
     deployment.defaultVoiceAssetId ?? null,
   );
-  const [editorMode, setEditorMode] = useState<EditorMode>(() => {
-    const persisted = seededRecipeMeta["editorMode"];
-    if (persisted === "quick" || persisted === "rows" || persisted === "story" || persisted === "storyboard") {
-      return persisted;
-    }
-    if (typeof seededRecipeMeta["quickMode"] === "boolean") {
-      return "quick";
-    }
-    return deployment.defaultVoiceAssetId != null ? "quick" : "rows";
-  });
+  const [editorMode, setEditorMode] = useState<EditorMode>(initial.editorMode);
   const quickMode = editorMode === "quick";
-  const [rows, setRows] = useState<PerCharacterRow[]>(() => [newEmptyRow()]);
+  const [rows, setRows] = useState<PerCharacterRow[]>(initial.rows);
   const STORY_TEXT_SOFT_CAP = 100_000;
-  const [storyText, setStoryTextRaw] = useState<string>(() => {
-    const persisted = seededRecipeMeta["storyText"];
-    return typeof persisted === "string" ? persisted : "";
-  });
+  const [storyText, setStoryTextRaw] = useState<string>(initial.storyText);
   const storyCapWarnedRef = useRef(false);
   const setStoryText = useCallback((next: string) => {
     if (next.length > STORY_TEXT_SOFT_CAP && !storyCapWarnedRef.current) {
@@ -188,8 +135,9 @@ export function RecipeView(): JSX.Element {
     }
     setStoryTextRaw(next);
   }, []);
-  const [performance, setPerformance] = useState<PerformanceSlidersValue>(PERFORMANCE_DEFAULTS);
+  const [performance, setPerformance] = useState<PerformanceSlidersValue>(initial.performance);
   const [prebuiltSegments, setPrebuiltSegments] = useState<PrebuiltSegment[]>([]);
+  const [castJobs, setCastJobs] = useState<Job[]>(initial.castJobs);
   const [storyboardJobs, setStoryboardJobs] = useState<StoryboardJob[]>([]);
   const [jobProgress, setJobProgress] = useState<ReadonlyMap<string, RunProgress>>(
     () => new Map(),
@@ -267,65 +215,56 @@ export function RecipeView(): JSX.Element {
     [setStoryText],
   );
 
+  // Produced segments live in the Artifacts tab, so their cards leave the queue.
   useEffect(() => {
-    let cancelled = false;
-    listVoiceAssets(deployment.deploymentId)
-      .then((r) => {
-        if (!cancelled) setVoiceAssets(r.voiceAssets);
-      })
-      .catch(() => undefined);
-    listPresets(deployment.deploymentId)
-      .then((r) => {
-        if (!cancelled) {
-          setVectorPresets(
-            [...r.presets].sort((a, b) => b.updatedAt - a.updatedAt),
-          );
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [deployment.deploymentId]);
+    return subscribeRunCompleted(({ producedJobIds }) => {
+      setCastJobs((jobs) => jobs.filter((job) => !producedJobIds.includes(job.id)));
+    });
+  }, []);
 
-  // Debounced PATCH: persist recipe-level settings (output format, speed,
-  // generation overrides, plus the namespaced `__recipe` sidecar holding
-  const isFirstPersistRef = useRef(true);
-  useEffect(() => {
-    if (isFirstPersistRef.current) {
-      isFirstPersistRef.current = false;
-      return undefined;
-    }
-    const handle = window.setTimeout(() => {
-      const overrides = {
-        ...generation,
-        [RECIPE_META_KEY]: {
-          editorMode,
-          quickMode,
-          cachePolicy,
-          storyText,
-        },
-      };
-      void apiFetch(`/deployments/${deployment.deploymentId}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          defaultOutputFormat: outputFormat,
-          defaultSpeedFactor: speedFactor,
-          defaultGenerationOverrides: overrides,
-        }),
-      }).catch(() => undefined);
-    }, 600);
-    return () => window.clearTimeout(handle);
-  }, [
-    deployment.deploymentId,
-    outputFormat,
-    speedFactor,
-    cachePolicy,
-    editorMode,
-    quickMode,
-    storyText,
-    generation,
-  ]);
+  const snapshot = useMemo<RecipeSnapshot>(
+    () => ({
+      editorMode,
+      script,
+      rows,
+      storyText,
+      castJobs,
+      globalEmotion,
+      performance,
+      cachePolicy,
+      outputFormat,
+      speedFactor,
+      generation,
+    }),
+    [
+      editorMode,
+      script,
+      rows,
+      storyText,
+      castJobs,
+      globalEmotion,
+      performance,
+      cachePolicy,
+      outputFormat,
+      speedFactor,
+      generation,
+    ],
+  );
+  const applySnapshot = useCallback((next: RecipeSnapshot) => {
+    setEditorMode(next.editorMode);
+    setScript(next.script);
+    setRows(next.rows);
+    setStoryTextRaw(next.storyText);
+    setCastJobs(next.castJobs);
+    setGlobalEmotion(next.globalEmotion);
+    setPerformance(next.performance);
+    setCachePolicy(next.cachePolicy);
+    setOutputFormat(next.outputFormat);
+    setSpeedFactor(next.speedFactor);
+    setGeneration(next.generation);
+  }, []);
+  const draft = useRecipeDraft(deployment.deploymentId, loadedRecipe, snapshot, applySnapshot);
+  useDraftNotices(draft, loadedRecipe.restoredRevision !== null);
 
   const effectiveScript = useMemo(() => {
     if (editorMode === "rows") return serialiseRowsToScript(rows, vectorPresets);
@@ -454,7 +393,7 @@ export function RecipeView(): JSX.Element {
         notify.error(err instanceof Error ? err.message : "upload failed");
       }
     },
-    [deployment.deploymentId, upsertMapping],
+    [deployment.deploymentId, upsertMapping, setVoiceAssets],
   );
 
   const handleCreateCharacterFromVoice = useCallback(
@@ -633,7 +572,7 @@ export function RecipeView(): JSX.Element {
     && isValidTemperature(generation.temperature)
     && (!phraseRendering || (typeof chunkTokens === "number" && Number.isInteger(chunkTokens) && chunkTokens >= 40 && chunkTokens <= 120));
   const canGenerate = (effectiveScript.trim().length > 0 || hasQueue)
-    && modelFamily !== null && !modelSettingsBusy && validGeneration;
+    && modelFamily !== null && !modelSettingsBusy && validGeneration && isLibraryLoaded;
 
   return (
     <>
@@ -698,6 +637,9 @@ export function RecipeView(): JSX.Element {
             onDefaultVoiceAssetIdChange={setDefaultVoiceAssetId}
             presets={vectorPresets}
             voiceAssets={voiceAssets}
+            isLibraryLoaded={isLibraryLoaded}
+            castJobs={castJobs}
+            onCastJobsChange={setCastJobs}
             onQueueChange={setPrebuiltSegments}
             onStoryboardJobsChange={setStoryboardJobs}
             jobProgress={editorMode === "storyboard" ? jobProgress : undefined}

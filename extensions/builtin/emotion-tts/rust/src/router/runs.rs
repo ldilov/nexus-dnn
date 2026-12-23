@@ -125,6 +125,9 @@ async fn run_progress(
         .into_response()
 }
 
+const CHANNEL_CHECK_INTERVAL: Duration = Duration::from_millis(100);
+const CHANNEL_CHECKS_PER_STATUS_READ: u64 = 5;
+
 fn run_progress_stream(
     state: RunsState,
     run_id: RunId,
@@ -132,14 +135,18 @@ fn run_progress_stream(
     async_stream::stream! {
         // Try to find the per-run channel. If the dispatcher has not yet
         // popped this run, we briefly retry — there's a small window
-        let mut maybe_rx = None;
-        for i in 0..3000_u32 {
+        // A run behind a long one can wait here for as long as that one takes.
+        let mut checks = 0_u64;
+        let mut rx = loop {
             if let Some(rx) = state.run_channels.subscribe(run_id.as_str()).await {
-                maybe_rx = Some(rx);
-                break;
+                break rx;
             }
-            if i % 5 == 0 {
-                if let Ok(Some(row)) = state.repos.runs.get(&run_id).await {
+            if checks % CHANNEL_CHECKS_PER_STATUS_READ == 0 {
+                let row = state.repos.runs.get(&run_id).await;
+                if matches!(row, Ok(None)) {
+                    return;
+                }
+                if let Ok(Some(row)) = row {
                     if matches!(row.status.as_str(), "completed" | "failed" | "cancelled" | "partial") {
                         let payload = serde_json::json!({
                             "type": "run_terminal",
@@ -151,17 +158,8 @@ fn run_progress_stream(
                     }
                 }
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        let Some(mut rx) = maybe_rx else {
-            let payload = serde_json::json!({
-                "type": "run_terminal",
-                "run_id": run_id.as_str(),
-                "status": "failed",
-                "error": "dispatcher did not pick up run within 5 minutes",
-            });
-            yield Ok(Event::default().event(crate::dispatcher::events::SSE_RUN_TERMINAL).data(payload.to_string()));
-            return;
+            checks += 1;
+            tokio::time::sleep(CHANNEL_CHECK_INTERVAL).await;
         };
         // Late-subscribe replay: emit segment_started + segment_completed/
         // segment_failed events for every utterance row that already has a
@@ -936,6 +934,8 @@ fn run_detail_json(
                 "cacheHit": u.cache_hit,
                 "sourceRunId": u.source_run_id.as_ref().map(|r| r.as_str()),
                 "audioArtifactRef": u.audio_artifact_ref,
+                "derivedArtifactRef": u.derived_artifact_ref,
+                "editChainJson": u.edit_chain_json,
                 "durationMs": u.duration_ms,
                 "status": u.status,
                 "failureCategory": u.failure_category,
@@ -963,6 +963,7 @@ fn run_detail_json(
         Value::String(row.seed_strategy.clone()),
     );
     obj.insert("baseSeed".into(), json!(row.base_seed));
+    obj.insert("exportZipStaleAt".into(), json!(row.export_zip_stale_at));
     obj.insert("utterances".into(), Value::Array(utt));
     base
 }
@@ -1068,5 +1069,42 @@ mod run_resolution_tests {
             control_id: "nope".into(),
         });
         assert!(matches!(err, EmotionTtsError::Validation(_)));
+    }
+}
+
+#[cfg(test)]
+mod run_detail_tests {
+    use super::*;
+
+    #[test]
+    fn detail_carries_line_edits_and_the_stale_export_mark() {
+        let run: RunRow = serde_json::from_value(json!({
+            "run_id": "01J00000000000000000000001",
+            "deployment_id": "dep", "kind": "batch", "status": "completed",
+            "script_snapshot": "Hi", "parser_mode": "raw_text",
+            "generation_settings_json": "{}", "output_format": "wav", "speed_factor": 1.0,
+            "speed_mode": "preserve_pitch", "cache_policy": "use_cache",
+            "seed_strategy": "fixed", "base_seed": 1, "extension_version": "0",
+            "queued_at": 1, "export_zip_stale_at": 99
+        }))
+        .unwrap();
+        let line: crate::storage::repo_traits::UtteranceRow = serde_json::from_value(json!({
+            "utterance_id": "01J00000000000000000000002",
+            "run_id": "01J00000000000000000000001",
+            "global_index": 1, "character_display": "Bob", "character_sanitised": "Bob",
+            "character_index": 1, "text": "Hi", "source_line_number": 1,
+            "inline_overrides_json": "{}", "status": "completed", "cache_hit": false,
+            "edit_chain_json": "{\"version\":1}", "derived_artifact_ref": "blobs/ab/abc"
+        }))
+        .unwrap();
+
+        let detail = run_detail_json(&run, &[line]);
+
+        assert_eq!(detail["exportZipStaleAt"], 99);
+        assert_eq!(
+            detail["utterances"][0]["derivedArtifactRef"],
+            "blobs/ab/abc"
+        );
+        assert_eq!(detail["utterances"][0]["editChainJson"], "{\"version\":1}");
     }
 }

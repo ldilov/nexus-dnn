@@ -1,7 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { installStorage } from "./helpers/memory_storage";
 import { useState } from "react";
 import { MemoryRouter } from "react-router";
+import { ExtensionApiError } from "../../src/services/http";
 import type { ProgressEvent } from "../../src/services/types";
 import { withStoryboardIntensity, type StoryboardJob } from "../../src/views/recipe/components/run_panel_items";
 import { GenerationSettingsPanel } from "../../src/views/recipe/components/generation_settings_panel";
@@ -9,6 +11,8 @@ import { GenerationSettingsPanel } from "../../src/views/recipe/components/gener
 const createRunMock = vi.fn();
 const createRunsMock = vi.fn();
 const cancelRunMock = vi.fn();
+const getRunMock = vi.fn();
+const listRunsMock = vi.fn();
 const getRuntimeHealthMock = vi.fn();
 const dispatchRunCompletedMock = vi.fn();
 
@@ -26,6 +30,8 @@ vi.mock("../../src/services/runs_client", async () => {
     createRun: (...args: unknown[]) => createRunMock(...args),
     createRuns: (...args: unknown[]) => createRunsMock(...args),
     cancelRun: (...args: unknown[]) => cancelRunMock(...args),
+    getRun: (...args: unknown[]) => getRunMock(...args),
+    listRuns: (...args: unknown[]) => listRunsMock(...args),
     subscribeRunProgress: (
       _deploymentId: string,
       runId: string,
@@ -88,6 +94,9 @@ function renderPanel(extra?: {
 beforeEach(() => {
   vi.clearAllMocks();
   streams.clear();
+  installStorage();
+  listRunsMock.mockResolvedValue({ runs: [] });
+  getRunMock.mockRejectedValue(new Error("not used"));
   getRuntimeHealthMock.mockResolvedValue({
     badge: "ready",
     modelLoaded: true,
@@ -235,7 +244,7 @@ describe("RunPanel storyboard fan-out", () => {
       { runId: "runB", queuePosition: 0, preflight: { unresolvedCharacters: [], predictedFilenames: [], parserWarnings: [] } },
       { runId: "runC", queuePosition: 0, preflight: { unresolvedCharacters: [], predictedFilenames: [], parserWarnings: [] } },
     ]);
-    cancelRunMock.mockRejectedValue(new Error("409 conflict"));
+    cancelRunMock.mockRejectedValue(new ExtensionApiError(409, "conflict", "run is already completed"));
 
     const progressSnapshots: Array<Map<string, { status: string }>> = [];
     renderPanel({

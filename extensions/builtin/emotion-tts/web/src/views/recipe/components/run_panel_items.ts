@@ -3,9 +3,12 @@ import type { RunProgress } from "./storyboard/storyboard_data";
 
 /** One storyboard utterance, carried with a stable id + display label so the
  * per-item progress grid can key off the job rather than a positional index. */
-export interface StoryboardJob {
+export interface JobRef {
   jobId: string;
   label: string;
+}
+
+export interface StoryboardJob extends JobRef {
   segment: PrebuiltSegment;
 }
 
@@ -47,10 +50,10 @@ export const DEFAULT_ITEM_ETA_MS = 6000;
  * for `globalIndex` N is `chunk.jobs[N - 1]`. */
 export interface RunChunk {
   runId: string;
-  jobs: StoryboardJob[];
+  jobs: JobRef[];
 }
 
-export function initialItems(jobs: readonly StoryboardJob[]): Map<string, ItemState> {
+export function initialItems(jobs: readonly JobRef[]): Map<string, ItemState> {
   const map = new Map<string, ItemState>();
   for (const j of jobs) {
     map.set(j.jobId, { jobId: j.jobId, runId: null, label: j.label, status: "queued" });
@@ -120,14 +123,14 @@ export function applyEvent(
   return next;
 }
 
-function isTerminal(status: ItemStatus): boolean {
+export function isItemTerminal(status: ItemStatus): boolean {
   return status === "done" || status === "failed" || status === "cancelled";
 }
 
 export function allTerminal(items: ReadonlyMap<string, ItemState>): boolean {
   if (items.size === 0) return false;
   for (const it of items.values()) {
-    if (!isTerminal(it.status)) return false;
+    if (!isItemTerminal(it.status)) return false;
   }
   return true;
 }

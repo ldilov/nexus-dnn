@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Checkbox } from "../../../components/checkbox";
 import { downloadExperimentalModel, getEngineSettings, getExperimentalModelDownload, getExperimentalModelReadiness, setModelFamily, type ModelFamily } from "../../../services/engine_settings_client";
+import { readStored, removeStored, writeStored } from "../../../services/browser_store";
 import { ExtensionApiError } from "../../../services/http";
 import * as css from "./generation_settings_panel.css";
 import * as modelCss from "./model_family_settings.css";
@@ -11,11 +12,21 @@ interface Props {
   onBusyChange: (busy: boolean) => void;
 }
 
+const DOWNLOAD_JOB_KEY = "model-download-job.v1";
+
+function readDownloadJob(): string | null {
+  const stored = readStored(DOWNLOAD_JOB_KEY);
+  if (typeof stored === "string" && stored.length > 0) {
+    return stored;
+  }
+  return null;
+}
+
 type InstallView = { phase: "checking" | "installed" | "absent" | "active" | "retry" | "error" | "queuing"; message: string };
 
 function ExperimentalModelInstall({ disabled }: { disabled: boolean }): JSX.Element {
   const [view, setView] = useState<InstallView>({ phase: "checking", message: "Checking IndexTTS-2.5 installation…" });
-  const [jobId, setJobId] = useState<string | null>(null);
+  const [jobId, setJobId] = useState<string | null>(readDownloadJob);
   const [refresh, setRefresh] = useState(0);
   const [queuing, setQueuing] = useState(false);
   const [installError, setInstallError] = useState<InstallView | null>(null);
@@ -44,6 +55,7 @@ function ExperimentalModelInstall({ disabled }: { disabled: boolean }): JSX.Elem
         const readiness = await getExperimentalModelReadiness(request.signal);
         if (disposed) return;
         if (readiness.status === "available") {
+          removeStored(DOWNLOAD_JOB_KEY);
           setView({ phase: "installed", message: "IndexTTS-2.5 installed." });
           return;
         }
@@ -56,6 +68,7 @@ function ExperimentalModelInstall({ disabled }: { disabled: boolean }): JSX.Elem
         const state = await getExperimentalModelDownload(jobId, request.signal);
         if (disposed) return;
         if (["failed", "incompatible", "auth_required", "not_downloaded"].includes(state)) {
+          removeStored(DOWNLOAD_JOB_KEY);
           setView({ phase: "retry", message: state === "not_downloaded"
             ? "IndexTTS-2.5 download was cancelled. Retry when ready."
             : "IndexTTS-2.5 download did not finish successfully. Check Downloads for details, then retry." });
@@ -100,6 +113,7 @@ function ExperimentalModelInstall({ disabled }: { disabled: boolean }): JSX.Elem
     const timeout = setTimeout(() => request.abort(), 15_000);
     try {
       const result = await downloadExperimentalModel(request.signal);
+      writeStored(DOWNLOAD_JOB_KEY, result.jobId);
       if (!request.signal.aborted) setJobId(result.jobId);
     } catch (err) {
       if (installRequest.current === request) setInstallError(request.signal.aborted

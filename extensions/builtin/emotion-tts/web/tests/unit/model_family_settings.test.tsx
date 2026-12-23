@@ -1,7 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { installStorage } from "./helpers/memory_storage";
 import { ModelFamilySettings } from "../../src/views/recipe/components/model_family_settings";
 
+beforeEach(() => { installStorage(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 function setup(fetchMock: ReturnType<typeof vi.fn>): void {

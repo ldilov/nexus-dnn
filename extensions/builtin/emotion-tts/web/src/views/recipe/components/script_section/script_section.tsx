@@ -3,7 +3,8 @@ import type { CharacterMapping } from "../../../../services/mappings_client";
 import type { VectorPreset } from "../../../../services/presets_client";
 import type { VoiceAsset } from "../../../../services/voice_assets_client";
 import type { OutputFormat, PrebuiltSegment } from "../../../../services/types";
-import type { RunProgress } from "../storyboard/storyboard_data";
+import type { Dispatch, SetStateAction } from "react";
+import type { Job, RunProgress } from "../storyboard/storyboard_data";
 import type { StoryboardJob } from "../run_panel_items";
 import { Storyboard } from "../storyboard/storyboard";
 import { QuickVoicePicker } from "../quick_voice_picker";
@@ -36,6 +37,9 @@ interface ScriptSectionProps {
   onDefaultVoiceAssetIdChange: (id: string | null) => void;
   presets: readonly VectorPreset[];
   voiceAssets: readonly VoiceAsset[];
+  isLibraryLoaded: boolean;
+  castJobs: readonly Job[];
+  onCastJobsChange: Dispatch<SetStateAction<Job[]>>;
   onQueueChange?: ((segments: PrebuiltSegment[]) => void) | undefined;
   onStoryboardJobsChange?: ((jobs: StoryboardJob[]) => void) | undefined;
   jobProgress?: ReadonlyMap<string, RunProgress> | undefined;
@@ -58,6 +62,9 @@ export function ScriptSection({
   onDefaultVoiceAssetIdChange,
   presets,
   voiceAssets,
+  isLibraryLoaded,
+  castJobs,
+  onCastJobsChange,
   onQueueChange,
   onStoryboardJobsChange,
   jobProgress,
@@ -125,6 +132,9 @@ export function ScriptSection({
           storyText={storyText}
           onStoryTextChange={onStoryTextChange}
           mappings={mappingsByLower}
+          isLibraryLoaded={isLibraryLoaded}
+          castJobs={castJobs}
+          onCastJobsChange={onCastJobsChange}
           onQueueChange={onQueueChange}
           onJobsChange={onStoryboardJobsChange}
           jobProgress={jobProgress}

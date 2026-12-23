@@ -42,7 +42,6 @@ import {
   type Voice,
 } from "./storyboard_data";
 import type { StoryboardJob } from "../run_panel_items";
-import { subscribeRunCompleted } from "../../lib/run_events";
 import { EXTENSION_PREFIX } from "../../../../services/http";
 import * as css from "./storyboard.css";
 
@@ -64,6 +63,12 @@ interface StoryboardProps {
   onStoryTextChange: (next: string) => void;
   // Deployment character mappings for the cast popover's "Characters" tab.
   mappings?: ReadonlyMap<string, CharacterMapping>;
+  // Casting lives with the caller so it survives mode switches and reloads;
+  // without these props the storyboard keeps it locally.
+  castJobs?: readonly Job[];
+  // False while voices are loading, so saved cards are not flagged as broken.
+  isLibraryLoaded?: boolean;
+  onCastJobsChange?: Dispatch<SetStateAction<Job[]>>;
   onQueueChange?: ((segments: PrebuiltSegment[]) => void) | undefined;
   // Emits the same queue as stably-identified, labelled jobs so the run panel
   // can fan them out across workers and stream per-item progress back.
@@ -78,6 +83,14 @@ interface StoryboardProps {
 
 type CastMode = "voice" | "character";
 
+let jobSequence = 0;
+
+/** Unique across reloads, because casting and run progress outlive the page. */
+function newJobId(): string {
+  jobSequence += 1;
+  return `job-${Date.now().toString(36)}-${jobSequence}`;
+}
+
 interface PopPos {
   top: number;
   left: number;
@@ -89,6 +102,9 @@ export function Storyboard({
   storyText,
   onStoryTextChange,
   mappings,
+  castJobs,
+  isLibraryLoaded = true,
+  onCastJobsChange,
   onQueueChange,
   onJobsChange,
   jobProgress,
@@ -110,7 +126,9 @@ export function Storyboard({
     [mappings, voices],
   );
 
-  const [jobs, setJobs] = useState<Job[]>([]);
+  const [localJobs, setLocalJobs] = useState<Job[]>([]);
+  const jobs = castJobs ?? localJobs;
+  const setJobs = onCastJobsChange ?? setLocalJobs;
   const [selection, setSelection] = useState<string[]>([]);
   const [selAnchor, setSelAnchor] = useState<string | null>(null);
   const [editingJobId, setEditingJobId] = useState<string | null>(null);
@@ -126,12 +144,6 @@ export function Storyboard({
   const carRef = useRef<HTMLDivElement | null>(null);
   const segRefs = useRef<Map<string, HTMLElement>>(new Map());
   const popoverRef = useRef<HTMLDivElement | null>(null);
-  const jobSeq = useRef(1000);
-  const nextJobId = useCallback((): string => {
-    jobSeq.current += 1;
-    return `job-${jobSeq.current}`;
-  }, []);
-
   // Precomputed once per text change so per-segment render and the assignment
   // handlers never walk the whole script (AC-7.1).
   const orderMap = useMemo(() => {
@@ -149,11 +161,7 @@ export function Storyboard({
       const kept = prev.filter((j) => j.segIds.every((id) => live.has(id)));
       return kept.length === prev.length ? prev : kept;
     });
-  }, [paragraphs]);
-
-  // Retire the cast queue once a generation run finishes successfully — the
-  // produced segments live in the Artifacts tab now, so the storyboard starts
-  useEffect(() => subscribeRunCompleted(() => setJobs([])), []);
+  }, [paragraphs, setJobs]);
 
   // Voices load async (after mount), so the draft voice can be seeded as "".
   // Re-point it at a real voice once they arrive — otherwise a cast made
@@ -172,12 +180,12 @@ export function Storyboard({
         return changed ? next : prev;
       });
     }
-  }, [voices]);
+  }, [voices, setJobs]);
 
   const voiceIds = useMemo(() => new Set(voices.map((v) => v.id)), [voices]);
   const isVoiceMissing = useCallback(
-    (job: Job): boolean => !voiceIds.has(job.voiceId),
-    [voiceIds],
+    (job: Job): boolean => isLibraryLoaded && !voiceIds.has(job.voiceId),
+    [voiceIds, isLibraryLoaded],
   );
 
   const measurePos = useCallback((el: HTMLElement | null | undefined): PopPos => {
@@ -244,12 +252,17 @@ export function Storyboard({
 
   const onAssign = useCallback(() => {
     if (editingJobId) {
+      // A new id: a render already in progress belongs to the previous casting.
+      const recastId = newJobId();
       setJobs((prev) =>
-        prev.map((j) =>
-          j.id === editingJobId ? { ...j, voiceId: draftVoice, emotion: draftEmotion, status: "queued" } : j,
-        ),
+        prev.map((j) => {
+          if (j.id !== editingJobId) {
+            return j;
+          }
+          return { ...j, id: recastId, voiceId: draftVoice, emotion: draftEmotion, status: "queued" };
+        }),
       );
-      setFocusedJobId(editingJobId);
+      setFocusedJobId(recastId);
       setSelection([]);
       setSelAnchor(null);
       setEditingJobId(null);
@@ -259,14 +272,14 @@ export function Storyboard({
     if (selection.length === 0) return;
     if (rangeText(paragraphs, selection).trim() === "") return;
     if (!rangeIsFree(jobs, selection)) return;
-    const id = nextJobId();
+    const id = newJobId();
     const job: Job = { id, segIds: [...selection], voiceId: draftVoice, emotion: draftEmotion, status: "queued" };
     setJobs((prev) => [...prev, job]);
     setFocusedJobId(id);
     setSelection([]);
     setSelAnchor(null);
     setPopoverPos(null);
-  }, [editingJobId, selection, jobs, paragraphs, draftVoice, draftEmotion, nextJobId]);
+  }, [editingJobId, selection, jobs, paragraphs, draftVoice, draftEmotion, setJobs]);
 
   const removeJob = useCallback((id: string) => {
     setJobs((prev) => prev.filter((j) => j.id !== id));
@@ -276,7 +289,7 @@ export function Storyboard({
     setSelAnchor(null);
     setEditingJobId(null);
     setPopoverPos(null);
-  }, []);
+  }, [setJobs]);
 
   const playJob = useCallback((id: string) => {
     setPlayingJobId((cur) => (cur === id ? null : id));

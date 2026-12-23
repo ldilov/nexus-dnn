@@ -31,6 +31,10 @@ export async function getExperimentalModelReadiness(signal: AbortSignal): Promis
 
 export async function getExperimentalModelDownload(jobId: string, signal: AbortSignal): Promise<ModelDownloadState> {
   const response = await fetch(`/api/v1/model-store/downloads/${encodeURIComponent(jobId)}`, { signal, headers: { accept: "application/json" } });
+  // The host forgets jobs on restart; an unknown job means nothing is downloading.
+  if (response.status === 404) {
+    return "not_downloaded";
+  }
   if (!response.ok) throw new Error("Could not check the model download. Check Downloads for details.");
   const result = await response.json() as { data?: { state: ModelDownloadState } };
   const state = result?.data?.state;

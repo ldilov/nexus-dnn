@@ -5,11 +5,16 @@ import { resumeRun } from "../../services/runs_client";
 import type { ApplyEditResponse } from "../../services/audio_edit_client";
 import type { Run, RunStatus, UtteranceState, UtteranceStatus } from "../../services/types";
 import { PerUtteranceEdit } from "./components/per_utterance_edit";
+import { NarrationHandoffButton } from "../../components/narration_handoff_button";
+import { downloadExportUrl } from "../../services/exports_client";
+import { narrationTitle } from "../../services/narration_handoff";
+import { utteranceAudioUrl } from "../../services/utterance_audio";
 import { Button } from "../../components/button";
 import { Panel, PanelHeader } from "../../components/panel";
 import { sectionLabel } from "../../components/section_label.css";
 import { StatusPill, type StatusPillTone } from "../../components/status_pill";
 import * as css from "./run_detail.css";
+import { useLiveRun } from "./use_live_run";
 
 interface LoaderData {
   run: Run;
@@ -32,6 +37,8 @@ export function RunDetailView(): JSX.Element {
   useEffect(() => {
     setRun(initialRun);
   }, [initialRun]);
+
+  useLiveRun(run, setRun);
 
   useEffect(() => {
     if (!toast) return;
@@ -99,6 +106,11 @@ export function RunDetailView(): JSX.Element {
               {run.status}
             </StatusPill>
           </div>
+          <NarrationHandoffButton
+            exportId={run.exportArtifactRef}
+            title={narrationTitle(run.utterances)}
+            disabled={isExportStale}
+          />
         </header>
 
         <section className={css.stats} aria-label="Run statistics">
@@ -160,10 +172,7 @@ export function RunDetailView(): JSX.Element {
               const canEdit =
                 u.status === "completed" &&
                 (u.audioArtifactRef !== null && u.audioArtifactRef !== undefined);
-              const audioRef = u.derivedArtifactRef ?? u.audioArtifactRef ?? null;
-              const audioUrl = audioRef
-                ? `/api/v1/artifacts/${encodeURIComponent(audioRef)}/download`
-                : "";
+              const audioUrl = utteranceAudioUrl(run.deploymentId, u);
               const hasEdit = (u.derivedArtifactRef ?? null) !== null;
               return (
                 <li key={u.utteranceId} className={css.utteranceItem}>
@@ -251,7 +260,7 @@ function renderExportFooter(run: Run, isStale: boolean): JSX.Element | null {
         </div>
       ) : run.exportArtifactRef ? (
         <a
-          href={`/api/v1/artifacts/${run.exportArtifactRef}/download`}
+          href={downloadExportUrl(run.exportArtifactRef)}
           download
           className={css.exportLink}
         >

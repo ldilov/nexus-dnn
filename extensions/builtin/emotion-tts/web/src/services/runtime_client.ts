@@ -25,6 +25,14 @@ export interface RuntimeHealth {
   // the model resident; `workersWarming` = workers mid-warmup right now.
   workersWarm?: number;
   workersWarming?: number;
+  /** Card-wide memory; null when the host cannot read it. */
+  gpu?: GpuStatus | null;
+}
+
+export interface GpuStatus {
+  freeMib: number;
+  totalMib: number;
+  isLow: boolean;
 }
 
 export interface HandshakeInfo {
