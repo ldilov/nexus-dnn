@@ -9,8 +9,9 @@ import type {
   Rational,
   Transcript,
 } from "./types";
+import { randomId } from "./random_id";
 
-export const uid = (): string => crypto.randomUUID();
+export const uid = randomId;
 export const defaults: Record<Property, number> = {
   x: 0.5,
   y: 0.5,

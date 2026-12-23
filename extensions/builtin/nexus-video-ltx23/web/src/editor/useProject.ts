@@ -4,6 +4,7 @@ import { type History, defaultDocument, historyCommit, historyRedo, historyUndo 
 import { type RecoveryStore, browserRecoveryStore } from "./recovery_store";
 import { CONFLICT_STATUS, type Draft, type Recovery, copyProject, saveDraft } from "./session";
 import type { EditorDocument, Project } from "./types";
+import { randomId } from "./random_id";
 
 export function useProject(api: EditorApi, scope: string) {
   const store = useRef<RecoveryStore | null>(null);
@@ -35,7 +36,7 @@ export function useProject(api: EditorApi, scope: string) {
   const projectRef = useRef(project);
   projectRef.current = project;
   const pending = useRef<Promise<Project> | null>(null);
-  const createKey = useRef(restored.current?.createKey ?? crypto.randomUUID());
+  const createKey = useRef(restored.current?.createKey ?? randomId());
   const epoch = useRef(0);
   const alive = useRef(true);
   const snapshot = useCallback(() => ({ epoch: epoch.current, draft: current.current }), []);
@@ -136,7 +137,7 @@ export function useProject(api: EditorApi, scope: string) {
     current.current = draft;
     saved.current = draft;
     projectRef.current = next;
-    createKey.current = crypto.randomUUID();
+    createKey.current = randomId();
     setProject(next);
     setHistory({ past: [], present: draft, future: [] });
     setState("saved");

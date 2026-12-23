@@ -1,4 +1,5 @@
 import { type Recovery, decodeRecovery, encodeRecovery } from "./session";
+import { randomId } from "./random_id";
 
 const RECORD_PREFIX = "ltx-editor-draft-v2";
 const LEGACY_PREFIX = "ltx-editor-draft-v1";
@@ -106,7 +107,7 @@ export class RecoveryStore {
 }
 export function browserRecoveryStore(scope: string): RecoveryStore | null {
   try {
-    return new RecoveryStore(scope, localStorage, sessionStorage, () => crypto.randomUUID());
+    return new RecoveryStore(scope, localStorage, sessionStorage, randomId);
   } catch {
     return null;
   }

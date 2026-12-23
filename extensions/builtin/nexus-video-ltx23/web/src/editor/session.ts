@@ -77,7 +77,8 @@ export async function saveDraft(
     if (hasSameContent(draft, created)) {
       return created;
     }
-    return api.save(created, draft.title, draft.document);
+    // The key can be shared with another tab, so a different project is never overwritten.
+    return api.create(draft.title, draft.document);
   }
   try {
     return await api.save(project, draft.title, draft.document);

@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { EditorError } from "../../src/editor/api";
 import { defaultDocument } from "../../src/editor/model";
+import { randomId } from "../../src/editor/random_id";
 import { RecoveryStore } from "../../src/editor/recovery_store";
 import { type Draft, type Recovery, hasSameContent, saveDraft } from "../../src/editor/session";
-import type { Project } from "../../src/editor/types";
+import type { EditorDocument, Project } from "../../src/editor/types";
 import { MemoryStorage } from "./editor-memory-storage";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -156,13 +157,38 @@ describe("saving around a refresh or a second tab", () => {
     await expect(saveDraft(invalid, project("p"), draft)).rejects.toBe(failure);
     expect(invalid.project).not.toHaveBeenCalled();
   });
-  it("saves newer edits on top of a project the server already created", async () => {
-    const older = { ...project("p", 1), title: "Before the refresh" };
-    const newer = project("p", 2);
-    const client = { ...api(older, conflict), save: vi.fn(async () => newer) };
-    expect(await saveDraft(client, null, draft, "key-1")).toBe(newer);
-    expect(client.create).toHaveBeenCalledWith("Edit", draft.document, "key-1");
-    expect(client.save).toHaveBeenCalledWith(older, "Edit", draft.document);
+  it("gives two tabs that share a first-save key a project each", async () => {
+    const projects = new Map<string, Project>();
+    const create = vi.fn(async (title: string, document: EditorDocument, key?: string) => {
+      const id = key ?? `new-${projects.size}`;
+      const existing = projects.get(id);
+      if (existing) return existing;
+      const made = { ...project(id), title, document };
+      projects.set(id, made);
+      return made;
+    });
+    const client = { ...api(project("unused"), conflict), create };
+    const filmA = { ...draft, title: "Film A" };
+    const filmB = { ...draft, title: "Film B" };
+
+    const first = await saveDraft(client, null, filmA, "shared");
+    const second = await saveDraft(client, null, filmB, "shared");
+    const repeated = await saveDraft(client, null, filmA, "shared");
+
+    expect([...projects.values()].map((entry) => entry.title)).toEqual(["Film A", "Film B"]);
+    expect(second.id).not.toBe(first.id);
+    expect(repeated.id).toBe(first.id);
+    expect(client.save).not.toHaveBeenCalled();
+  });
+  it("makes ids without randomUUID, as on a plain HTTP address", () => {
+    const native = crypto.randomUUID;
+    Object.defineProperty(crypto, "randomUUID", { value: undefined, configurable: true });
+    try {
+      expect(randomId()).toMatch(/^[0-9a-f]{32}$/);
+      expect(randomId()).not.toBe(randomId());
+    } finally {
+      Object.defineProperty(crypto, "randomUUID", { value: native, configurable: true });
+    }
   });
   it("creates a new project and compares content independent of key order", async () => {
     const server = { ...project("new"), ...draft };

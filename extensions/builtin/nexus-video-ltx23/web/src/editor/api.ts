@@ -1,4 +1,5 @@
 import type { Asset, Capabilities, CaptionStatus, EditorDocument, Job, Project } from "./types";
+import { randomId } from "./random_id";
 
 export const EDITOR_BASE = "/api/v1/extensions/nexus.video.ltx23/editor";
 export class EditorError extends Error {
@@ -73,7 +74,7 @@ export function editorApi(deploymentId: string | null) {
     job: (project: Project, options: Record<string, unknown>) =>
       request<Job>(`/projects/${encodeURIComponent(project.id)}/jobs`, "POST", {
         revision: project.revision,
-        idempotency_key: crypto.randomUUID(),
+        idempotency_key: randomId(),
         ...options,
       }),
     cancel: (id: string) => request<Job>(`/jobs/${encodeURIComponent(id)}/cancel`, "POST"),

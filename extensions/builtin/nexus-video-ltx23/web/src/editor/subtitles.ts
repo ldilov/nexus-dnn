@@ -1,6 +1,7 @@
 import { canonicalCues, clipEnd } from "./model";
 import { add, compare, decimal, div, floor, max, min, mul, rational, sub } from "./time";
 import type { Clip, Cue, EditorDocument, Rational } from "./types";
+import { randomId } from "./random_id";
 
 function timestamp(text: string): Rational {
   const match = /^(?:(\d+):)?(\d{2}):(\d{2})[,.](\d{3})$/.exec(text.trim());
@@ -42,7 +43,7 @@ export function parseSubtitles(
     const boundedEnd = min(end, clipEnd(clip, fps));
     const boundedStart = max(start, clip.source_start);
     if (compare(boundedEnd, boundedStart) > 0)
-      cues.push({ id: crypto.randomUUID(), start: boundedStart, end: boundedEnd, text: content });
+      cues.push({ id: randomId(), start: boundedStart, end: boundedEnd, text: content });
   }
   if (!cues.length)
     throw new Error(
