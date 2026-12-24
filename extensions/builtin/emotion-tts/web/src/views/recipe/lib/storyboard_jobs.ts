@@ -37,6 +37,7 @@ export function toStoryboardJobs({ storyText, lines, voices, presets }: Storyboa
     }
     jobs.push({
       jobId: line.id,
+      lineId: line.id,
       label: labels.get(line.id) ?? line.id,
       segment: {
         text: lineText(storyText, line),

@@ -92,6 +92,7 @@ export const editBtn = style({
   selectors: {
     "&:hover": { color: vars.color.text, borderColor: vars.color.accent },
     "&[aria-pressed='true']": { color: vars.color.accent, borderColor: vars.color.accent },
+    "&:disabled": { opacity: 0.4, cursor: "not-allowed" },
     "&:focus-visible": { outline: `2px solid ${vars.color.accent}`, outlineOffset: "2px" },
   },
 });
@@ -391,14 +392,17 @@ export const carouselSection = style({
 
 export const carouselHead = style({
   display: "flex",
+  flexWrap: "wrap",
   alignItems: "center",
   justifyContent: "space-between",
+  gap: vars.space.sm,
   // audit-allow: px — carousel head spacing pinned to vision (14px)
   marginBottom: "14px",
 });
 
 export const carouselTitleRow = style({
   display: "flex",
+  flexWrap: "wrap",
   alignItems: "center",
   gap: vars.space.md,
 });
@@ -527,6 +531,7 @@ export const cardFoot = style({
   display: "flex",
   alignItems: "center",
   gap: "6px",
+  marginTop: "auto",
   // audit-allow: px — footer divider spacing fixed to design spec
   paddingTop: "8px",
   borderTop: "1px solid rgba(70,72,74,0.18)",
@@ -660,6 +665,102 @@ export const detachedText = style({
   // audit-allow: px — same scale as card text
   fontSize: "11.5px",
   color: vars.color.textMuted,
+});
+
+export const carouselTools = style({ display: "flex", alignItems: "center", gap: vars.space.sm });
+
+export const takeRow = style({
+  display: "flex",
+  alignItems: "center",
+  gap: vars.space.xs,
+});
+
+export const takeStep = style({
+  // audit-allow: px — compact stepper beside the take counter
+  width: "22px",
+  height: "22px",
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  padding: 0,
+  border: "none",
+  background: "transparent",
+  borderRadius: vars.radius.sm,
+  color: vars.color.textMuted,
+  cursor: "pointer",
+  selectors: {
+    "&:hover:not(:disabled)": { color: vars.color.text },
+    "&:disabled": { opacity: 0.3, cursor: "not-allowed" },
+    "&:focus-visible": { outline: `2px solid ${vars.color.accent}`, outlineOffset: "1px" },
+  },
+});
+
+export const takeCount = style({
+  fontFamily: vars.font.mono,
+  // audit-allow: px — same scale as the segment label
+  fontSize: "10px",
+  fontVariantNumeric: "tabular-nums",
+  color: vars.color.textMuted,
+  whiteSpace: "nowrap",
+  selectors: { "&[data-outdated='true']": { color: vars.color.warning } },
+});
+
+export const takeKeep = style({
+  marginLeft: "auto",
+  padding: `2px ${vars.space.sm}`,
+  border: `1px solid ${vars.color.borderGhost}`,
+  borderRadius: vars.radius.pill,
+  background: "transparent",
+  color: vars.color.textMuted,
+  fontFamily: vars.font.body,
+  // audit-allow: px — small pill beside the take counter
+  fontSize: "10.5px",
+  fontWeight: 600,
+  cursor: "pointer",
+  selectors: {
+    "&:hover": { color: vars.color.text },
+    "&[aria-pressed='true']": { color: vars.color.success, borderColor: vars.color.success },
+    "&:focus-visible": { outline: `2px solid ${vars.color.accent}`, outlineOffset: "1px" },
+  },
+});
+
+export const retakeBtn = style({
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: vars.space.xs,
+  // audit-allow: px — matches the preview control
+  height: "28px",
+  padding: "0 7px",
+  border: "none",
+  background: surfaceFloor,
+  borderRadius: "7px",
+  color: vars.color.textMuted,
+  cursor: "pointer",
+  fontFamily: vars.font.body,
+  fontSize: "11px",
+  fontWeight: 500,
+  transition: `color ${vars.motion.fast}`,
+  selectors: {
+    "&:hover:not(:disabled)": { color: vars.color.tertiary },
+    "&:disabled": { opacity: 0.4, cursor: "not-allowed" },
+    "&:focus-visible": { outline: `2px solid ${vars.color.accent}`, outlineOffset: "1px" },
+  },
+});
+
+export const sceneActions = style({
+  display: "flex",
+  alignItems: "center",
+  flexWrap: "wrap",
+  gap: vars.space.md,
+  marginTop: vars.space.sm,
+});
+
+export const sceneNotice = style({
+  fontFamily: vars.font.mono,
+  // audit-allow: px — same scale as the status summary
+  fontSize: "10.5px",
+  color: vars.color.warning,
 });
 
 globalStyle(`${root} .material-symbols-outlined`, {

@@ -6,9 +6,12 @@ import type { RunProgress } from "./storyboard/storyboard_data";
 export interface JobRef {
   jobId: string;
   label: string;
+  /** The line it renders. Several jobs can render one line, one take each. */
+  lineId?: string | undefined;
 }
 
 export interface StoryboardJob extends JobRef {
+  lineId: string;
   segment: PrebuiltSegment;
 }
 
@@ -27,6 +30,7 @@ export type ItemStatus = "queued" | "generating" | "done" | "failed" | "cancelle
  * stream. `runId` is null until the chunk's run has been created. */
 export interface ItemState {
   jobId: string;
+  lineId?: string | undefined;
   runId: string | null;
   label: string;
   status: ItemStatus;
@@ -56,7 +60,13 @@ export interface RunChunk {
 export function initialItems(jobs: readonly JobRef[]): Map<string, ItemState> {
   const map = new Map<string, ItemState>();
   for (const j of jobs) {
-    map.set(j.jobId, { jobId: j.jobId, runId: null, label: j.label, status: "queued" });
+    map.set(j.jobId, {
+      jobId: j.jobId,
+      lineId: j.lineId,
+      runId: null,
+      label: j.label,
+      status: "queued",
+    });
   }
   return map;
 }
@@ -185,6 +195,7 @@ export function toRunProgressMap(
   for (const it of items.values()) {
     out.set(it.jobId, {
       jobId: it.jobId,
+      lineId: it.lineId,
       runId: it.runId,
       status: it.status,
       queuePosition: it.queuePosition,

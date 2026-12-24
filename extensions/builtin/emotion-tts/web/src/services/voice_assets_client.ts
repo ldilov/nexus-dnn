@@ -6,6 +6,8 @@ export interface VoiceAsset {
   displayName: string;
   kind: "speaker" | "emotion" | "mixed";
   audioArtifactRef: string;
+  /** The edited recording, which replaces the original in renders. */
+  derivedArtifactRef?: string | null;
   contentSha256: string;
   referenceText?: string | null;
   sampleRate?: number | null;

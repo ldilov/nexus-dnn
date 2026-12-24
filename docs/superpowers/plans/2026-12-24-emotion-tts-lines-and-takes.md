@@ -77,7 +77,7 @@ marked as changed. "Keep" pins a take; a retake adds one and never replaces a pi
 | `GET /deployments/{id}/takes` | New. Completed takes that still have audio, newest first, at most 100 per line. |
 | `POST /deployments/{id}/scene-exports` | New. `{ utteranceIds }` in script order returns `{ exportId }` for the existing download route. |
 
-Limits: `line_id` 64 characters, `inputs` 8 KB, `seed` 0 to 2^31-1, 4,998 ids per export (the video importer
+Limits: `line_id` 64 characters, `inputs` 64 KB, `seed` 0 to 2^31-1, 4,998 ids per export (the video importer
 takes 5,000 files, two of which are the manifest and index). Ids from another deployment return 404, a take
 whose file is gone 409. Deleting an artifact also removes the take.
 

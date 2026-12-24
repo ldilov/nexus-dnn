@@ -3,13 +3,23 @@ import type { VectorPreset } from "../../../../services/presets_client";
 
 export type AccentName = "primary" | "secondary" | "tertiary";
 
-export type JobStatus = "queued" | "rendering" | "ready" | "failed";
+/** What a card shows: the state of its audio, or what a run is doing to it. */
+export type JobStatus =
+  | "checking"
+  | "new"
+  | "changed"
+  | "ready"
+  | "queued"
+  | "rendering"
+  | "failed";
 
 /** Live per-item generation state derived from a run's SSE stream. One job maps
  * to exactly one prebuilt segment inside one run; `runId` is null until the run
  * the job belongs to has been created. */
 export interface RunProgress {
   jobId: string;
+  /** The line it renders; several jobs can render one line. */
+  lineId?: string | undefined;
   runId: string | null;
   status: "queued" | "generating" | "done" | "failed" | "cancelled";
   queuePosition?: number | undefined;
@@ -17,24 +27,45 @@ export interface RunProgress {
   etaMs?: number | undefined;
   durationMs?: number | undefined;
   failureCategory?: string | undefined;
-  // The completed utterance's id, present once `status === "done"`. Lets the
-  // carousel preview the rendered audio via `/artifacts/{utteranceId}/download`.
   utteranceId?: string | undefined;
 }
 
-/** Project a live `RunProgress` onto the carousel's `JobStatus` palette. The
- * carousel has no "cancelled" surface, so cancelled falls back to queued. */
-export function runProgressToJobStatus(rp: RunProgress): JobStatus {
-  switch (rp.status) {
-    case "generating":
-      return "rendering";
-    case "done":
-      return "ready";
-    case "failed":
-      return "failed";
-    default:
-      return "queued";
+type LiveStatus = "rendering" | "queued" | "failed";
+
+/** The state worth showing first when several takes of a line render at once. */
+const LIVE_ORDER: readonly LiveStatus[] = ["rendering", "queued", "failed"];
+const LIVE_STATUS: Partial<Record<RunProgress["status"], LiveStatus>> = {
+  generating: "rendering",
+  queued: "queued",
+  failed: "failed",
+};
+
+/** What the current run is doing to each line. Finished jobs are left out: their
+ * audio shows up as a take. */
+export function liveStatusByLine(
+  progress: ReadonlyMap<string, RunProgress> | undefined,
+): Map<string, LiveStatus> {
+  const byLine = new Map<string, LiveStatus>();
+  for (const entry of progress?.values() ?? []) {
+    const status = LIVE_STATUS[entry.status];
+    const lineId = entry.lineId ?? entry.jobId;
+    const shown = byLine.get(lineId);
+    if (status && (!shown || LIVE_ORDER.indexOf(status) < LIVE_ORDER.indexOf(shown))) {
+      byLine.set(lineId, status);
+    }
   }
+  return byLine;
+}
+
+/** A failed retake does not take away audio that is still good. */
+export function cardStatus(
+  audio: "checking" | "new" | "changed" | "ready",
+  live: LiveStatus | undefined,
+): JobStatus {
+  if (live === "failed" && audio === "ready") {
+    return audio;
+  }
+  return live ?? audio;
 }
 
 export interface Voice {
@@ -62,6 +93,9 @@ export interface StatusMeta {
 }
 
 export const STATUS_META: Record<JobStatus, StatusMeta> = {
+  checking: { label: "Checking", color: "var(--outline, #747578)", glow: "rgba(116,117,120,0)", pulse: true },
+  new: { label: "Not rendered", color: "var(--outline, #747578)", glow: "rgba(116,117,120,0)", pulse: false },
+  changed: { label: "Changed", color: "var(--tertiary, #ff8439)", glow: "rgba(255,132,57,0.5)", pulse: false },
   queued: { label: "Queued", color: "var(--outline, #747578)", glow: "rgba(116,117,120,0)", pulse: false },
   rendering: { label: "Rendering", color: "var(--primary, #ba9eff)", glow: "rgba(186,158,255,0.6)", pulse: true },
   ready: { label: "Ready", color: "var(--acid-green, #22c55e)", glow: "rgba(34,197,94,0.6)", pulse: false },
@@ -161,7 +195,14 @@ export function presetVectorForEmotionId(
   return Array.isArray(vector) && vector.length === 8 ? vector : null;
 }
 
-const SUMMARY_ORDER: readonly JobStatus[] = ["queued", "rendering", "ready", "failed"];
+const SUMMARY_ORDER: readonly JobStatus[] = [
+  "new",
+  "changed",
+  "queued",
+  "rendering",
+  "ready",
+  "failed",
+];
 
 /** "2 queued · 1 ready", from the state each card shows. */
 export function statusSummary(statuses: readonly JobStatus[]): string {
@@ -169,7 +210,7 @@ export function statusSummary(statuses: readonly JobStatus[]): string {
   for (const status of SUMMARY_ORDER) {
     const count = statuses.filter((candidate) => candidate === status).length;
     if (count > 0) {
-      parts.push(`${count} ${status}`);
+      parts.push(`${count} ${STATUS_META[status].label.toLowerCase()}`);
     }
   }
   return parts.join("  ·  ");

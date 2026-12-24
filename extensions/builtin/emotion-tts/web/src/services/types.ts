@@ -23,6 +23,12 @@ export interface PrebuiltSegment {
   voice_asset_id: string;
   speaker_label?: string;
   emotion?: { mode: "emotion_vector"; vector: number[]; emotionAlpha?: number } | null;
+  /** The storyboard line this renders; its audio is then listed as a take. */
+  line_id?: string;
+  /** Overrides the run's seed for this segment. */
+  seed?: number;
+  /** Stored with the take and returned unread. */
+  inputs?: string;
 }
 
 export interface CreateRunRequest {
@@ -94,6 +100,8 @@ export interface RunSummary {
 
 export interface UtteranceState {
   utteranceId: string;
+  /** Set when the utterance is a take of a storyboard line. */
+  lineId?: string | null;
   globalIndex: number;
   characterDisplay: string;
   characterSanitised: string;

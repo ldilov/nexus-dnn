@@ -30,6 +30,30 @@ describe("NarrationHandoffButton", () => {
     expect(container.childElementCount).toBe(0);
   });
 
+  it("makes the export first when there is none yet", async () => {
+    const onPrepare = vi.fn(async () => "exp_9");
+    render(<NarrationHandoffButton exportId={null} onPrepare={onPrepare} title="Scene" />);
+    await act(async () => screen.getByRole("button", { name: "Use as video narration" }).click());
+    expect(onPrepare).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(NARRATION_HANDOFF_KEY)).toContain("/exports/exp_9/download");
+  });
+
+  it("reports a failed export and offers nothing", async () => {
+    const failure = new Error("disk full");
+    const onPrepareFailed = vi.fn();
+    render(
+      <NarrationHandoffButton
+        exportId={null}
+        onPrepare={() => Promise.reject(failure)}
+        onPrepareFailed={onPrepareFailed}
+        title="Scene"
+      />,
+    );
+    await act(async () => screen.getByRole("button", { name: "Use as video narration" }).click());
+    expect(onPrepareFailed).toHaveBeenCalledWith(failure);
+    expect(localStorage.getItem(NARRATION_HANDOFF_KEY)).toBeNull();
+  });
+
   it("offers the export and still says so after a refresh", () => {
     const view = render(<NarrationHandoffButton exportId="exp_1" title="Scene" />);
     expect(screen.getByRole("status").textContent).toBe("");

@@ -8,7 +8,7 @@ import {
 import { LazyMotion, AnimatePresence, domAnimation, m, useReducedMotion } from "motion/react";
 import { EXTENSION_PREFIX } from "../../../services/http";
 import { listVoiceAssets, type VoiceAsset } from "../../../services/voice_assets_client";
-import { subscribeRunState } from "../lib/run_events";
+import { dispatchAudioDeleted, subscribeRunState } from "../lib/run_events";
 import * as css from "./recent_generations_card.css";
 
 const LIMIT = 5;
@@ -219,7 +219,8 @@ export function RecentGenerationsCard({
   const handleClear = useCallback(async (): Promise<void> => {
     const ids = displayRows.map((r) => r.utteranceId);
     if (ids.length === 0) return;
-    if (!window.confirm(`Remove the ${ids.length} shown generation${ids.length === 1 ? "" : "s"} from this list?`)) {
+    const question = `Delete the ${ids.length} shown generation${ids.length === 1 ? "" : "s"}? Storyboard lines that use them must be rendered again.`;
+    if (!window.confirm(question)) {
       return;
     }
     setClearing(true);
@@ -227,6 +228,7 @@ export function RecentGenerationsCard({
     setPlayingId(null);
     try {
       await clearShownArtifacts(deploymentId, ids);
+      dispatchAudioDeleted();
       refetch();
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : "clear failed");

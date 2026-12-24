@@ -14,6 +14,8 @@ interface Props {
   onGenerationChange: (next: Record<string, unknown>) => void;
   experimentalModel?: boolean;
   phraseRendering?: boolean;
+  /** Storyboard lines carry their own seeds, so this one does not apply to them. */
+  hasLineSeeds?: boolean;
 }
 
 const CACHE_POLICIES: readonly { id: CachePolicy; label: string; help: string }[] = [
@@ -75,6 +77,7 @@ export function GenerationSettingsPanel({
   onGenerationChange,
   experimentalModel = false,
   phraseRendering = generation.speech_render_policy === "phrases-v1",
+  hasLineSeeds = false,
 }: Props): JSX.Element {
   const formatId = useId();
   const speedId = useId();
@@ -391,6 +394,9 @@ export function GenerationSettingsPanel({
             <span className={css.seedRandomHint} aria-live="polite">
               auto · rolls each run
             </span>
+          )}
+          {hasLineSeeds && (
+            <span className={css.seedRandomHint}>Storyboard lines keep their own seed</span>
           )}
         </div>
       </div>

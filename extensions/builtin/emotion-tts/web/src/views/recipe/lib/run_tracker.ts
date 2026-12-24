@@ -39,8 +39,6 @@ export interface TrackerState {
   session: RunSession;
   /** Last finished run of a single-run session, for export and resume. */
   run: Run | null;
-  /** The finished run behind a storyboard that used only one, for its export. */
-  exportedRun: Run | null;
   error: TrackerError | null;
 }
 
@@ -58,7 +56,6 @@ export interface TrackerCallbacks {
 }
 
 export const RECONNECT_DELAY_MS = 3000;
-const EXPORT_ATTEMPTS = 10;
 const LIVE_LOOKUP_LIMIT = 50;
 const HTTP_NOT_FOUND = 404;
 const HTTP_CONFLICT = 409;
@@ -67,7 +64,6 @@ export const INITIAL_TRACKER_STATE: TrackerState = {
   phase: "restoring",
   session: EMPTY_SESSION,
   run: null,
-  exportedRun: null,
   error: null,
 };
 
@@ -289,7 +285,6 @@ export class RunTracker {
     this.update({
       phase: "running",
       run: null,
-      exportedRun: null,
       error: null,
       session: createSession(record.kind, chunks),
     });
@@ -464,31 +459,9 @@ export class RunTracker {
     }
     clearRunRecord(this.deploymentId);
     this.update({ phase: "terminal" });
-    void this.findExport();
     const produced = producedJobIds(this.state.session);
     if (produced.length > 0) {
       this.callbacks.onProduced(produced);
-    }
-  }
-
-  /** The last card can finish shortly before the run and its export do. */
-  private async findExport(): Promise<void> {
-    const { session } = this.state;
-    const [only, ...others] = session.chunks;
-    if (session.kind !== "storyboard" || !only || others.length > 0) {
-      return;
-    }
-    for (let attempt = 0; attempt < EXPORT_ATTEMPTS; attempt += 1) {
-      const lookup = await this.lookUp(only.runId);
-      const isShown = this.state.session.chunks.some((chunk) => chunk.runId === only.runId);
-      if (this.disposed || !isShown) {
-        return;
-      }
-      if (lookup.outcome === "found" && isFinalStatus(lookup.run.status)) {
-        this.update({ exportedRun: lookup.run });
-        return;
-      }
-      await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS));
     }
   }
 

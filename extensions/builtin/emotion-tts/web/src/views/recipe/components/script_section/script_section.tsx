@@ -6,7 +6,7 @@ import type { OutputFormat } from "../../../../services/types";
 import type { Dispatch, SetStateAction } from "react";
 import type { Line } from "../../lib/lines";
 import type { RunProgress } from "../storyboard/storyboard_data";
-import { Storyboard } from "../storyboard/storyboard";
+import { Storyboard, type StoryboardTakes } from "../storyboard/storyboard";
 import { QuickVoicePicker } from "../quick_voice_picker";
 import { ScriptEditor } from "../script_editor";
 import { CharacterRowsEditor } from "../character_rows_editor/character_rows_editor";
@@ -41,6 +41,7 @@ interface ScriptSectionProps {
   lines: readonly Line[];
   onLinesChange: Dispatch<SetStateAction<Line[]>>;
   onRestoreLine: (removed: Line, textThen: string) => void;
+  storyboardTakes: StoryboardTakes;
   jobProgress?: ReadonlyMap<string, RunProgress> | undefined;
 }
 
@@ -65,6 +66,7 @@ export function ScriptSection({
   lines,
   onLinesChange,
   onRestoreLine,
+  storyboardTakes,
   jobProgress,
 }: ScriptSectionProps): JSX.Element {
   const isQuick = editorMode === "quick";
@@ -134,6 +136,7 @@ export function ScriptSection({
           lines={lines}
           onLinesChange={onLinesChange}
           onRestoreLine={onRestoreLine}
+          {...storyboardTakes}
           jobProgress={jobProgress}
           deploymentId={deployment.deploymentId}
         />

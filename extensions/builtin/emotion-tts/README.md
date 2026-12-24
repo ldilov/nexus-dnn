@@ -82,6 +82,23 @@ Spec 032 ships everything this extension consumes:
 - Generic backend-runtime catalog: `GET /api/v1/backend-runtimes`, `POST /:id/install`.
 - Generic `/extensions/:layoutId` frontend dispatcher (spec 030).
 
+## Storyboard lines and takes
+
+A cast phrase is a **line**: an id, a text range, a voice, an emotion and a seed. Lines follow their words when the
+story text changes; a line whose words are deleted waits until they return. Lines are saved with the recipe
+(`__recipe.lines`; older `castJobs` are converted when read).
+
+Each render of a line is a **take**: a completed utterance row with a `line_id`. The browser compares a take's text and
+`inputs` with the line to decide whether it is still current, so Generate sends only lines without a current take.
+`inputs` covers everything that changes the sound except the seed; the server stores it unread. A new setting that
+affects sound must be part of `RenderSettings` in `web/src/views/recipe/lib/line_takes.ts`.
+
+- `POST deployments/{dep}/runs` — `prebuiltSegments[]` accept `line_id`, `seed` and `inputs`
+- `GET  deployments/{dep}/takes` — takes that still have audio, newest first, at most 100 per line
+- `POST deployments/{dep}/scene-exports` — `{ utteranceIds }` in scene order; returns `{ exportId }` for `exports/{id}/download`
+
+Design notes: [lines and takes plan](../../../docs/superpowers/plans/2026-12-24-emotion-tts-lines-and-takes.md).
+
 ## Audio Editing (Spec 036)
 
 Non-destructive edit chains attached to voice assets and run-output utterances. Source audio is preserved; every chain renders a derived artifact via `HostArtifactStore`, keyed on a SHA-256 digest of the canonical chain JSON.

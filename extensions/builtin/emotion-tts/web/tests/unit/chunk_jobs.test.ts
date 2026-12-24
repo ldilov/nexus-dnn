@@ -38,6 +38,20 @@ describe("chunkJobs", () => {
     expect(chunkJobs(jobs, 1)).toEqual([[0, 1, 2, 3, 4, 5]]);
   });
 
+  it("balances by weight, so one long job does not share its worker", () => {
+    const weights = [90, 10, 10, 10, 10, 10];
+    expect(chunkJobs(weights, 2, (weight) => weight)).toEqual([[90], [10, 10, 10, 10, 10]]);
+    expect(chunkJobs([...weights].reverse(), 2, (weight) => weight)).toEqual([
+      [10, 10, 10, 10, 10],
+      [90],
+    ]);
+  });
+
+  it("gives every worker a job even when one job outweighs the rest", () => {
+    const chunks = chunkJobs([100, 1, 1], 3, (weight) => weight);
+    expect(chunks).toEqual([[100], [1], [1]]);
+  });
+
   it("workers equal to jobs → one job per chunk", () => {
     expect(chunkJobs([0, 1, 2], 3).map((c) => c.length)).toEqual([1, 1, 1]);
   });

@@ -44,22 +44,57 @@ export async function createRuns(
   return Promise.all(payloads.map((p) => createRun(deploymentId, p)));
 }
 
-/** Split jobs into `min(max(workers,1), jobs.length)` balanced contiguous
- * chunks, preserving order. Earlier chunks absorb the remainder so the largest
- * chunks come first (12/3 → [4,4,4]; 5/3 → [2,2,1]; 2/4 → [1,1]; 0 → []). */
-export function chunkJobs<T>(jobs: readonly T[], workers: number): T[][] {
+/** Fills chunks up to `capacity`, but leaves at least one job for each later chunk. */
+function fillChunks<T>(
+  jobs: readonly T[],
+  weights: readonly number[],
+  count: number,
+  capacity: number,
+): T[][] {
+  const chunks: T[][] = [[]];
+  let load = 0;
+  jobs.forEach((job, index) => {
+    const weight = weights[index] ?? 0;
+    const current = chunks[chunks.length - 1] as T[];
+    const chunksToOpen = count - chunks.length;
+    const isFull = load + weight > capacity || jobs.length - index === chunksToOpen;
+    if (current.length > 0 && chunksToOpen > 0 && isFull) {
+      chunks.push([job]);
+      load = weight;
+      return;
+    }
+    current.push(job);
+    load += weight;
+  });
+  return chunks;
+}
+
+function heaviest<T>(chunks: readonly T[][], weightOf: (job: T) => number): number {
+  const loads = chunks.map((chunk) => chunk.reduce((sum, job) => sum + weightOf(job), 0));
+  return Math.max(...loads);
+}
+
+/** Splits jobs into one contiguous chunk per worker, in order, so that the
+ * busiest worker has as little to do as possible. Weights are whole numbers. */
+export function chunkJobs<T>(
+  jobs: readonly T[],
+  workers: number,
+  weightOf: (job: T) => number = () => 1,
+): T[][] {
   if (jobs.length === 0) return [];
   const count = Math.min(Math.max(Math.floor(workers), 1), jobs.length);
-  const base = Math.floor(jobs.length / count);
-  const remainder = jobs.length % count;
-  const chunks: T[][] = [];
-  let cursor = 0;
-  for (let i = 0; i < count; i += 1) {
-    const size = base + (i < remainder ? 1 : 0);
-    chunks.push(jobs.slice(cursor, cursor + size));
-    cursor += size;
+  const weights = jobs.map(weightOf);
+  let low = Math.max(...weights);
+  let high = weights.reduce((sum, weight) => sum + weight, 0);
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (heaviest(fillChunks(jobs, weights, count, middle), weightOf) <= middle) {
+      high = middle;
+    } else {
+      low = middle + 1;
+    }
   }
-  return chunks;
+  return fillChunks(jobs, weights, count, low);
 }
 
 export async function getRun(deploymentId: string, runId: string): Promise<Run> {

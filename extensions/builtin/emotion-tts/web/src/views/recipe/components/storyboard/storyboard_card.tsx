@@ -1,4 +1,6 @@
-import { memo, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
+import { memo, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
+import type { Take } from "../../../../services/takes_client";
+import type { LineTakes } from "../../lib/line_takes";
 import type { PlacedLine } from "../../lib/lines";
 import { STATUS_META, type JobStatus, type Voice } from "./storyboard_data";
 import {
@@ -11,10 +13,14 @@ import {
   statusDotStyle,
   statusLabelStyle,
 } from "./storyboard_styles";
+import { RetakeButtons, TakePicker } from "./take_controls";
 import * as css from "./storyboard.css";
 
 interface StoryboardCardProps {
   line: PlacedLine;
+  /** The line's takes; null while they are still being looked up. */
+  entry: LineTakes | null;
+  canRetake: boolean;
   voice: Voice;
   isVoiceMissing: boolean;
   status: JobStatus;
@@ -23,7 +29,9 @@ interface StoryboardCardProps {
   label: string;
   emotionText: string;
   text: string;
-  previewUrl: string | null;
+  audioUrlOf: (takeId: string) => string | null;
+  onRetake: (lineId: string, readings: number) => void;
+  onKeepTake: (lineId: string, takeId: string | null) => void;
   onOpen: (line: PlacedLine) => void;
   onRemove: (lineId: string) => void;
   onTogglePlay: (lineId: string) => void;
@@ -39,10 +47,30 @@ function frameStyle(voice: Voice, isVoiceMissing: boolean, isActive: boolean): C
   return cardStyle(voice, isActive);
 }
 
+/** A take the user is listening to, and the take that was chosen at that time. */
+interface Trial {
+  takeId: string;
+  chosenId: string | undefined;
+}
+
+/** The take the card plays. A newly chosen take ends the trial of an older one. */
+function takeOnTrial(entry: LineTakes | null, trial: Trial | null): Take | null {
+  if (!entry) {
+    return null;
+  }
+  const isRunning = trial !== null && trial.chosenId === entry.chosen?.utteranceId;
+  if (isRunning) {
+    return entry.takes.find((take) => take.utteranceId === trial.takeId) ?? entry.chosen;
+  }
+  return entry.chosen;
+}
+
 /** One cast line in the carousel. Memoised, with stable callbacks from the
  * parent, so progress on one line does not re-render the others. */
 export const StoryboardCard = memo(function StoryboardCard({
   line,
+  entry,
+  canRetake,
   voice,
   isVoiceMissing,
   status,
@@ -51,7 +79,9 @@ export const StoryboardCard = memo(function StoryboardCard({
   label,
   emotionText,
   text,
-  previewUrl,
+  audioUrlOf,
+  onRetake,
+  onKeepTake,
   onOpen,
   onRemove,
   onTogglePlay,
@@ -59,6 +89,12 @@ export const StoryboardCard = memo(function StoryboardCard({
   onFocusLine,
   onPlaybackEnded,
 }: StoryboardCardProps): JSX.Element {
+  const [trial, setTrial] = useState<Trial | null>(null);
+  const tried = takeOnTrial(entry, trial);
+  let previewUrl: string | null = null;
+  if (tried) {
+    previewUrl = audioUrlOf(tried.utteranceId);
+  }
   const meta = STATUS_META[status];
   let statusText = meta.label;
   if (isVoiceMissing) {
@@ -80,7 +116,7 @@ export const StoryboardCard = memo(function StoryboardCard({
     <div
       role="button"
       tabIndex={0}
-      aria-label={`${voice.name} ${label} — ${emotionText} — ${statusText}`}
+      aria-label={[`${voice.name} ${label}`, emotionText, statusText].filter(Boolean).join(" — ")}
       className={css.card}
       data-broken={isVoiceMissing}
       style={frameStyle(voice, isVoiceMissing, isActive)}
@@ -105,7 +141,9 @@ export const StoryboardCard = memo(function StoryboardCard({
       </div>
       <span className={css.cardText}>{text}</span>
       <div className={css.cardMeta}>
-        <span style={emotionChipStyle(voice)}>{emotionText}</span>
+        <span>
+          {emotionText !== "" && <span style={emotionChipStyle(voice)}>{emotionText}</span>}
+        </span>
         <span className={css.statusWrap}>
           <span style={statusDotStyle(meta)} />
           <span style={statusLabelStyle(meta, status)}>{meta.label}</span>
@@ -119,11 +157,26 @@ export const StoryboardCard = memo(function StoryboardCard({
           voice removed — recast
         </span>
       )}
+      {entry && tried && (
+        <TakePicker
+          entry={entry}
+          tried={tried}
+          keptTakeId={line.keptTakeId}
+          onTry={(takeId) => setTrial({ takeId, chosenId: entry.chosen?.utteranceId })}
+          onKeep={(takeId) => onKeepTake(line.id, takeId)}
+        />
+      )}
       <div className={css.cardFoot}>
         <PreviewButton
           isPlaying={isPlaying}
           canPlay={previewUrl !== null}
           onToggle={() => onTogglePlay(line.id)}
+        />
+        <RetakeButtons
+          label={label}
+          hasTakes={tried !== null}
+          isDisabled={!canRetake || !entry?.job}
+          onRetake={(readings) => onRetake(line.id, readings)}
         />
         <button type="button" className={css.cardRemove} aria-label={`Remove ${label}`} onClick={remove}>
           <span className="material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">

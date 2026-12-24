@@ -440,7 +440,7 @@ describe("storyboard lines", () => {
   it("does not generate the Quick script while nothing is cast", async () => {
     openStoryboard({ script: "A leftover quick script." });
     const generate = await screen.findByRole<HTMLButtonElement>("button", { name: /generate/i });
-    await waitFor(() => expect(generate.textContent).toContain("Nothing to generate yet"));
+    await waitFor(() => expect(generate.textContent).toContain("Cast a line to generate"));
     expect(generate.disabled).toBe(true);
     await act(async () => dispatchTriggerGenerate());
     expect(created).toEqual([]);

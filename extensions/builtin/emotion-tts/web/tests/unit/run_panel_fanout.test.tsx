@@ -59,9 +59,10 @@ vi.mock("../../src/views/recipe/lib/run_events", async () => {
 
 // Import AFTER the mocks are registered.
 import { RunPanel } from "../../src/views/recipe/components/run_panel";
+import { dispatchTriggerGenerate } from "../../src/views/recipe/lib/run_events";
 
 function job(jobId: string, label: string): StoryboardJob {
-  return { jobId, label, segment: { text: label, voice_asset_id: "v1" } };
+  return { jobId, lineId: jobId, label, segment: { text: label, voice_asset_id: "v1" } };
 }
 
 const sixJobs: StoryboardJob[] = [
@@ -112,7 +113,7 @@ beforeEach(() => {
 describe("RunPanel storyboard fan-out", () => {
   it("sends the selected beams, phrase budget, language and intensity through Generate", async () => {
     createRunsMock.mockResolvedValue([{ runId: "runA", queuePosition: 0, preflight: {} }]);
-    const rawJob: StoryboardJob = { jobId: "stable-job", label: "SEG-001", segment: {
+    const rawJob: StoryboardJob = { jobId: "stable-job", lineId: "stable-job", label: "SEG-001", segment: {
       text: "A full paragraph stays together.", voice_asset_id: "v1",
       emotion: { mode: "emotion_vector", vector: [1, 0, 0, 0, 0, 0, 0, 0] },
     } };
@@ -354,5 +355,77 @@ describe("RunPanel storyboard fan-out", () => {
     const [, payloads] = createRunsMock.mock.calls[0] as [string, Array<{ prebuiltSegments: unknown[] }>];
     expect(payloads).toHaveLength(1);
     expect(payloads[0]!.prebuiltSegments).toHaveLength(6);
+  });
+});
+
+describe("RunPanel seeds", () => {
+  async function seedOf(baseSeed?: number): Promise<number> {
+    createRunMock.mockResolvedValue({ runId: "runS" });
+    const { unmount } = render(
+      <MemoryRouter>
+        <RunPanel
+          deploymentId="dep_x"
+          createPayload={{ ...payload, script: "Hi", ...(baseSeed === undefined ? {} : { baseSeed }) }}
+          canGenerate
+        />
+      </MemoryRouter>,
+    );
+    const generate = await screen.findByRole("button", { name: /^▶?Generate$/ });
+    await act(async () => generate.click());
+    await waitFor(() => expect(createRunMock).toHaveBeenCalled());
+    unmount();
+    const sent = createRunMock.mock.lastCall?.[1] as { baseSeed: number };
+    createRunMock.mockClear();
+    streams.clear();
+    installStorage();
+    return sent.baseSeed;
+  }
+
+  it("sends a fixed seed as it is", async () => {
+    expect(await seedOf(1234)).toBe(1234);
+  });
+
+  it("draws a new seed for every run without a fixed one", async () => {
+    const seeds = [await seedOf(), await seedOf()];
+    expect(seeds.every((seed) => Number.isInteger(seed) && seed >= 0)).toBe(true);
+    expect(seeds[0]).not.toBe(seeds[1]);
+  });
+});
+
+describe("RunPanel requested renders", () => {
+  function renderIdlePanel(canRetake: boolean): void {
+    render(
+      <MemoryRouter>
+        <RunPanel
+          deploymentId="dep_x"
+          createPayload={payload}
+          canGenerate={false}
+          storyboardJobs={[]}
+          canRetake={canRetake}
+          idleReason="Every line is up to date"
+        />
+      </MemoryRouter>,
+    );
+  }
+
+  beforeEach(() => {
+    createRunsMock.mockResolvedValue([{ runId: "runR" }]);
+  });
+
+  it("renders the requested jobs even when nothing is pending", async () => {
+    renderIdlePanel(true);
+    await screen.findByRole("button", { name: /Every line is up to date/ });
+    await act(async () => dispatchTriggerGenerate([job("a~1", "SEG-001")]));
+    await waitFor(() => expect(createRunsMock).toHaveBeenCalledTimes(1));
+    expect(createRunsMock.mock.calls[0]?.[1][0].prebuiltSegments).toHaveLength(1);
+  });
+
+  it("ignores requests while rendering is not allowed", async () => {
+    renderIdlePanel(false);
+    await screen.findByRole("button", { name: /Every line is up to date/ });
+    await act(async () => dispatchTriggerGenerate([job("a~1", "SEG-001")]));
+    await act(async () => dispatchTriggerGenerate());
+    expect(createRunsMock).not.toHaveBeenCalled();
+    expect(createRunMock).not.toHaveBeenCalled();
   });
 });

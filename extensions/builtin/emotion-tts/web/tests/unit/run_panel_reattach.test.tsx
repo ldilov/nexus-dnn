@@ -116,6 +116,7 @@ import { subscribeRunCompleted } from "../../src/views/recipe/lib/run_events";
 const DEPLOYMENT = "dep-1";
 const JOBS: StoryboardJob[] = ["a", "b", "c", "d"].map((id, index) => ({
   jobId: id,
+  lineId: `line-${id}`,
   label: `SEG-00${index + 1}`,
   segment: { text: id, voice_asset_id: "v1" },
 }));
@@ -197,8 +198,8 @@ describe("RunPanel after a page reload", () => {
     await waitFor(() => expect(isGenerateEnabled()).toBe(true));
   });
 
-  it("offers a finished one-run storyboard as narration", async () => {
-    openPage(JOBS.slice(0, 1));
+  it("offers a finished script run as narration", async () => {
+    openPage();
     await clickGenerate();
     await waitFor(() => expect(streams.size).toBe(1));
     expect(screen.queryByRole("button", { name: "Use as video narration" })).toBeNull();
@@ -213,6 +214,18 @@ describe("RunPanel after a page reload", () => {
     expect(record.url).toMatch(/\/exports\/export-run-1\/download$/);
   });
 
+  it("does not offer one storyboard run as narration, since it may hold only some lines", async () => {
+    openPage(JOBS.slice(0, 1));
+    await clickGenerate();
+    await waitFor(() => expect(streams.size).toBe(1));
+    runs.set("run-1", { ...liveRun("completed"), status: "completed" });
+    await act(async () => {
+      streams.get("run-1")?.onEvent({ type: "run_terminal", runId: "run-1", status: "completed" });
+    });
+    await waitFor(() => expect(isGenerateEnabled()).toBe(true));
+    expect(screen.queryByRole("button", { name: "Use as video narration" })).toBeNull();
+  });
+
   it("re-attaches every storyboard run to its own cards and cancels all of them", async () => {
     const page = openPage(JOBS);
     await clickGenerate();
@@ -223,7 +236,11 @@ describe("RunPanel after a page reload", () => {
 
     openPage(JOBS);
     await waitFor(() => expect(streams.size).toBe(2));
-    expect(progress.get("a")).toMatchObject({ status: "done", utteranceId: "run-1-u1" });
+    expect(progress.get("a")).toMatchObject({
+      status: "done",
+      utteranceId: "run-1-u1",
+      lineId: "line-a",
+    });
     expect(progress.get("b")?.status).toBe("generating");
     expect(progress.get("c")?.status).toBe("queued");
     await act(async () => {

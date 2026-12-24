@@ -5,6 +5,7 @@ import { chunkJobs } from "../../../services/runs_client";
 import { getRuntimeHealth, type RuntimeHealth } from "../../../services/runtime_client";
 import type { CreateRunRequest, Run } from "../../../services/types";
 import { useRunAttachment } from "../hooks/use_run_attachment";
+import { newSeed } from "../lib/lines";
 import type { RunPhase, RunPlan } from "../lib/run_tracker";
 import type { RunProgress } from "./storyboard/storyboard_data";
 import { countByStatus, toRunProgressMap, type StoryboardJob } from "./run_panel_items";
@@ -42,10 +43,18 @@ interface Props {
   createPayload: CreateRunRequest;
   canGenerate: boolean;
   diagnostics?: DiagnosticItem[];
-  /** Storyboard mode only: the ordered, stably-identified utterances. When
-   * present (length > 0) Generate fans the jobs out into `workersActive`
-   * concurrent runs and renders a per-item progress grid. */
+  /** Storyboard mode only: the lines Generate renders, in script order. When
+   * present (length > 0) they are split into `workersActive` concurrent runs
+   * with a per-item progress grid. */
   storyboardJobs?: readonly StoryboardJob[] | undefined;
+  /** Names what Generate would do; "Generate" without it. */
+  generateLabel?: string | undefined;
+  /** Why there is nothing to generate, when that is known. */
+  idleReason?: string | undefined;
+  /** True when single lines may be rendered on request, even if none is pending. */
+  canRetake?: boolean | undefined;
+  /** Tells whether a requested render would start right now. */
+  onReadyChange?: ((isReady: boolean) => void) | undefined;
   /** Storyboard mode only: live per-job state pushed up so the carousel cards
    * can flip queued → rendering → ready/failed without a refresh. */
   onJobProgressChange?: ((progress: Map<string, RunProgress>) => void) | undefined;
@@ -74,8 +83,13 @@ export function RunPanel(props: Props): JSX.Element {
     onAlreadyRunning: () => toast("A generation is already running for this deployment."),
   });
   const { phase, session, run, error } = state;
-  const narratedRun = run ?? state.exportedRun;
   const isStoryboard = session.kind === "storyboard";
+  // A run of storyboard lines may hold only some of them; the board exports the scene.
+  const holdsLines = run?.utterances?.some((utterance) => utterance.lineId) ?? false;
+  let runExportId: string | null = null;
+  if (!holdsLines) {
+    runExportId = run?.exportArtifactRef ?? null;
+  }
   const [health, setHealth] = useState<RuntimeHealth | null>(null);
   const memoryWarning = gpuWarning(health);
   const runtimeReady = health?.badge === "ready" || health?.badge === "running";
@@ -109,20 +123,39 @@ export function RunPanel(props: Props): JSX.Element {
     props.onJobProgressChange?.(toRunProgressMap(session.items));
   }, [session.items, props.onJobProgressChange]);
 
+  const workers = health?.workersActive ?? 1;
   const startRun = useCallback(() => {
     if (!props.canGenerate || !runtimeReady) {
       return;
     }
-    start(planRuns(props.createPayload, storyboardJobs ?? [], health?.workersActive ?? 1));
-  }, [props.canGenerate, props.createPayload, runtimeReady, storyboardJobs, health, start]);
+    start(planRuns(props.createPayload, storyboardJobs ?? [], workers));
+  }, [props.canGenerate, props.createPayload, runtimeReady, storyboardJobs, workers, start]);
 
-  // Sticky action bar bridge — listen for "trigger-generate" events fired by
-  // the floating toolbar and start a run when we're idle/terminal/error.
+  const startRequested = useCallback(
+    (requested: readonly StoryboardJob[]) => {
+      if (!props.canRetake || !runtimeReady || requested.length === 0) {
+        return;
+      }
+      start(planRuns(props.createPayload, requested, workers));
+    },
+    [props.canRetake, props.createPayload, runtimeReady, workers, start],
+  );
+
+  // The floating toolbar and the storyboard cards start runs through this event.
   useEffect(() => {
-    return subscribeTriggerGenerate(() => {
+    return subscribeTriggerGenerate(({ jobs }) => {
+      if (jobs) {
+        startRequested(jobs);
+        return;
+      }
       startRun();
     });
-  }, [startRun]);
+  }, [startRun, startRequested]);
+
+  const isReadyToStart = runtimeReady && STARTABLE_PHASES.includes(phase);
+  useEffect(() => {
+    props.onReadyChange?.(isReadyToStart);
+  }, [isReadyToStart, props.onReadyChange]);
 
   const itemList = useMemo(() => [...session.items.values()], [session.items]);
   const itemCounts = useMemo(() => countByStatus(session.items), [session.items]);
@@ -169,8 +202,13 @@ export function RunPanel(props: Props): JSX.Element {
 
   const diagnostics = props.diagnostics ?? [];
 
-  const generateBlockedReason = blockedReasonFor(phase, runtimeReady, props.canGenerate);
-  let generateLabel = generateBlockedReason ?? "Generate";
+  const generateBlockedReason = blockedReasonFor(
+    phase,
+    runtimeReady,
+    props.canGenerate,
+    props.idleReason,
+  );
+  let generateLabel = generateBlockedReason ?? props.generateLabel ?? "Generate";
   if (phase === "starting") {
     generateLabel = "Starting…";
   } else if (phase === "running") {
@@ -303,10 +341,10 @@ export function RunPanel(props: Props): JSX.Element {
 
       {memoryWarning && <Banner severity="warning">{memoryWarning}</Banner>}
 
-      {run?.exportArtifactRef && (
+      {runExportId && (
         // audit-allow: download anchor — Button primitive lacks <a> polymorphic
         <a
-          href={`/api/v1/extensions/nexus.audio.emotiontts/exports/${run.exportArtifactRef}/download`}
+          href={`/api/v1/extensions/nexus.audio.emotiontts/exports/${runExportId}/download`}
           download
           className={`${buttonVariant.secondary} ${buttonSize.md}`}
           style={{ textDecoration: "none" }}
@@ -315,8 +353,8 @@ export function RunPanel(props: Props): JSX.Element {
         </a>
       )}
       <NarrationHandoffButton
-        exportId={narratedRun?.exportArtifactRef}
-        title={narrationTitle(narratedRun?.utterances ?? [])}
+        exportId={runExportId}
+        title={narrationTitle(run?.utterances ?? [])}
       />
 
       {failedBeforeFirstSegment && (
@@ -346,16 +384,24 @@ const FINISHED_MESSAGE = {
   partial: "Partial run — open the Artifacts tab for what was produced",
 } as const;
 
-/** One run per worker for storyboard cards, otherwise one run for the script. */
+const STARTABLE_PHASES: readonly RunPhase[] = ["idle", "terminal", "error"];
+
+function spokenLength(job: StoryboardJob): number {
+  return job.segment.text.length;
+}
+
+/** One run per worker for storyboard lines, otherwise one run for the script.
+ * Without a fixed seed every run gets its own. */
 function planRuns(
-  payload: CreateRunRequest,
+  request: CreateRunRequest,
   storyboardJobs: readonly StoryboardJob[],
   workers: number,
 ): RunPlan {
+  const payload = { ...request, baseSeed: request.baseSeed ?? newSeed() };
   if (storyboardJobs.length === 0) {
     return { kind: "single", payloads: [payload], jobs: [] };
   }
-  const chunks = chunkJobs(storyboardJobs, workers);
+  const chunks = chunkJobs(storyboardJobs, workers, spokenLength);
   const payloads = chunks.map((chunk) => ({
     ...payload,
     prebuiltSegments: chunk.map((job) => job.segment),
@@ -367,6 +413,7 @@ function blockedReasonFor(
   phase: RunPhase,
   runtimeReady: boolean,
   canGenerate: boolean,
+  idleReason = "Nothing to generate yet",
 ): string | null {
   if (phase === "restoring") {
     return "Checking for a running generation";
@@ -375,7 +422,7 @@ function blockedReasonFor(
     return "Start runtime to generate";
   }
   if (!canGenerate) {
-    return "Nothing to generate yet";
+    return idleReason;
   }
   return null;
 }

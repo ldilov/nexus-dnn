@@ -32,6 +32,8 @@ interface Props {
   visible: boolean;
   /** True when the script has content + Generate is otherwise eligible. */
   canGenerate: boolean;
+  /** Why it is not; the default asks for a script. */
+  idleReason?: string | undefined;
 }
 
 const HEALTH_POLL_MS = 4000;
@@ -44,7 +46,11 @@ type StatusTone = "ready" | "busy" | "off";
  * a `CustomEvent` to fire Generate against the in-page RunPanel so we don't
  * need to lift its state.
  */
-export function StickyActionBar({ visible, canGenerate }: Props): JSX.Element {
+export function StickyActionBar({
+  visible,
+  canGenerate,
+  idleReason = "Add a script to generate",
+}: Props): JSX.Element {
   const [health, setHealth] = useState<RuntimeHealth | null>(null);
   const [runtimeBusy, setRuntimeBusy] = useState(false);
   const [generateBusy, setGenerateBusy] = useState(false);
@@ -137,7 +143,7 @@ export function StickyActionBar({ visible, canGenerate }: Props): JSX.Element {
   const generateLabel = !runtimeReady
     ? "Start runtime to generate"
     : !canGenerate
-      ? "Add a script to generate"
+      ? idleReason
       : generateBusy
         ? "Generating…"
         : "Generate";

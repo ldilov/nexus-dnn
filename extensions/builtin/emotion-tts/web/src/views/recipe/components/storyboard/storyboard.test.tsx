@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { Toaster } from "sonner";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { VoiceAsset } from "../../../../services/voice_assets_client";
 import { useStoryDraft } from "../../hooks/use_story_draft";
 import type { Line } from "../../lib/lines";
@@ -34,6 +34,13 @@ interface BoardProps {
   progressFor?: (lineId: string) => RunProgress;
 }
 
+const NO_TAKES = {
+  described: null,
+  canRetake: false,
+  onRetake: () => undefined,
+  onKeepTake: () => undefined,
+};
+
 function Board({ story = STORY, voices = VOICES, progressFor }: BoardProps): JSX.Element {
   const { storyText, lines, editStory, setLines, restoreLine } = useStoryDraft(story, []);
   const progress = new Map<string, RunProgress>();
@@ -53,6 +60,7 @@ function Board({ story = STORY, voices = VOICES, progressFor }: BoardProps): JSX
       onRestoreLine={restoreLine}
       jobProgress={progress}
       deploymentId="dep_x"
+      {...NO_TAKES}
     />
   );
 }
@@ -215,29 +223,15 @@ describe("Storyboard text edits", () => {
   });
 });
 
-describe("Storyboard preview playback", () => {
-  const previewButton = () => screen.getByRole<HTMLButtonElement>("button", { name: /Preview audio/ });
-
-  it.each([
-    ["queued", {}],
-    ["generating", {}],
-    ["done", { durationMs: 100 }],
-  ] as const)("disables Preview while a %s line has no audio", (status, extra) => {
-    render(<Board progressFor={(jobId) => ({ jobId, runId: "run", status, ...extra })} />);
+describe("Storyboard card states", () => {
+  it("says so while the line's audio is still being looked up", () => {
+    render(<Board />);
     cast("First");
-    expect(previewButton().disabled).toBe(true);
-  });
-
-  it("plays the rendered audio of a finished line", () => {
-    const play = vi.spyOn(window.HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
-    render(
-      <Board progressFor={(jobId) => ({ jobId, runId: "run", status: "done", utteranceId: "utt_1" })} />,
-    );
-    cast("First");
-    fireEvent.click(previewButton());
-    const source = document.querySelector("audio")?.getAttribute("src");
-    expect(source).toContain("/deployments/dep_x/artifacts/utt_1/download");
-    play.mockRestore();
+    expect(screen.getByText("Checking")).toBeTruthy();
+    const preview = screen.getByRole<HTMLButtonElement>("button", { name: /Preview audio/ });
+    expect(preview.disabled).toBe(true);
+    const retake = screen.getByRole<HTMLButtonElement>("button", { name: "Render SEG-001" });
+    expect(retake.disabled).toBe(true);
   });
 
   it("summarises the live state of the cards", () => {

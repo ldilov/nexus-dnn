@@ -11,6 +11,7 @@ import type { VoiceAsset } from "../../../../services/voice_assets_client";
 import type { VectorPreset } from "../../../../services/presets_client";
 import type { CharacterMapping } from "../../../../services/mappings_client";
 import { EXTENSION_PREFIX } from "../../../../services/http";
+import type { LineTakes } from "../../lib/line_takes";
 import {
   castRange,
   detachedLines,
@@ -18,7 +19,6 @@ import {
   lineLabels,
   linesByWord,
   lineText,
-  newLineId,
   placedLines,
   splitScript,
   wordRange,
@@ -29,16 +29,17 @@ import {
 } from "../../lib/lines";
 import { CastPopover, type CastChoice, type CastMode, type PopoverPosition } from "./cast_popover";
 import { DetachedLines } from "./detached_lines";
+import { SceneActions } from "./scene_actions";
 import { StoryCanvas, type WordSelection } from "./story_canvas";
 import { StoryboardCard } from "./storyboard_card";
 import {
   buildEmotions,
   buildVoices,
+  cardStatus,
   emotionLabel,
-  runProgressToJobStatus,
+  liveStatusByLine,
   statusSummary,
   voiceById,
-  type JobStatus,
   type RunProgress,
 } from "./storyboard_data";
 import { HEADER_ROW, TEXTAREA_STYLE } from "./storyboard_styles";
@@ -50,7 +51,18 @@ const CARD_STEP_PX = 280;
 const UNDO_MS = 5000;
 const DEFAULT_POSITION: PopoverPosition = { top: 60, left: 0 };
 
-export interface StoryboardProps {
+/** The lines' audio and what can be done with it. */
+export interface StoryboardTakes {
+  /** The audio of every placed line; null while it is being looked up. */
+  described: readonly LineTakes[] | null;
+  /** True when a requested render would start right now. */
+  canRetake: boolean;
+  /** Renders new readings of one line, or of every line when no id is given. */
+  onRetake: (lineId: string | null, readings: number) => void;
+  onKeepTake: (lineId: string, takeId: string | null) => void;
+}
+
+export interface StoryboardProps extends StoryboardTakes {
   voiceAssets: readonly VoiceAsset[];
   presets: readonly VectorPreset[];
   storyText: string;
@@ -63,10 +75,9 @@ export interface StoryboardProps {
   mappings?: ReadonlyMap<string, CharacterMapping>;
   /** False while voices are loading, so saved lines are not flagged as broken. */
   isLibraryLoaded?: boolean;
-  /** Live progress by line id, streamed from the run panel. */
+  /** Live progress by job id, streamed from the run panel. */
   jobProgress?: ReadonlyMap<string, RunProgress> | undefined;
-  /** Needed to play rendered audio; without it Preview stays disabled. */
-  deploymentId?: string | undefined;
+  deploymentId: string;
 }
 
 interface OpenPopover {
@@ -75,19 +86,6 @@ interface OpenPopover {
   lineId: string | null;
 }
 
-function audioUrl(deploymentId: string | undefined, utteranceId: string | undefined): string | null {
-  if (!deploymentId || !utteranceId) {
-    return null;
-  }
-  return `${EXTENSION_PREFIX}/deployments/${deploymentId}/artifacts/${utteranceId}/download`;
-}
-
-function statusOf(progress: RunProgress | undefined): JobStatus {
-  if (!progress) {
-    return "queued";
-  }
-  return runProgressToJobStatus(progress);
-}
 
 function positionBelow(canvas: HTMLElement | null, element: HTMLElement | null): PopoverPosition {
   if (!canvas || !element) {
@@ -112,6 +110,10 @@ export function Storyboard({
   isLibraryLoaded = true,
   jobProgress,
   deploymentId,
+  described,
+  canRetake,
+  onRetake,
+  onKeepTake,
 }: StoryboardProps): JSX.Element {
   const voices = useMemo(() => buildVoices(voiceAssets), [voiceAssets]);
   const emotions = useMemo(() => buildEmotions(presets), [presets]);
@@ -142,7 +144,19 @@ export function Storyboard({
     () => new Set([hoveredLineId, focusedLineId].filter((id) => id !== null)),
     [hoveredLineId, focusedLineId],
   );
-  const statuses = sortedLines.map((line) => statusOf(jobProgress?.get(line.id)));
+  const entryByLine = useMemo(
+    () => new Map((described ?? []).map((entry) => [entry.lineId, entry])),
+    [described],
+  );
+  const liveByLine = useMemo(() => liveStatusByLine(jobProgress), [jobProgress]);
+  const statuses = sortedLines.map((line) =>
+    cardStatus(entryByLine.get(line.id)?.state ?? "checking", liveByLine.get(line.id)),
+  );
+  const audioUrlOf = useCallback(
+    (takeId: string) =>
+      `${EXTENSION_PREFIX}/deployments/${deploymentId}/artifacts/${takeId}/download`,
+    [deploymentId],
+  );
 
   const closePopover = useCallback(() => {
     setSelection(null);
@@ -188,17 +202,14 @@ export function Storyboard({
   );
 
   const recast = (lineId: string): void => {
-    // A new id: a render already in progress belongs to the previous casting.
-    const recastId = newLineId();
     onLinesChange((current) =>
       current.map((line) => {
         if (line.id !== lineId) {
           return line;
         }
-        return { ...line, ...choice, id: recastId };
+        return { ...line, ...choice };
       }),
     );
-    setFocusedLineId(recastId);
     closePopover();
   };
 
@@ -270,6 +281,7 @@ export function Storyboard({
     carouselRef.current?.scrollBy({ left: direction * CARD_STEP_PX, behavior: "smooth" });
   };
 
+  const hasReadyLine = described?.some((entry) => entry.state === "ready") ?? false;
   let preview = "";
   if (selection) {
     const range = wordRange(words, selection.from, selection.to);
@@ -339,34 +351,47 @@ export function Storyboard({
             <span className={css.countPill}>{sortedLines.length}</span>
             {statuses.length > 0 && <span className={css.summary}>{statusSummary(statuses)}</span>}
           </div>
-          <CarouselNav isDisabled={sortedLines.length === 0} onScroll={scrollCarousel} />
+          <div className={css.carouselTools}>
+            {hasReadyLine && (
+              <button
+                type="button"
+                className={css.editBtn}
+                disabled={!canRetake}
+                onClick={() => onRetake(null, 1)}
+              >
+                Render all again
+              </button>
+            )}
+            <CarouselNav isDisabled={sortedLines.length === 0} onScroll={scrollCarousel} />
+          </div>
         </div>
 
         <div ref={carouselRef} className={css.carousel}>
-          {sortedLines.map((line, index) => {
-            const progress = jobProgress?.get(line.id);
-            return (
-              <StoryboardCard
-                key={line.id}
-                line={line}
-                voice={voiceById(voices, line.voiceId)}
-                isVoiceMissing={isLibraryLoaded && !voices.some((voice) => voice.id === line.voiceId)}
-                status={statuses[index] ?? "queued"}
-                isActive={activeLineIds.has(line.id)}
-                isPlaying={playingLineId === line.id}
-                label={labels.get(line.id) ?? line.id}
-                emotionText={emotionLabel(emotions, line.emotion)}
-                text={lineText(storyText, line)}
-                previewUrl={audioUrl(deploymentId, progress?.utteranceId)}
-                onOpen={openLine}
-                onRemove={removeLine}
-                onTogglePlay={togglePlay}
-                onHover={setHoveredLineId}
-                onFocusLine={setFocusedLineId}
-                onPlaybackEnded={endPlayback}
-              />
-            );
-          })}
+          {sortedLines.map((line, index) => (
+            <StoryboardCard
+              key={line.id}
+              line={line}
+              entry={entryByLine.get(line.id) ?? null}
+              canRetake={canRetake}
+              voice={voiceById(voices, line.voiceId)}
+              isVoiceMissing={isLibraryLoaded && !voices.some((voice) => voice.id === line.voiceId)}
+              status={statuses[index] ?? "checking"}
+              isActive={activeLineIds.has(line.id)}
+              isPlaying={playingLineId === line.id}
+              label={labels.get(line.id) ?? line.id}
+              emotionText={emotionLabel(emotions, line.emotion)}
+              text={lineText(storyText, line)}
+              audioUrlOf={audioUrlOf}
+              onRetake={onRetake}
+              onKeepTake={onKeepTake}
+              onOpen={openLine}
+              onRemove={removeLine}
+              onTogglePlay={togglePlay}
+              onHover={setHoveredLineId}
+              onFocusLine={setFocusedLineId}
+              onPlaybackEnded={endPlayback}
+            />
+          ))}
 
           {sortedLines.length === 0 && (
             <div className={css.empty}>
@@ -375,6 +400,7 @@ export function Storyboard({
             </div>
           )}
         </div>
+        <SceneActions deploymentId={deploymentId} described={described ?? []} />
       </div>
     </div>
   );

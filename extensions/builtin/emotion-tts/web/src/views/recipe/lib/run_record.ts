@@ -23,7 +23,11 @@ function parseJobs(raw: unknown): JobRef[] | null {
     if (!isRecord(entry) || typeof entry.jobId !== "string" || typeof entry.label !== "string") {
       return null;
     }
-    jobs.push({ jobId: entry.jobId, label: entry.label });
+    const job: JobRef = { jobId: entry.jobId, label: entry.label };
+    if (typeof entry.lineId === "string") {
+      job.lineId = entry.lineId;
+    }
+    jobs.push(job);
   }
   return jobs;
 }
@@ -53,7 +57,7 @@ export function loadRunRecord(deploymentId: string): RunRecord | null {
 export function saveRunRecord(deploymentId: string, record: RunRecord): void {
   const runs = record.runs.map((run) => ({
     runId: run.runId,
-    jobs: run.jobs.map((job) => ({ jobId: job.jobId, label: job.label })),
+    jobs: run.jobs.map(({ jobId, label, lineId }) => ({ jobId, label, lineId })),
   }));
   writeStored(recordKey(deploymentId), { version: RECORD_VERSION, kind: record.kind, runs });
 }

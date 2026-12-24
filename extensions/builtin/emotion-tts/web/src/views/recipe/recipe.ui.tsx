@@ -27,6 +27,8 @@ export interface RecipeUiProps {
   auditSection?: ReactNode;
   /** Drives the floating toolbar's Generate enable-state. */
   canGenerate?: boolean;
+  /** Why there is nothing to generate, when that is known. */
+  idleReason?: string | undefined;
 }
 
 export function RecipeUi(props: RecipeUiProps): JSX.Element {
@@ -124,7 +126,11 @@ export function RecipeUi(props: RecipeUiProps): JSX.Element {
           </RecipeSection>
         )}
       </div>
-      <StickyActionBar visible={showScrollTop} canGenerate={canGenerate} />
+      <StickyActionBar
+        visible={showScrollTop}
+        canGenerate={canGenerate}
+        idleReason={props.idleReason}
+      />
       {typeof document !== "undefined" &&
         createPortal(
           <button
