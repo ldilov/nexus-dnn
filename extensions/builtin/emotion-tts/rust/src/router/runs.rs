@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use nexus_recipe::{BindingError, ControlValues, ValueSource};
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Json, Response};
@@ -46,6 +46,9 @@ pub struct RunsState {
     pub lease_provider: Option<Arc<LeaseProvider>>,
 }
 
+/// Room for a long storyboard whose segments each carry text and render inputs.
+const CREATE_RUN_BODY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
+
 #[must_use]
 pub fn router(state: RunsState) -> Router {
     let utterance_edit_state = Arc::new(crate::router::utterance_edit::UtteranceEditState {
@@ -56,7 +59,9 @@ pub fn router(state: RunsState) -> Router {
     Router::new()
         .route(
             "/deployments/{deployment_id}/runs",
-            get(list_runs).post(create_run),
+            get(list_runs)
+                .post(create_run)
+                .layer(DefaultBodyLimit::max(CREATE_RUN_BODY_LIMIT_BYTES)),
         )
         .route("/deployments/{deployment_id}/runs/{run_id}", get(get_run))
         .route(
@@ -478,6 +483,9 @@ async fn create_run_impl(
         .is_some_and(|a| !a.is_empty());
     if !has_prebuilt && body.script.trim().is_empty() {
         return Err(EmotionTtsError::validation("script cannot be empty"));
+    }
+    if let Some(segments) = &body.prebuilt_segments {
+        crate::dispatcher::prebuilt::validate_line_fields(segments)?;
     }
     if !matches!(body.output_format.as_str(), "wav" | "mp3" | "flac") {
         return Err(EmotionTtsError::validation(format!(
@@ -940,6 +948,8 @@ fn run_detail_json(
                 "durationMs": u.duration_ms,
                 "status": u.status,
                 "failureCategory": u.failure_category,
+                "lineId": u.line_id,
+                "resolvedSeed": u.resolved_seed,
             })
         })
         .collect();

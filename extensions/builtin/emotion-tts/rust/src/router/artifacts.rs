@@ -342,7 +342,7 @@ async fn fetch_one(
     })
 }
 
-fn not_configured_response() -> Response {
+pub(crate) fn not_configured_response() -> Response {
     let body = json!({
         "status": "error",
         "category": "not_configured",

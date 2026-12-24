@@ -187,6 +187,11 @@ pub struct UtteranceRow {
     pub derived_artifact_ref: Option<String>,
     #[serde(default)]
     pub updated_at: Option<i64>,
+    #[serde(default)]
+    pub line_id: Option<String>,
+    /// Client render inputs, stored and returned unread.
+    #[serde(default)]
+    pub line_inputs_json: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

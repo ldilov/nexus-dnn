@@ -201,6 +201,8 @@ async fn seed_run_with_artifacts(
             edit_chain_json: None,
             derived_artifact_ref: None,
             updated_at: Some(now),
+            line_id: None,
+            line_inputs_json: None,
         });
     }
     repos.utterances.insert_many(&rows).await.unwrap();

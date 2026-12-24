@@ -304,7 +304,7 @@ async fn dispatch_inner(
                     resolved_speaker_voice_asset_id: None,
                     resolved_emotion_mode: Some("none".to_string()),
                     resolved_emotion_payload_json: None,
-                    resolved_seed: None,
+                    resolved_seed: Some(p.resolved_seed),
                     resolved_generation_json: None,
                     content_hash: p.content_hash.as_ref().map(|h| h.as_str().to_string()),
                     status: "completed".to_string(),
@@ -319,6 +319,8 @@ async fn dispatch_inner(
                     edit_chain_json: None,
                     derived_artifact_ref: None,
                     updated_at: None,
+                    line_id: p.line_id.clone(),
+                    line_inputs_json: p.line_inputs_json.clone(),
                 }
             } else {
                 UtteranceRow {
@@ -336,7 +338,7 @@ async fn dispatch_inner(
                     resolved_speaker_voice_asset_id: None,
                     resolved_emotion_mode: Some("none".to_string()),
                     resolved_emotion_payload_json: None,
-                    resolved_seed: None,
+                    resolved_seed: Some(p.resolved_seed),
                     resolved_generation_json: None,
                     content_hash: p.content_hash.as_ref().map(|h| h.as_str().to_string()),
                     status: "queued".to_string(),
@@ -351,6 +353,8 @@ async fn dispatch_inner(
                     edit_chain_json: None,
                     derived_artifact_ref: None,
                     updated_at: None,
+                    line_id: p.line_id.clone(),
+                    line_inputs_json: p.line_inputs_json.clone(),
                 }
             }
         })

@@ -259,6 +259,8 @@ async fn seed_world() -> (axum::Router, Repos, DeploymentId, RunId, UtteranceId)
             edit_chain_json: None,
             derived_artifact_ref: None,
             updated_at: None,
+            line_id: None,
+            line_inputs_json: None,
         }])
         .await
         .unwrap();

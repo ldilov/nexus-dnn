@@ -260,6 +260,8 @@ async fn seed_utterance(repos: &Repos, run_id: &RunId) -> UtteranceId {
             edit_chain_json: None,
             derived_artifact_ref: None,
             updated_at: None,
+            line_id: None,
+            line_inputs_json: None,
         }])
         .await
         .unwrap();

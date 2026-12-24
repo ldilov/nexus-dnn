@@ -66,6 +66,8 @@ fn map_row(row: &sqlx::sqlite::SqliteRow) -> RepoResult<UtteranceRow> {
         edit_chain_json: row.try_get("edit_chain_json").map_err(to_err)?,
         derived_artifact_ref: row.try_get("derived_artifact_ref").map_err(to_err)?,
         updated_at: row.try_get("updated_at").map_err(to_err)?,
+        line_id: row.try_get("line_id").map_err(to_err)?,
+        line_inputs_json: row.try_get("line_inputs_json").map_err(to_err)?,
     })
 }
 
@@ -80,8 +82,9 @@ impl UtterancesRepo for SqliteUtterancesRepo {
                   text, source_line_number, inline_overrides_json, legacy_emotion_ref, resolved_mapping_id, \
                   resolved_speaker_voice_asset_id, resolved_emotion_mode, resolved_emotion_payload_json, \
                   resolved_seed, resolved_generation_json, content_hash, status, source_run_id, \
-                  audio_artifact_ref, cache_hit, duration_ms, started_at, finished_at, failure_category, failure_detail, edit_chain_json) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                  audio_artifact_ref, cache_hit, duration_ms, started_at, finished_at, failure_category, failure_detail, edit_chain_json, \
+                  line_id, line_inputs_json) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(row.utterance_id.as_str())
             .bind(row.run_id.as_str())
@@ -110,6 +113,8 @@ impl UtterancesRepo for SqliteUtterancesRepo {
             .bind(&row.failure_category)
             .bind(&row.failure_detail)
             .bind(&row.edit_chain_json)
+            .bind(&row.line_id)
+            .bind(&row.line_inputs_json)
             .execute(&mut *tx)
             .await
             .map_err(to_err)?;

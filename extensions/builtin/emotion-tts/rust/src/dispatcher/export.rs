@@ -14,8 +14,8 @@ use std::sync::Arc;
 use chrono::Utc;
 
 use crate::dispatcher::prepare::UtterancePlan;
-use crate::domain::manifest::{build_manifest, ManifestEntry};
-use crate::domain::{EmotionTtsError, ExportId, Result, RunId};
+use crate::domain::manifest::{build_manifest, Manifest, ManifestEntry};
+use crate::domain::{DeploymentId, EmotionTtsError, ExportId, Result, RunId};
 use crate::host_contract::HostArtifactStore;
 use crate::operators::export_bundle::{build_zip_bytes, Input as ExportInput, SegmentFile};
 use crate::storage::repo_traits::ExportHistoryRow;
@@ -113,6 +113,36 @@ pub(crate) async fn write_export_zip(
         manifest_entries,
     );
 
+    let export_id = ExportId::new();
+    let target = ExportTarget {
+        export_id: export_id.clone(),
+        deployment_id: run.deployment_id.clone(),
+        run_id: Some(run.run_id.clone()),
+        utterance_count: completed_count,
+        partial: run.status == "partial",
+    };
+    store_export(repos, store.as_ref(), target, manifest, segment_files).await?;
+    Ok(export_id)
+}
+
+/// History-row fields that the manifest does not already carry.
+pub struct ExportTarget {
+    pub export_id: ExportId,
+    pub deployment_id: DeploymentId,
+    pub run_id: Option<RunId>,
+    pub utterance_count: i64,
+    pub partial: bool,
+}
+
+pub async fn store_export(
+    repos: &Repos,
+    store: &dyn HostArtifactStore,
+    target: ExportTarget,
+    manifest: Manifest,
+    segment_files: Vec<SegmentFile>,
+) -> Result<()> {
+    let display_name = format!("{}.zip", manifest.run_id);
+    let output_format = manifest.output_format.clone();
     let input = ExportInput {
         manifest,
         segment_files,
@@ -124,24 +154,22 @@ pub(crate) async fn write_export_zip(
         include_preview_mix: false,
     };
     let (bytes, _entries) = build_zip_bytes(&input).await?;
-    let display_name = format!("{}.zip", run.run_id.as_str());
     let put = store
         .store(bytes, &display_name, Some("application/zip"))
         .await?;
 
-    let export_id = ExportId::new();
     let export_row = ExportHistoryRow {
-        export_id: export_id.clone(),
-        deployment_id: run.deployment_id.clone(),
-        run_id: Some(run.run_id.clone()),
+        export_id: target.export_id,
+        deployment_id: target.deployment_id,
+        run_id: target.run_id,
         zip_artifact_ref: put.artifact_ref,
         manifest_artifact_ref: None,
         preview_artifact_ref: None,
-        output_format: run.output_format.clone(),
-        utterance_count: completed_count,
-        partial: run.status == "partial",
+        output_format,
+        utterance_count: target.utterance_count,
+        partial: target.partial,
         created_at: Utc::now().timestamp(),
     };
     repos.exports.insert(&export_row).await?;
-    Ok(export_id)
+    Ok(())
 }

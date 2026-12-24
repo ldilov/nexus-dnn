@@ -17,6 +17,8 @@ pub mod middleware;
 pub mod presets;
 pub mod runs;
 pub mod runtime;
+pub mod scene_exports;
+pub mod takes;
 pub mod utterance_edit;
 pub mod voice_assets;
 
@@ -67,10 +69,16 @@ pub fn build_router_with_families(
     family_registry: Arc<FamilyRegistry>,
     reconciler: families::BoxReconciler,
 ) -> Router {
+    let extension_version = extension_version.into();
+    let scene_exports_state = scene_exports::SceneExportsState {
+        repos: repos.clone(),
+        artifact_store: artifact_store.clone(),
+        extension_version: extension_version.clone(),
+    };
     let runs_state = runs::RunsState {
         repos: repos.clone(),
         queue: queue.clone(),
-        extension_version: extension_version.into(),
+        extension_version,
         run_channels,
         artifact_store: artifact_store.clone(),
         lease_provider: provider.clone(),
@@ -82,6 +90,8 @@ pub fn build_router_with_families(
     let mut router = Router::new()
         .merge(runs::router(runs_state))
         .merge(artifacts::router(artifacts_state))
+        .merge(takes::router(repos.clone()))
+        .merge(scene_exports::router(scene_exports_state))
         .nest(
             "/deployments",
             deployments::router_with_families(repos.clone(), family_registry.clone()),

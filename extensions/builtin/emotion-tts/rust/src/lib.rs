@@ -185,6 +185,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "run_story_parser_mode",
         sql: include_str!("../../storage/migrations/026_run_story_parser_mode.sql"),
     },
+    Migration {
+        version: 27,
+        name: "utterance_line_takes",
+        sql: include_str!("../../storage/migrations/027_utterance_line_takes.sql"),
+    },
 ];
 
 pub const EXTENSION_VERSION: &str = env!("CARGO_PKG_VERSION");

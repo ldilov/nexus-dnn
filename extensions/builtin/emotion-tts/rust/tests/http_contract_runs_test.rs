@@ -583,6 +583,8 @@ async fn sse_replays_completed_utterances_on_subscribe() {
                 edit_chain_json: None,
                 derived_artifact_ref: None,
                 updated_at: None,
+                line_id: None,
+                line_inputs_json: None,
             },
             UtteranceRow {
                 utterance_id: utt2_id.clone(),
@@ -614,6 +616,8 @@ async fn sse_replays_completed_utterances_on_subscribe() {
                 edit_chain_json: None,
                 derived_artifact_ref: None,
                 updated_at: None,
+                line_id: None,
+                line_inputs_json: None,
             },
         ])
         .await

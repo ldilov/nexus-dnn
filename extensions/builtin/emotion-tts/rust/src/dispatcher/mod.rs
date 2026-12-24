@@ -4,8 +4,10 @@ pub mod channels;
 pub mod events;
 pub(crate) mod export;
 pub mod pool;
+pub(crate) mod prebuilt;
 pub(crate) mod prepare;
 pub(crate) mod run_loop;
+pub(crate) mod scene_export;
 
 pub use channels::{RegistrationGuard, RunChannelRegistry, RunEventReceiver, RunEventSender};
 pub use events::RunEvent;

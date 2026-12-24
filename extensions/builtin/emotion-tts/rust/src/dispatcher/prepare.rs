@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use crate::backend_client::HandshakeInfo;
+use crate::dispatcher::prebuilt::PrebuiltSegment;
 use crate::domain::cache_key::{build as build_cache_key, CacheKeyInput};
 use crate::domain::emotion::{
     resolve as resolve_emotion, EmotionMode, EmotionPayload, GlobalEmotion, InlineOverrides,
@@ -39,6 +40,9 @@ pub(crate) struct UtterancePlan {
     pub text: String,
     pub output_target_abs: String,
     pub content_hash: Option<crate::domain::ContentHash>,
+    pub line_id: Option<String>,
+    pub line_inputs_json: Option<String>,
+    pub resolved_seed: i64,
 }
 
 #[derive(Clone)]
@@ -311,6 +315,9 @@ pub(crate) async fn prepare(
             text: r.utterance.text.clone(),
             output_target_abs: output_target_abs.clone(),
             content_hash,
+            line_id: None,
+            line_inputs_json: None,
+            resolved_seed: utterance_seed,
         });
 
         // Forward the user-supplied generation map AND the per-utterance
@@ -350,16 +357,6 @@ pub(crate) async fn prepare(
 }
 
 const MAX_PREBUILT_SEGMENTS: usize = 5000;
-
-#[derive(Debug, Clone, serde::Deserialize)]
-struct PrebuiltSegment {
-    text: String,
-    voice_asset_id: String,
-    #[serde(default)]
-    speaker_label: Option<String>,
-    #[serde(default)]
-    emotion: Option<serde_json::Value>,
-}
 
 async fn prepare_from_prebuilt(
     repos: &Repos,
@@ -471,10 +468,7 @@ fn build_prebuilt_segments(
         let utterance_emotion =
             resolve_prebuilt_emotion(seg.emotion.as_ref(), cfg, run_global_emotion);
 
-        let utterance_seed: i64 = match run.seed_strategy.as_str() {
-            "increment_per_line" => run.base_seed.saturating_add(idx as i64),
-            _ => run.base_seed,
-        };
+        let utterance_seed = seg.resolve_seed(run, idx);
 
         let character_display = seg
             .speaker_label
@@ -554,6 +548,9 @@ fn build_prebuilt_segments(
             text: seg.text.clone(),
             output_target_abs: output_target_abs.clone(),
             content_hash,
+            line_id: seg.line_id.clone(),
+            line_inputs_json: seg.inputs.clone(),
+            resolved_seed: utterance_seed,
         });
 
         let mut segment_generation = generation_obj.clone();
@@ -1048,7 +1045,43 @@ mod tests {
             voice_asset_id: voice.to_string(),
             speaker_label: label.map(str::to_string),
             emotion,
+            line_id: None,
+            seed: None,
+            inputs: None,
         }
+    }
+
+    #[test]
+    fn prebuilt_segment_seed_reaches_the_plan_the_worker_and_the_cache_key() {
+        let cfg = PrepareConfig {
+            voice_sha256_resolver: std::sync::Arc::new(|_id: &str| Some("a".repeat(64))),
+            ..cfg_with_resolver_returning_path("/abs/voice.wav")
+        };
+        let run = fake_run_row();
+        let (gen_obj, gen_btree) = empty_generation();
+        let global = GlobalEmotion::default();
+        let chains = HashMap::new();
+        let prebuilt = vec![
+            seg("hi", "va_a", None, None),
+            PrebuiltSegment {
+                seed: Some(7),
+                line_id: Some("intro".into()),
+                inputs: Some("{}".into()),
+                ..seg("hi", "va_a", None, None)
+            },
+        ];
+
+        let (segs, plans) = build_prebuilt_segments(
+            &prebuilt, &run, &cfg, "0.0.0", &gen_obj, &gen_btree, &global, &chains,
+        )
+        .unwrap();
+
+        assert_eq!(segs[0].generation["seed"], 42);
+        assert_eq!(segs[1].generation["seed"], 7);
+        assert_eq!((plans[0].resolved_seed, plans[1].resolved_seed), (42, 7));
+        assert_eq!(plans[1].line_id.as_deref(), Some("intro"));
+        assert_eq!(plans[1].line_inputs_json.as_deref(), Some("{}"));
+        assert_ne!(plans[0].content_hash, plans[1].content_hash);
     }
 
     #[test]
