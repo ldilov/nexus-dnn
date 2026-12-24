@@ -20,7 +20,6 @@ import type {
   CreateRunRequest,
   GlobalEmotion,
   OutputFormat,
-  PrebuiltSegment,
   RunSummary,
 } from "../../services/types";
 import { uploadVoiceAsset, type VoiceAsset } from "../../services/voice_assets_client";
@@ -39,8 +38,8 @@ import { PreFlightBlock } from "./components/pre_flight_block";
 import { RecentRuns } from "./components/recent_runs";
 import { RecentGenerationsCard } from "./components/recent_generations_card";
 import { RunPanel } from "./components/run_panel";
-import { withStoryboardIntensity, type StoryboardJob } from "./components/run_panel_items";
-import type { Job, RunProgress } from "./components/storyboard/storyboard_data";
+import { withStoryboardIntensity } from "./components/run_panel_items";
+import { buildVoices, type RunProgress } from "./components/storyboard/storyboard_data";
 import { ScriptSection } from "./components/script_section/script_section";
 import type { EditorMode } from "./components/editor_mode_toggle/editor_mode_toggle";
 import { buildDiagnostics } from "./lib/build_diagnostics";
@@ -64,8 +63,10 @@ import { useDraftNotices } from "./hooks/use_draft_notices";
 import { useRecentRuns } from "./hooks/use_recent_runs";
 import { useRecipeDraft } from "./hooks/use_recipe_draft";
 import { useRecipeLibrary } from "./hooks/use_recipe_library";
+import { useStoryDraft } from "./hooks/use_story_draft";
 import { loadRecipe, type RecipeSnapshot } from "./lib/recipe_draft";
 import { subscribeRunCompleted } from "./lib/run_events";
+import { toStoryboardJobs } from "./lib/storyboard_jobs";
 import { RecipeUi } from "./recipe.ui";
 
 const notify = {
@@ -121,7 +122,10 @@ function RecipeWorkspace({
   const quickMode = editorMode === "quick";
   const [rows, setRows] = useState<PerCharacterRow[]>(initial.rows);
   const STORY_TEXT_SOFT_CAP = 100_000;
-  const [storyText, setStoryTextRaw] = useState<string>(initial.storyText);
+  const { storyText, lines, editStory, setLines, restoreLine, replaceStory } = useStoryDraft(
+    initial.storyText,
+    initial.lines,
+  );
   const storyCapWarnedRef = useRef(false);
   const setStoryText = useCallback((next: string) => {
     if (next.length > STORY_TEXT_SOFT_CAP && !storyCapWarnedRef.current) {
@@ -133,12 +137,20 @@ function RecipeWorkspace({
     if (next.length <= STORY_TEXT_SOFT_CAP) {
       storyCapWarnedRef.current = false;
     }
-    setStoryTextRaw(next);
-  }, []);
+    editStory(next);
+  }, [editStory]);
   const [performance, setPerformance] = useState<PerformanceSlidersValue>(initial.performance);
-  const [prebuiltSegments, setPrebuiltSegments] = useState<PrebuiltSegment[]>([]);
-  const [castJobs, setCastJobs] = useState<Job[]>(initial.castJobs);
-  const [storyboardJobs, setStoryboardJobs] = useState<StoryboardJob[]>([]);
+  const isStoryboard = editorMode === "storyboard";
+  const storyboardJobs = useMemo(
+    () =>
+      toStoryboardJobs({
+        storyText,
+        lines,
+        voices: buildVoices(voiceAssets),
+        presets: vectorPresets,
+      }),
+    [storyText, lines, voiceAssets, vectorPresets],
+  );
   const [jobProgress, setJobProgress] = useState<ReadonlyMap<string, RunProgress>>(
     () => new Map(),
   );
@@ -215,12 +227,12 @@ function RecipeWorkspace({
     [setStoryText],
   );
 
-  // Produced segments live in the Artifacts tab, so their cards leave the queue.
+  // Without takes a finished line would render again, so it leaves the board.
   useEffect(() => {
     return subscribeRunCompleted(({ producedJobIds }) => {
-      setCastJobs((jobs) => jobs.filter((job) => !producedJobIds.includes(job.id)));
+      setLines((current) => current.filter((line) => !producedJobIds.includes(line.id)));
     });
-  }, []);
+  }, [setLines]);
 
   const snapshot = useMemo<RecipeSnapshot>(
     () => ({
@@ -228,7 +240,7 @@ function RecipeWorkspace({
       script,
       rows,
       storyText,
-      castJobs,
+      lines,
       globalEmotion,
       performance,
       cachePolicy,
@@ -241,7 +253,7 @@ function RecipeWorkspace({
       script,
       rows,
       storyText,
-      castJobs,
+      lines,
       globalEmotion,
       performance,
       cachePolicy,
@@ -254,24 +266,28 @@ function RecipeWorkspace({
     setEditorMode(next.editorMode);
     setScript(next.script);
     setRows(next.rows);
-    setStoryTextRaw(next.storyText);
-    setCastJobs(next.castJobs);
+    replaceStory(next.storyText, next.lines);
     setGlobalEmotion(next.globalEmotion);
     setPerformance(next.performance);
     setCachePolicy(next.cachePolicy);
     setOutputFormat(next.outputFormat);
     setSpeedFactor(next.speedFactor);
     setGeneration(next.generation);
-  }, []);
+  }, [replaceStory]);
   const draft = useRecipeDraft(deployment.deploymentId, loadedRecipe, snapshot, applySnapshot);
   useDraftNotices(draft, loadedRecipe.restoredRevision !== null);
 
   const effectiveScript = useMemo(() => {
     if (editorMode === "rows") return serialiseRowsToScript(rows, vectorPresets);
-    if (editorMode === "story") return storyText;
+    if (editorMode === "story" || editorMode === "storyboard") return storyText;
     return script;
   }, [editorMode, rows, vectorPresets, script, storyText]);
-  const parsedLines = useMemo(() => parseDialogue(effectiveScript), [effectiveScript]);
+  const parsedLines = useMemo(() => {
+    if (isStoryboard) {
+      return [];
+    }
+    return parseDialogue(effectiveScript);
+  }, [isStoryboard, effectiveScript]);
   const scriptedCharacters = useMemo(() => {
     if (editorMode !== "story") return uniqueCharacters(parsedLines);
     const seen = new Set<string>();
@@ -530,13 +546,13 @@ function RecipeWorkspace({
         ? { ...generation, speech_render_policy: "phrases-v1" }
         : generation,
       cachePolicy,
-      ...(editorMode === "storyboard" && prebuiltSegments.length > 0
+      ...(isStoryboard && runnableStoryboardJobs.length > 0
         ? {
             prebuiltSegments: runnableStoryboardJobs.map((job) => job.segment),
           }
         : {}),
     }),
-    [effectiveScript, editorMode, outputFormat, speedFactor, performance.intensity, globalEmotion, generation, cachePolicy, prebuiltSegments, runnableStoryboardJobs],
+    [effectiveScript, editorMode, outputFormat, speedFactor, performance.intensity, globalEmotion, generation, cachePolicy, isStoryboard, runnableStoryboardJobs],
   );
 
   const diagnostics = useMemo(
@@ -548,8 +564,9 @@ function RecipeWorkspace({
       unmappedCount,
       globalEmotion,
       performance,
+      castLineCount: isStoryboard ? storyboardJobs.length : undefined,
     }),
-    [effectiveScript, quickMode, defaultVoiceAssetId, characters, unmappedCount, globalEmotion, performance],
+    [effectiveScript, quickMode, defaultVoiceAssetId, characters, unmappedCount, globalEmotion, performance, isStoryboard, storyboardJobs],
   );
 
   const legacyDiagnostics = useMemo(
@@ -564,14 +581,17 @@ function RecipeWorkspace({
     [diagnostics],
   );
 
-  const hasQueue = editorMode === "storyboard" && prebuiltSegments.length > 0;
+  let hasContent = effectiveScript.trim().length > 0;
+  if (isStoryboard) {
+    hasContent = storyboardJobs.length > 0;
+  }
   const beams = generation.num_beams;
   const chunkTokens = generation.max_text_tokens_per_segment;
   const phraseRendering = createPayload.generation?.speech_render_policy === "phrases-v1";
   const validGeneration = typeof beams === "number" && Number.isInteger(beams) && beams >= 5 && beams <= 10
     && isValidTemperature(generation.temperature)
     && (!phraseRendering || (typeof chunkTokens === "number" && Number.isInteger(chunkTokens) && chunkTokens >= 40 && chunkTokens <= 120));
-  const canGenerate = (effectiveScript.trim().length > 0 || hasQueue)
+  const canGenerate = hasContent
     && modelFamily !== null && !modelSettingsBusy && validGeneration && isLibraryLoaded;
 
   return (
@@ -609,7 +629,7 @@ function RecipeWorkspace({
             createPayload={createPayload}
             canGenerate={canGenerate}
             diagnostics={legacyDiagnostics}
-            storyboardJobs={editorMode === "storyboard" ? runnableStoryboardJobs : undefined}
+            storyboardJobs={isStoryboard ? runnableStoryboardJobs : undefined}
             onJobProgressChange={setJobProgress}
           />
         }
@@ -638,11 +658,10 @@ function RecipeWorkspace({
             presets={vectorPresets}
             voiceAssets={voiceAssets}
             isLibraryLoaded={isLibraryLoaded}
-            castJobs={castJobs}
-            onCastJobsChange={setCastJobs}
-            onQueueChange={setPrebuiltSegments}
-            onStoryboardJobsChange={setStoryboardJobs}
-            jobProgress={editorMode === "storyboard" ? jobProgress : undefined}
+            lines={lines}
+            onLinesChange={setLines}
+            onRestoreLine={restoreLine}
+            jobProgress={isStoryboard ? jobProgress : undefined}
           />
         }
         parsedDialogueSection={

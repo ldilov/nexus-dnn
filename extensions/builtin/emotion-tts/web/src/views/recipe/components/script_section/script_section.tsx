@@ -2,10 +2,10 @@ import type { Deployment } from "../../../../services/deployments_client";
 import type { CharacterMapping } from "../../../../services/mappings_client";
 import type { VectorPreset } from "../../../../services/presets_client";
 import type { VoiceAsset } from "../../../../services/voice_assets_client";
-import type { OutputFormat, PrebuiltSegment } from "../../../../services/types";
+import type { OutputFormat } from "../../../../services/types";
 import type { Dispatch, SetStateAction } from "react";
-import type { Job, RunProgress } from "../storyboard/storyboard_data";
-import type { StoryboardJob } from "../run_panel_items";
+import type { Line } from "../../lib/lines";
+import type { RunProgress } from "../storyboard/storyboard_data";
 import { Storyboard } from "../storyboard/storyboard";
 import { QuickVoicePicker } from "../quick_voice_picker";
 import { ScriptEditor } from "../script_editor";
@@ -38,10 +38,9 @@ interface ScriptSectionProps {
   presets: readonly VectorPreset[];
   voiceAssets: readonly VoiceAsset[];
   isLibraryLoaded: boolean;
-  castJobs: readonly Job[];
-  onCastJobsChange: Dispatch<SetStateAction<Job[]>>;
-  onQueueChange?: ((segments: PrebuiltSegment[]) => void) | undefined;
-  onStoryboardJobsChange?: ((jobs: StoryboardJob[]) => void) | undefined;
+  lines: readonly Line[];
+  onLinesChange: Dispatch<SetStateAction<Line[]>>;
+  onRestoreLine: (removed: Line, textThen: string) => void;
   jobProgress?: ReadonlyMap<string, RunProgress> | undefined;
 }
 
@@ -63,10 +62,9 @@ export function ScriptSection({
   presets,
   voiceAssets,
   isLibraryLoaded,
-  castJobs,
-  onCastJobsChange,
-  onQueueChange,
-  onStoryboardJobsChange,
+  lines,
+  onLinesChange,
+  onRestoreLine,
   jobProgress,
 }: ScriptSectionProps): JSX.Element {
   const isQuick = editorMode === "quick";
@@ -133,10 +131,9 @@ export function ScriptSection({
           onStoryTextChange={onStoryTextChange}
           mappings={mappingsByLower}
           isLibraryLoaded={isLibraryLoaded}
-          castJobs={castJobs}
-          onCastJobsChange={onCastJobsChange}
-          onQueueChange={onQueueChange}
-          onJobsChange={onStoryboardJobsChange}
+          lines={lines}
+          onLinesChange={onLinesChange}
+          onRestoreLine={onRestoreLine}
           jobProgress={jobProgress}
           deploymentId={deployment.deploymentId}
         />

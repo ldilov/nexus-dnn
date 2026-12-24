@@ -608,6 +608,60 @@ export const emptyCopy = style({
   color: onSurfaceMuted,
 });
 
+export const assignBtn = style({
+  selectors: {
+    "&:disabled": { opacity: 0.45, cursor: "not-allowed" },
+    "&:focus-visible": { outline: `2px solid ${vars.color.text}`, outlineOffset: "2px" },
+  },
+});
+
+export const detached = style({
+  marginTop: vars.space.lg,
+  padding: vars.space.md,
+  border: "1px dashed rgba(255,110,132,0.4)",
+  borderRadius: vars.radius.lg,
+});
+
+export const detachedHead = style({
+  display: "flex",
+  flexWrap: "wrap",
+  gap: vars.space.sm,
+  margin: 0,
+  fontFamily: vars.font.body,
+  // audit-allow: px — notice copy matches the empty-state scale
+  fontSize: "12px",
+  color: onSurfaceMuted,
+});
+
+globalStyle(`${detachedHead} strong`, { color: vars.color.text, fontWeight: 600 });
+
+export const detachedList = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: vars.space.xs,
+  margin: `${vars.space.sm} 0 0`,
+  padding: 0,
+  listStyle: "none",
+});
+
+export const detachedItem = style({
+  display: "flex",
+  alignItems: "center",
+  gap: vars.space.sm,
+});
+
+export const detachedText = style({
+  flex: 1,
+  minWidth: 0,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+  fontFamily: vars.font.mono,
+  // audit-allow: px — same scale as card text
+  fontSize: "11.5px",
+  color: vars.color.textMuted,
+});
+
 globalStyle(`${root} .material-symbols-outlined`, {
   fontFamily: '"Material Symbols Outlined"',
   fontWeight: "normal",

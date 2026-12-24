@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import type { Deployment } from "../../src/services/deployments_client";
@@ -19,6 +19,7 @@ vi.mock("../../src/views/recipe/recipe.ui", () => ({
 }));
 
 import { SAVE_RETRY_MS } from "../../src/views/recipe/hooks/use_recipe_draft";
+import { dispatchTriggerGenerate } from "../../src/views/recipe/lib/run_events";
 import { RecipeView } from "../../src/views/recipe/recipe.view";
 
 vi.setConfig({ testTimeout: 15_000 });
@@ -398,6 +399,51 @@ describe("storyboard casting", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Story" }));
     fireEvent.click(screen.getByRole("radio", { name: "Storyboard" }));
     expect(screen.getByRole("button", { name: /Danielle SEG-001 — Happy/ })).toBeTruthy();
+  });
+});
+
+describe("storyboard lines", () => {
+  const STORY = "Night fell.\n\nKael looked up slowly.";
+  const OLD_CAST = {
+    id: "job-old",
+    segIds: ["p1s0", "p1s1"],
+    voiceId: "voice-1",
+    emotion: "happy",
+    status: "queued",
+  };
+
+  function openStoryboard(meta: Record<string, unknown>): void {
+    addDeployment("dep-1", { editorMode: "storyboard", storyText: STORY, ...meta });
+    openPage();
+  }
+
+  it("opens a recipe saved with the old casts and keeps words, voice and emotion", async () => {
+    openStoryboard({ castJobs: [OLD_CAST] });
+    const card = await screen.findByRole("button", { name: /Danielle SEG-001 — Happy/ });
+    expect(within(card).getByText("Kael looked")).toBeTruthy();
+    expect(patches).toEqual([]);
+  });
+
+  it("keeps a cast on its words when the text is edited in Story mode", async () => {
+    openStoryboard({ castJobs: [OLD_CAST] });
+    await screen.findByRole("button", { name: /Danielle SEG-001/ });
+    fireEvent.click(screen.getByRole("radio", { name: "Story" }));
+    fireEvent.change(screen.getByDisplayValue(/Night fell/), {
+      target: { value: `Much later. ${STORY}` },
+    });
+    fireEvent.click(screen.getByRole("radio", { name: "Storyboard" }));
+    const card = screen.getByRole("button", { name: /Danielle SEG-001/ });
+    expect(within(card).getByText("Kael looked")).toBeTruthy();
+    await waitForSave({ lines: [{ id: "job-old", anchor: { kind: "placed", start: 25, end: 36 } }] });
+  });
+
+  it("does not generate the Quick script while nothing is cast", async () => {
+    openStoryboard({ script: "A leftover quick script." });
+    const generate = await screen.findByRole<HTMLButtonElement>("button", { name: /generate/i });
+    await waitFor(() => expect(generate.textContent).toContain("Nothing to generate yet"));
+    expect(generate.disabled).toBe(true);
+    await act(async () => dispatchTriggerGenerate());
+    expect(created).toEqual([]);
   });
 });
 

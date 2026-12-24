@@ -1,7 +1,8 @@
-import { StrictMode, createElement, useState } from "react";
+import { StrictMode, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import "../theme/tokens.css";
 import { Storyboard } from "../views/recipe/components/storyboard/storyboard";
+import { useStoryDraft } from "../views/recipe/hooks/use_story_draft";
 
 const SCRIPT =
   "The chronometer flashed red, reflecting off the graphite console. " +
@@ -15,11 +16,19 @@ const SCRIPT =
   "The ship shuddered violently, throwing sparks from the overhead conduits.";
 
 function Harness(): JSX.Element {
-  const [text, setText] = useState(SCRIPT);
+  const { storyText, lines, editStory, setLines, restoreLine } = useStoryDraft(SCRIPT, []);
   return createElement(
     "emotion-tts-app",
     { "data-accent": "primary", "data-density": "cozy", "data-card": "flat" },
-    <Storyboard voiceAssets={[]} presets={[]} storyText={text} onStoryTextChange={setText} />,
+    <Storyboard
+      voiceAssets={[]}
+      presets={[]}
+      storyText={storyText}
+      onStoryTextChange={editStory}
+      lines={lines}
+      onLinesChange={setLines}
+      onRestoreLine={restoreLine}
+    />,
   );
 }
 

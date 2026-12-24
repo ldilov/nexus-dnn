@@ -10,6 +10,18 @@ export interface BuildDiagnosticsArgs {
   unmappedCount: number;
   globalEmotion: GlobalEmotion;
   performance: PerformanceSlidersValue;
+  /** Storyboard only: how many lines are cast. Voices are picked per line there. */
+  castLineCount?: number | undefined;
+}
+
+function castLinesCheck(count: number): PreFlightCheck {
+  if (count === 0) {
+    return { id: "cast", status: "warn", label: "Cast", detail: "no lines cast" };
+  }
+  if (count === 1) {
+    return { id: "cast", status: "ok", label: "Cast", detail: "1 line" };
+  }
+  return { id: "cast", status: "ok", label: "Cast", detail: `${count} lines` };
 }
 
 export function buildDiagnostics({
@@ -20,6 +32,7 @@ export function buildDiagnostics({
   unmappedCount,
   globalEmotion,
   performance,
+  castLineCount,
 }: BuildDiagnosticsArgs): PreFlightCheck[] {
   const checks: PreFlightCheck[] = [];
   const trimmed = script.trim();
@@ -35,7 +48,9 @@ export function buildDiagnostics({
     });
   }
 
-  if (quickMode) {
+  if (castLineCount !== undefined) {
+    checks.push(castLinesCheck(castLineCount));
+  } else if (quickMode) {
     checks.push({
       id: "voice",
       status: defaultVoiceAssetId ? "ok" : "warn",

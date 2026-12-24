@@ -11,7 +11,7 @@ import {
   PERFORMANCE_DEFAULTS,
   type PerformanceSlidersValue,
 } from "../components/performance_sliders";
-import type { Job } from "../components/storyboard/storyboard_data";
+import { linesFromCastJobs, parseLines, type Line } from "./lines";
 import { newEmptyRow, type PerCharacterRow } from "./serialise_rows";
 
 const RECIPE_META_KEY = "__recipe";
@@ -51,7 +51,7 @@ export interface RecipeSnapshot {
   script: string;
   rows: PerCharacterRow[];
   storyText: string;
-  castJobs: Job[];
+  lines: Line[];
   globalEmotion: GlobalEmotion;
   performance: PerformanceSlidersValue;
   cachePolicy: CachePolicy;
@@ -154,23 +154,12 @@ function parseRows(raw: unknown): PerCharacterRow[] {
   return rows;
 }
 
-function parseCastJob(raw: unknown): Job | null {
-  if (!isRecord(raw) || typeof raw.id !== "string" || !Array.isArray(raw.segIds)) {
-    return null;
+/** Recipes saved before lines existed hold casts as word positions. */
+function parseStoryLines(meta: Raw, storyText: string): Line[] {
+  if (meta.lines === undefined) {
+    return linesFromCastJobs(storyText, meta.castJobs);
   }
-  const segIds = raw.segIds.filter((id): id is string => typeof id === "string");
-  const isComplete = segIds.length > 0 && segIds.length === raw.segIds.length;
-  if (!isComplete || typeof raw.voiceId !== "string" || typeof raw.emotion !== "string") {
-    return null;
-  }
-  return { id: raw.id, segIds, voiceId: raw.voiceId, emotion: raw.emotion, status: "queued" };
-}
-
-function parseCastJobs(raw: unknown): Job[] {
-  if (!Array.isArray(raw)) {
-    return [];
-  }
-  return raw.map(parseCastJob).filter((job): job is Job => job !== null);
+  return parseLines(storyText, meta.lines);
 }
 
 function parseVector(raw: unknown): GlobalEmotion["vector"] | null {
@@ -232,12 +221,13 @@ function parseEditorMode(meta: Raw, hasDefaultVoice: boolean): EditorMode {
 function parseBody(body: RecipeBody, hasDefaultVoice: boolean): RecipeSnapshot {
   const meta = metaOf(body.defaultGenerationOverrides);
   const speedFactor = numberWithin(body.defaultSpeedFactor, SPEED_MIN, SPEED_MAX, 1);
+  const storyText = textOf(meta.storyText).replaceAll("\r\n", "\n");
   return {
     editorMode: parseEditorMode(meta, hasDefaultVoice),
     script: textOf(meta.script),
     rows: parseRows(meta.rows),
-    storyText: textOf(meta.storyText),
-    castJobs: parseCastJobs(meta.castJobs),
+    storyText,
+    lines: parseStoryLines(meta, storyText),
     globalEmotion: parseGlobalEmotion(meta.globalEmotion),
     performance: parsePerformance(meta.performance, speedFactor),
     cachePolicy: oneOf(meta.cachePolicy, CACHE_POLICIES, "force_regenerate"),
@@ -272,7 +262,7 @@ export function toBody(snapshot: RecipeSnapshot): RecipeBody {
         storyText: snapshot.storyText,
         script: snapshot.script,
         rows: snapshot.rows,
-        castJobs: snapshot.castJobs,
+        lines: snapshot.lines,
         globalEmotion: snapshot.globalEmotion,
         performance: snapshot.performance,
       },
